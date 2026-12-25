@@ -17,6 +17,7 @@
 #include <rfb/rfbclient.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -387,75 +388,97 @@ void VncSession::onBell(rfbClient *client) {
 }
 
 void VncSession::runWorker(quint64 generation) {
-    t_lastVncError.clear();
-    t_vncLogLines.clear();
+    rfbClient *client = nullptr;
+    bool connectedOk = false;
 
-    rfbClient *client = rfbGetClient(8, 3, 4);
-    if (!client) {
-        QMetaObject::invokeMethod(this, [this, generation]() {
-            if (m_generation.load() == generation)
-                setSessionState(QStringLiteral("error"), tr("Could not allocate VNC client."));
-        }, Qt::QueuedConnection);
-        return;
+    for (int attempt = 0; attempt < 2 && !m_stopRequested.load(); ++attempt) {
+        if (attempt > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        t_lastVncError.clear();
+        t_vncLogLines.clear();
+        m_authPromptTriggered.store(false);
+        m_authUsernameRequired.store(false);
+
+        client = rfbGetClient(8, 3, 4);
+        if (!client) {
+            QMetaObject::invokeMethod(this, [this, generation]() {
+                if (m_generation.load() == generation)
+                    setSessionState(QStringLiteral("error"), tr("Could not allocate VNC client."));
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        // Little-endian xRGB layout matching QImage::Format_RGB32 directly.
+        client->format.bitsPerPixel = 32;
+        client->format.depth = 24;
+        client->format.redShift = 16;
+        client->format.greenShift = 8;
+        client->format.blueShift = 0;
+        client->format.redMax = 255;
+        client->format.greenMax = 255;
+        client->format.blueMax = 255;
+        client->format.bigEndian = 0;
+        client->format.trueColour = 1;
+
+        client->appData.shareDesktop = TRUE;
+        client->appData.viewOnly = FALSE;
+        client->appData.encodingsString = "tight zrle ultra copyrect hextile zlib corre rre raw";
+        client->appData.compressLevel = 6;
+        client->appData.qualityLevel = 8;
+        client->appData.enableJPEG = TRUE;
+        // Let the remote server paint its cursor into the framebuffer so every
+        // hypervisor/KVM/desktop cursor renders cleanly without shape artifacts.
+        client->appData.useRemoteCursor = FALSE;
+
+        client->canHandleNewFBSize = TRUE;
+        client->connectTimeout = 5;
+        client->readTimeout = 30;
+
+        const QByteArray hostBytes = m_host.toUtf8();
+        client->serverHost = strdup(hostBytes.constData());
+        client->serverPort = m_port;
+
+        CredentialCtx credCtx{
+            this,
+            m_username,
+            m_password,
+            m_ignoreCert,
+            &m_authPromptTriggered,
+            &m_authUsernameRequired,
+        };
+
+        rfbClientSetClientData(client, &kSessionTag, this);
+        rfbClientSetClientData(client, &kCredCtxTag, &credCtx);
+
+        client->MallocFrameBuffer = &VncClientBridge::mallocFrameBuffer;
+        client->GotFrameBufferUpdate = &VncSession::onGotFrameBufferUpdate;
+        client->FinishedFrameBufferUpdate = &VncSession::onFinishedFrameBufferUpdate;
+        client->GetPassword = &VncSession::onGetPassword;
+        client->GetCredential = &trampolineGetCredential;
+        client->GotXCutText = &VncSession::onGotXCutText;
+        client->GotXCutTextUTF8 = &VncSession::onGotXCutTextUtf8;
+        client->Bell = &VncSession::onBell;
+
+        char progName[] = "reach";
+        char *argv[] = {progName, nullptr};
+        int argc = 1;
+
+        if (rfbInitClient(client, &argc, argv)) {
+            connectedOk = true;
+            break;
+        }
+        client = nullptr; // rfbInitClient already freed client on failure.
+
+        if (m_stopRequested.load() || m_authPromptTriggered.load())
+            break;
+        // Embedded/PLC VNC servers may refuse an immediate reconnect within ~50ms
+        // after a prior socket closed; retry once after a short cooldown.
+        if (!t_lastVncError.contains(QStringLiteral("ConnectClientToTcpAddr"), Qt::CaseInsensitive))
+            break;
     }
 
-    // Little-endian xRGB layout matching QImage::Format_RGB32 directly.
-    client->format.bitsPerPixel = 32;
-    client->format.depth = 24;
-    client->format.redShift = 16;
-    client->format.greenShift = 8;
-    client->format.blueShift = 0;
-    client->format.redMax = 255;
-    client->format.greenMax = 255;
-    client->format.blueMax = 255;
-    client->format.bigEndian = 0;
-    client->format.trueColour = 1;
-
-    client->appData.shareDesktop = TRUE;
-    client->appData.viewOnly = FALSE;
-    client->appData.encodingsString = "tight zrle ultra copyrect hextile zlib corre rre raw";
-    client->appData.compressLevel = 6;
-    client->appData.qualityLevel = 8;
-    client->appData.enableJPEG = TRUE;
-    // Let the remote server paint its cursor into the framebuffer so every
-    // hypervisor/KVM/desktop cursor renders cleanly without shape artifacts.
-    client->appData.useRemoteCursor = FALSE;
-
-    client->canHandleNewFBSize = TRUE;
-    client->connectTimeout = 5;
-    client->readTimeout = 30;
-
-    const QByteArray hostBytes = m_host.toUtf8();
-    client->serverHost = strdup(hostBytes.constData());
-    client->serverPort = m_port;
-
-    CredentialCtx credCtx{
-        this,
-        m_username,
-        m_password,
-        m_ignoreCert,
-        &m_authPromptTriggered,
-        &m_authUsernameRequired,
-    };
-
-    rfbClientSetClientData(client, &kSessionTag, this);
-    rfbClientSetClientData(client, &kCredCtxTag, &credCtx);
-
-    client->MallocFrameBuffer = &VncClientBridge::mallocFrameBuffer;
-    client->GotFrameBufferUpdate = &VncSession::onGotFrameBufferUpdate;
-    client->FinishedFrameBufferUpdate = &VncSession::onFinishedFrameBufferUpdate;
-    client->GetPassword = &VncSession::onGetPassword;
-    client->GetCredential = &trampolineGetCredential;
-    client->GotXCutText = &VncSession::onGotXCutText;
-    client->GotXCutTextUTF8 = &VncSession::onGotXCutTextUtf8;
-    client->Bell = &VncSession::onBell;
-
-    char progName[] = "reach";
-    char *argv[] = {progName, nullptr};
-    int argc = 1;
-
-    if (!rfbInitClient(client, &argc, argv)) {
-        // rfbInitClient already called rfbClientCleanup on failure.
+    if (!connectedOk || !client) {
         if (m_stopRequested.load())
             return;
 

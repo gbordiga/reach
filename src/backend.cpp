@@ -1630,8 +1630,11 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
         return;
     }
 
-    // SSH handles ProxyJump bastions and interactive diagnostics inside its own terminal.
-    const bool needsPrecheck = m_precheckEnabled && !force && conn.protocol != QStringLiteral("ssh");
+    // SSH handles ProxyJump inside its terminal; built-in VNC connects directly so
+    // embedded/PLC servers with single-connection backlogs never reject a rapid precheck+connect pair.
+    const bool needsPrecheck = m_precheckEnabled && !force
+        && conn.protocol != QStringLiteral("ssh")
+        && conn.protocol != QStringLiteral("vnc");
     if (!needsPrecheck) {
         proceedAfterPrecheck(conn, forcePrompt);
         return;
@@ -1931,6 +1934,19 @@ void Backend::openVncSession(const Connection &conn, const ResolvedCredential &r
                 storeSecretForHostOrCredential(hostId, user, {}, pwd, saveFlag);
             });
     connect(session, &VncSession::windowClosed, session, &QObject::deleteLater);
+    const QString wsId = currentWorkspace().meta.id;
+    const QString hostId = conn.id;
+    connect(session, &VncSession::stateChanged, this, [this, session, hostId, wsId]() {
+        if (currentWorkspace().meta.id != wsId)
+            return;
+        if (session->state() == QStringLiteral("connected")) {
+            m_probes.insert(hostId, {ProbeState::Online, 1});
+            rebuildView();
+        } else if (session->state() == QStringLiteral("error")) {
+            m_probes.insert(hostId, {ProbeState::Offline, -1});
+            rebuildView();
+        }
+    });
     emit vncSessionRequested(session);
     session->start();
 }
