@@ -120,14 +120,15 @@ Dialog {
                         Label {
                             Layout.fillWidth: true
                             text: dlg.hostName
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(13)
                             font.bold: true
                             elide: Text.ElideRight
                         }
                         Label {
                             Layout.fillWidth: true
                             text: dlg.targetDisplay
-                            font.pixelSize: 11
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(11)
                             color: dlg.mutedColor
                             elide: Text.ElideRight
                         }
@@ -136,7 +137,7 @@ Dialog {
                     Rectangle {
                         visible: dlg.probeState === "online" || dlg.probeState === "offline"
                         implicitWidth: dlg.probeState === "online" ? (latText.implicitWidth + 10) : 24
-                        implicitHeight: 20
+                        implicitHeight: theme.spacePx(20)
                         radius: Math.min(4, theme.radius)
                         color: dlg.probeState === "online"
                             ? Qt.rgba((theme.colors.green || "#587539").r, (theme.colors.green || "#587539").g, (theme.colors.green || "#587539").b, 0.16)
@@ -147,7 +148,8 @@ Dialog {
                             id: latText
                             visible: dlg.probeState === "online"
                             anchors.centerIn: parent
-                            font.pixelSize: 10
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(10)
                             font.bold: true
                             color: theme.colors.green || "#587539"
                             text: {
@@ -241,6 +243,7 @@ Dialog {
                     padding: 0
                     Material.roundedScale: theme.radius
                     focusPolicy: Qt.NoFocus
+                    Accessible.name: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
                     ToolTip.visible: hovered
                     ToolTip.text: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
                     onClicked: dlg.showPassword = !dlg.showPassword

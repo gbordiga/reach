@@ -8,7 +8,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     modal: true
     focus: true
-    padding: 24
+    padding: theme.spacePx(24)
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection || theme.foreground
@@ -19,30 +19,31 @@ Popup {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     ColumnLayout {
-        spacing: 14
+        spacing: theme.spacePx(14)
         LayoutMirroring.enabled: help.rightToLeft
         LayoutMirroring.childrenInherit: true
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: theme.spacePx(12)
 
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Keyboard shortcuts")
-                font.pixelSize: 16
+                font.pixelSize: theme.fontPx(16)
                 font.bold: true
             }
 
             Label {
                 text: "v" + Qt.application.version
-                font.pixelSize: 11
+                font.family: theme.monoFont
+                font.pixelSize: theme.fontPx(11)
                 color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.62)
             }
         }
 
         ColumnLayout {
-            spacing: 7
+            spacing: theme.spacePx(7)
 
             Repeater {
                 model: [
@@ -68,19 +69,20 @@ Popup {
                 delegate: RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    spacing: 20
+                    spacing: theme.spacePx(20)
 
                     Label {
-                        Layout.preferredWidth: 168
+                        Layout.preferredWidth: theme.spacePx(176)
                         text: modelData.keys
                         color: theme.accent
+                        font.family: theme.monoFont
                         font.bold: true
-                        font.pixelSize: 12
+                        font.pixelSize: theme.fontPx(11)
                     }
                     Label {
                         Layout.fillWidth: true
                         text: modelData.action
-                        font.pixelSize: 12
+                        font.pixelSize: theme.fontPx(12)
                     }
                 }
             }

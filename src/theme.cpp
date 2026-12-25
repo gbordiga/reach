@@ -4,10 +4,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -41,13 +43,72 @@ double luminance(const QColor &c) {
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
 }
 
+QColor mixColors(const QColor &a, const QColor &b, double weightB) {
+    const double w = std::clamp(weightB, 0.0, 1.0);
+    return QColor(static_cast<int>(std::lround(a.red() * (1.0 - w) + b.red() * w)),
+                  static_cast<int>(std::lround(a.green() * (1.0 - w) + b.green() * w)),
+                  static_cast<int>(std::lround(a.blue() * (1.0 - w) + b.blue() * w)));
+}
+
+void parseShellTomlFile(const QString &path, Theme::ShellMetrics *metrics) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    static const QRegularExpression sectionRe(R"re(^\s*\[([a-z0-9_.-]+)\]\s*(?:#.*)?$)re");
+    static const QRegularExpression kvRe(R"re(^\s*([a-z0-9_-]+)\s*=\s*(.+?)\s*$)re");
+    QString section;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (const auto sm = sectionRe.match(line); sm.hasMatch()) {
+            section = sm.captured(1);
+            continue;
+        }
+        const auto kv = kvRe.match(line);
+        if (!kv.hasMatch())
+            continue;
+        const QString key = kv.captured(1);
+        QString raw = kv.captured(2);
+        const int commentPos = raw.indexOf('#');
+        if (commentPos >= 0)
+            raw = raw.left(commentPos).trimmed();
+        if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))
+            raw = raw.mid(1, raw.size() - 2).trimmed();
+
+        if (section == QLatin1String("font") && key == QLatin1String("base-size")) {
+            bool ok = false;
+            const double val = raw.toDouble(&ok);
+            if (ok && val > 0.0)
+                metrics->baseSize = std::clamp(static_cast<int>(std::lround(val)), 8, 28);
+        } else if (section == QLatin1String("spacing")) {
+            if (key == QLatin1String("scale")) {
+                bool ok = false;
+                const double val = raw.toDouble(&ok);
+                if (ok && val > 0.0)
+                    metrics->spacingScale = std::clamp(val, 0.5, 2.5);
+            } else if (key == QLatin1String("scale-with-font")) {
+                if (raw == QLatin1String("true"))
+                    metrics->scaleWithFont = true;
+                else if (raw == QLatin1String("false"))
+                    metrics->scaleWithFont = false;
+            }
+        }
+    }
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
+      m_userShellPath(directory.isEmpty() ? QDir::homePath() + "/.config/omarchy/shell.toml"
+                                          : m_directory + "/shell.toml"),
+      m_watchFontconfig(directory.isEmpty()) {
+    const QString fixedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    m_monoFont = fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
     m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
+    m_debounce.setInterval(150);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
@@ -163,7 +224,43 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
         mode = background.red() + background.green() + background.blue() > 382 ? "light" : "dark";
     }
     palette.light = mode == "light";
+
+    // Derive tonal surface roles when a minimal or ANSI-only theme omits them so
+    // the three-pane layout preserves clear structural separation.
+    if (palette.colors.contains("background") && palette.colors.contains("foreground")) {
+        const QColor bg = palette.colors.value("background");
+        const QColor fg = palette.colors.value("foreground");
+        if (!palette.colors.contains("lighter_background")) {
+            palette.colors.insert("lighter_background",
+                                  palette.light ? mixColors(bg, QColor(Qt::white), 0.55) : mixColors(bg, fg, 0.05));
+        }
+        if (!palette.colors.contains("dark_background")) {
+            palette.colors.insert("dark_background",
+                                  palette.light ? mixColors(bg, fg, 0.06) : mixColors(bg, QColor(Qt::black), 0.22));
+        }
+        if (!palette.colors.contains("bright_foreground"))
+            palette.colors.insert("bright_foreground", fg);
+    }
     return palette;
+}
+
+Theme::ShellMetrics Theme::readShellMetrics(const QString &themeShellPath, const QString &userShellPath) {
+    ShellMetrics metrics;
+    parseShellTomlFile(themeShellPath, &metrics);
+    parseShellTomlFile(userShellPath, &metrics);
+    return metrics;
+}
+
+int Theme::fontPx(int baseline) const {
+    if (baseline <= 0)
+        return 0;
+    return std::max(1, static_cast<int>(std::lround(baseline * uiScale())));
+}
+
+int Theme::spacePx(int baseline) const {
+    if (baseline <= 0)
+        return 0;
+    return std::max(1, static_cast<int>(std::lround(baseline * spaceScale())));
 }
 
 QColor Theme::color(const QString &key) const {
@@ -186,6 +283,20 @@ QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
 }
 
+QColor Theme::textDim() const {
+    if (m_colors.contains("dark_foreground"))
+        return m_colors.value("dark_foreground");
+    if (m_colors.contains("dark_fg"))
+        return m_colors.value("dark_fg");
+    return m_light ? mixColors(foreground(), background(), 1.0 / 3.0) : foreground().darker(150);
+}
+
+QColor Theme::textFaint() const {
+    if (m_colors.contains("muted"))
+        return m_colors.value("muted");
+    return m_light ? mixColors(foreground(), background(), 0.5) : foreground().darker(200);
+}
+
 void Theme::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
@@ -194,11 +305,19 @@ void Theme::reload() {
     // A theme switch replaces symlinks and files, so watch the parents too and
     // re-arm after every change. Watching the nearest existing ancestor means
     // installing Omarchy later works without restarting the app.
-    QString ancestor = m_directory;
-    while (!QFileInfo::exists(ancestor) && ancestor != "/")
-        ancestor = QFileInfo(ancestor).absolutePath();
-    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
+    auto addWithAncestor = [](QStringList *out, const QString &target) {
+        QString ancestor = target;
+        while (!QFileInfo::exists(ancestor) && ancestor != "/")
+            ancestor = QFileInfo(ancestor).absolutePath();
+        *out << ancestor << QFileInfo(ancestor).absolutePath() << target;
+    };
+    QStringList candidates;
+    addWithAncestor(&candidates, m_directory);
+    candidates << (m_directory + "/theme") << (m_directory + "/theme/colors.toml")
+               << (m_directory + "/theme/shell.toml");
+    addWithAncestor(&candidates, m_userShellPath);
+    if (m_watchFontconfig)
+        addWithAncestor(&candidates, QDir::homePath() + "/.config/fontconfig/fonts.conf");
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
@@ -206,9 +325,18 @@ void Theme::reload() {
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
+    const ShellMetrics shell = readShellMetrics(m_directory + "/theme/shell.toml", m_userShellPath);
+    const QString fixedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    const QString nextMono = fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
+    if (palette.colors != m_colors || light != m_light || shell.baseSize != m_textSize
+        || !qFuzzyCompare(shell.spacingScale, m_spacingScale) || shell.scaleWithFont != m_scaleWithFont
+        || nextMono != m_monoFont) {
         m_colors = palette.colors;
         m_light = light;
+        m_textSize = shell.baseSize;
+        m_spacingScale = shell.spacingScale;
+        m_scaleWithFont = shell.scaleWithFont;
+        m_monoFont = nextMono;
         emit changed();
     }
 }

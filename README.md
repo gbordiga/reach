@@ -21,7 +21,7 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hyp
   - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports cleanly as `web` `/ui/`)
 - **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
 - **Responsive layout with accordion grouping:** sort by `Group` or `Protocol` to fold/unfold collapsible sections cleanly, resize either side column via draggable dividers (saved per workspace; double-click to reset), and shrink down smoothly to compact split widths.
-- **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`6`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
+- **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`5`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
 - **Native desktop dialogs:** Import/Export use `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
 - **Headless CLI:** JSON-capable workspace, credential, import/export, and reachability commands with no display required.
 
@@ -86,7 +86,7 @@ Run `reach --demo` to explore sample workspaces, groups, and credentials without
 
 ## Notes on packaging & CI
 
-`.github/workflows/test.yml` uses the shared Omarchy app workflow, which pulls dependencies from `omacom/omarchy-pkgs`. Until a package recipe is submitted there, run `./bin/test` locally to execute the full suite.
+`.github/workflows/test.yml` reads dependencies from `omacom/omarchy-pkgs` once `pkgbuilds/reach/PKGBUILD` lands there and falls back to Reach's Arch dependency list until then so CI runs cleanly on every push.
 
 ## License
 

@@ -32,8 +32,8 @@ Rectangle {
         }
     }
 
-    implicitWidth: Math.max(compact ? 40 : 48, lbl.implicitWidth + (compact ? 12 : 16))
-    implicitHeight: compact ? 20 : 22
+    implicitWidth: Math.max(theme.spacePx(compact ? 40 : 48), lbl.implicitWidth + theme.spacePx(compact ? 12 : 16))
+    implicitHeight: Math.max(theme.spacePx(compact ? 20 : 22), lbl.implicitHeight + 6)
     radius: Math.min(4, theme.radius)
     color: Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.14 : 0.22)
     border.width: 1
@@ -43,7 +43,8 @@ Rectangle {
         id: lbl
         anchors.centerIn: parent
         text: badge.label
-        font.pixelSize: badge.compact ? 9 : 10
+        font.family: theme.monoFont
+        font.pixelSize: theme.fontPx(badge.compact ? 9 : 10)
         font.bold: true
         font.letterSpacing: 0.6
         color: badge.tint

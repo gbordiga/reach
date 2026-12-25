@@ -24,9 +24,13 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color panelColor: theme.colors.lighter_background || theme.background
     readonly property color sidebarColor: theme.colors.dark_background || theme.background
-    readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
+    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+    readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)
+    readonly property color selectionColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
-    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.04 : 0.05)
+    readonly property color hoverBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+    readonly property color pressedBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color dangerColor: theme.colors.red || "#e0265c"
     readonly property color okColor: theme.colors.green || "#587539"
     readonly property color warnColor: theme.colors.orange || "#b15c00"
@@ -386,11 +390,13 @@ ApplicationWindow {
                             id: wsSwitcher
                             objectName: "workspaceSwitcher"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 46
+                            Layout.preferredHeight: Math.max(theme.spacePx(46), wsInfoCol.implicitHeight + 14)
                             radius: Math.min(6, theme.radius)
-                            color: wsMouse.containsMouse ? theme.colors.selection : win.panelColor
+                            color: wsMouse.containsMouse ? win.hoverBg : win.panelColor
                             border.width: 1
-                            border.color: win.borderColor
+                            border.color: wsMouse.containsMouse ? theme.accent : win.borderColor
+                            Accessible.role: Accessible.Button
+                            Accessible.name: backend.activeWorkspace.name || "Reach"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -406,20 +412,21 @@ ApplicationWindow {
                                 }
 
                                 ColumnLayout {
+                                    id: wsInfoCol
                                     Layout.fillWidth: true
                                     spacing: 0
 
                                     Label {
                                         Layout.fillWidth: true
                                         text: backend.activeWorkspace.name || "Reach"
-                                        font.pixelSize: 13
+                                        font.pixelSize: theme.fontPx(13)
                                         font.bold: true
                                         elide: Text.ElideRight
                                     }
                                     Label {
                                         Layout.fillWidth: true
                                         text: qsTr("Workspace · %Ln hosts", "", backend.totalCount)
-                                        font.pixelSize: 10
+                                        font.pixelSize: theme.fontPx(10)
                                         color: win.mutedColor
                                         elide: Text.ElideRight
                                     }
@@ -427,7 +434,7 @@ ApplicationWindow {
 
                                 IconGlyph {
                                     name: "chevron-down"
-size: 14
+                                    size: 14
                                     color: win.mutedColor
                                 }
                             }
@@ -444,11 +451,11 @@ size: 14
                         // Segmented mode toggle: Hosts | Credentials.
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 34
+                            Layout.preferredHeight: theme.spacePx(34)
                             radius: Math.min(6, theme.radius)
                             color: win.subtleBg
                             border.width: 1
-                            border.color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.55)
+                            border.color: win.dividerColor
 
                             RowLayout {
                                 anchors.fill: parent
@@ -462,7 +469,11 @@ size: 14
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: Math.min(4, theme.radius)
-                                    color: !win.isCredView ? theme.background : "transparent"
+                                    color: !win.isCredView ? theme.background : (hostsTabHover.hovered ? win.hoverBg : "transparent")
+                                    border.width: !win.isCredView ? 1 : 0
+                                    border.color: win.dividerColor
+
+                                    HoverHandler { id: hostsTabHover }
 
                                     RowLayout {
                                         id: hostsTabRow
@@ -475,7 +486,7 @@ size: 14
                                         }
                                         Label {
                                             text: qsTr("Hosts")
-                                            font.pixelSize: win.compactWidth ? 11 : 12
+                                            font.pixelSize: theme.fontPx(win.compactWidth ? 11 : 12)
                                             font.bold: !win.isCredView
                                             color: !win.isCredView ? theme.foreground : win.mutedColor
                                             elide: Text.ElideRight
@@ -496,7 +507,11 @@ size: 14
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: Math.min(4, theme.radius)
-                                    color: win.isCredView ? theme.background : "transparent"
+                                    color: win.isCredView ? theme.background : (credsTabHover.hovered ? win.hoverBg : "transparent")
+                                    border.width: win.isCredView ? 1 : 0
+                                    border.color: win.dividerColor
+
+                                    HoverHandler { id: credsTabHover }
 
                                     RowLayout {
                                         id: credsTabRow
@@ -509,7 +524,7 @@ size: 14
                                         }
                                         Label {
                                             text: qsTr("Credentials")
-                                            font.pixelSize: win.compactWidth ? 11 : 12
+                                            font.pixelSize: theme.fontPx(win.compactWidth ? 11 : 12)
                                             font.bold: win.isCredView
                                             color: win.isCredView ? theme.foreground : win.mutedColor
                                             elide: Text.ElideRight
@@ -546,13 +561,15 @@ size: 14
                                         required property var modelData
                                         readonly property bool active: backend.groupFilter === modelData.key
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: 33
+                                        Layout.preferredHeight: theme.spacePx(33)
                                         radius: Math.min(4, theme.radius)
                                         color: ungrpDrop.containsDrag
                                             ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                                            : (active ? theme.colors.selection : "transparent")
+                                            : (active ? win.selectionColor : (quickRowHover.hovered ? win.hoverBg : "transparent"))
                                         border.width: ungrpDrop.containsDrag ? 1.5 : 0
                                         border.color: theme.accent
+
+                                        HoverHandler { id: quickRowHover }
 
                                         DropArea {
                                             id: ungrpDrop
@@ -573,13 +590,13 @@ size: 14
 
                                             IconGlyph {
                                                 name: active && modelData.icon === "star" ? "star-filled" : modelData.icon
-size: 14
+                                                size: 14
                                                 color: active ? theme.accent : win.mutedColor
                                             }
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: modelData.label
-                                                font.pixelSize: 12
+                                                font.pixelSize: theme.fontPx(12)
                                                 font.bold: active
                                                 elide: Text.ElideRight
                                             }
@@ -588,7 +605,8 @@ size: 14
                                                     const _lang = translator.language
                                                     return modelData.count.toLocaleString(Qt.locale(), 'f', 0)
                                                 }
-                                                font.pixelSize: 11
+                                                font.family: theme.monoFont
+                                                font.pixelSize: theme.fontPx(11)
                                                 color: active ? theme.foreground : win.mutedColor
                                             }
                                         }
@@ -604,7 +622,7 @@ size: 14
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 1
-                                color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
+                                color: win.dividerColor
                             }
 
                             RowLayout {
@@ -616,7 +634,7 @@ size: 14
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("GROUPS")
-                                    font.pixelSize: 10
+                                    font.pixelSize: theme.fontPx(10)
                                     font.bold: true
                                     font.letterSpacing: 0.9
                                     color: win.mutedColor
@@ -632,6 +650,7 @@ size: 14
                                     padding: 0
                                     Material.roundedScale: theme.radius
                                     focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("New folder")
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("New folder")
                                     onClicked: groupDialog.openCreate(win.isSpecificGroup ? backend.groupFilter : "", true)
@@ -657,11 +676,11 @@ size: 14
                                     readonly property bool active: backend.groupFilter === modelData.path
                                     readonly property bool rowHovered: grpHover.hovered
                                     width: ListView.view.width
-                                    height: 31
+                                    height: theme.spacePx(31)
                                     radius: Math.min(4, theme.radius)
                                     color: grpDrop.containsDrag
                                         ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                                        : (active ? theme.colors.selection : (rowHovered ? win.subtleBg : "transparent"))
+                                        : (active ? win.selectionColor : (rowHovered ? win.hoverBg : "transparent"))
                                     border.width: grpDrop.containsDrag ? 1.5 : 0
                                     border.color: theme.accent
 
@@ -725,7 +744,7 @@ size: 14
                                         Label {
                                             Layout.fillWidth: true
                                             text: modelData.label
-                                            font.pixelSize: 12
+                                            font.pixelSize: theme.fontPx(12)
                                             font.bold: active
                                             elide: Text.ElideRight
                                         }
@@ -771,7 +790,8 @@ size: 14
                                                 const _lang = translator.language
                                                 return modelData.count.toLocaleString(Qt.locale(), 'f', 0)
                                             }
-                                            font.pixelSize: 10
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(10)
                                             color: active ? theme.foreground : win.mutedColor
                                         }
                                     }
@@ -846,7 +866,7 @@ size: 13
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 1
-                            color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
+                            color: win.dividerColor
                         }
 
                         // Compact bottom actions.
@@ -858,7 +878,7 @@ size: 13
                                 objectName: "newButton"
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignVCenter
-                                implicitHeight: 32
+                                implicitHeight: theme.spacePx(32)
                                 topInset: 0
                                 bottomInset: 0
                                 verticalPadding: 0
@@ -871,19 +891,20 @@ size: 13
                                 contentItem: RowLayout {
                                     spacing: 5
                                     IconGlyph { name: "plus"; size: 13; color: theme.foreground }
-                                    Label { text: qsTr("New"); font.pixelSize: 12; color: theme.foreground }
+                                    Label { text: qsTr("New"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
                                 }
                             }
                             Button {
                                 Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
-                                implicitHeight: 32
+                                implicitHeight: theme.spacePx(32)
                                 topInset: 0
                                 bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Import")
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Import")
                                 onClicked: importExportPopup.openImport()
@@ -894,13 +915,14 @@ size: 13
                             Button {
                                 Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
-                                implicitHeight: 32
+                                implicitHeight: theme.spacePx(32)
                                 topInset: 0
                                 bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Export")
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Export")
                                 onClicked: importExportPopup.openExport()
@@ -911,13 +933,14 @@ size: 13
                             Button {
                                 Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
-                                implicitHeight: 32
+                                implicitHeight: theme.spacePx(32)
                                 topInset: 0
                                 bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Keyboard shortcuts")
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Keyboard shortcuts")
                                 onClicked: help.opened ? help.close() : help.open()
@@ -940,7 +963,7 @@ size: 13
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
                     z: 10
-                    color: (dragging || sidebarSplitMouse.containsMouse) ? theme.accent : win.borderColor
+                    color: (dragging || sidebarSplitMouse.containsMouse) ? theme.accent : win.dividerColor
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -1009,7 +1032,7 @@ size: 13
                             // Search bar with icon.
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 40
+                                Layout.preferredHeight: theme.spacePx(40)
                                 radius: Math.min(6, theme.radius)
                                 color: win.panelColor
                                 border.width: searchField.activeFocus ? 1.5 : 1
@@ -1023,7 +1046,7 @@ size: 13
 
                                     IconGlyph {
                                         name: "search"
-size: 15
+                                        size: 15
                                         color: searchField.activeFocus ? theme.accent : win.mutedColor
                                     }
 
@@ -1032,10 +1055,10 @@ size: 15
                                         objectName: "searchField"
                                         Layout.fillWidth: true
                                         color: theme.foreground
-                                        selectionColor: theme.colors.selection || theme.accent
+                                        selectionColor: win.selectionColor
                                         selectedTextColor: theme.foreground
                                         selectByMouse: true
-                                        font.pixelSize: 13
+                                        font.pixelSize: theme.fontPx(13)
                                         verticalAlignment: TextInput.AlignVCenter
                                         clip: true
                                         onTextChanged: backend.setSearchQuery(text)
@@ -1051,7 +1074,7 @@ size: 15
                                             elide: Text.ElideRight
                                             visible: searchField.text === ""
                                             text: qsTr("Search hosts, users, groups, or credentials…")
-                                            font.pixelSize: 13
+                                            font.pixelSize: theme.fontPx(13)
                                             color: win.mutedColor
                                         }
                                     }
@@ -1060,14 +1083,16 @@ size: 15
                                         visible: searchField.text === "" && !searchField.activeFocus
                                         implicitWidth: 22
                                         implicitHeight: 20
-                                        radius: 3
+                                        radius: Math.min(3, theme.radius)
                                         color: win.subtleBg
                                         border.width: 1
                                         border.color: win.borderColor
                                         Label {
                                             anchors.centerIn: parent
                                             text: "/"
-                                            font.pixelSize: 11
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(11)
+                                            font.bold: true
                                             color: win.mutedColor
                                         }
                                     }
@@ -1080,6 +1105,9 @@ size: 15
                                         padding: 0
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
+                                        Accessible.name: qsTr("Clear search")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("Clear search")
                                         onClicked: backend.setSearchQuery("")
                                         contentItem: Item {
                                             IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: win.mutedColor }
@@ -1105,11 +1133,13 @@ size: 15
                                         required property var modelData
                                         readonly property bool active: backend.protocolFilter === modelData.key
                                         implicitWidth: chipRow.implicitWidth + 18
-                                        implicitHeight: 26
+                                        implicitHeight: theme.spacePx(26)
                                         radius: Math.min(4, theme.radius)
-                                        color: active ? theme.accent : win.panelColor
-                                        border.width: active ? 0 : 1
-                                        border.color: win.borderColor
+                                        color: active ? theme.accent : (chipHover.hovered ? win.hoverBg : win.panelColor)
+                                        border.width: 1
+                                        border.color: active ? theme.accent : win.borderColor
+
+                                        HoverHandler { id: chipHover }
 
                                         RowLayout {
                                             id: chipRow
@@ -1124,7 +1154,7 @@ size: 15
                                             }
                                             Label {
                                                 text: modelData.label
-                                                font.pixelSize: 11
+                                                font.pixelSize: theme.fontPx(11)
                                                 font.bold: active
                                                 color: active ? theme.accentForeground : theme.foreground
                                             }
@@ -1150,7 +1180,7 @@ size: 15
 
                                     Label {
                                         text: win.activeViewTitle()
-                                        font.pixelSize: win.ultraCompactCenter ? 14 : 15
+                                        font.pixelSize: theme.fontPx(win.ultraCompactCenter ? 14 : 15)
                                         font.bold: true
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
@@ -1164,9 +1194,11 @@ size: 15
                                         implicitWidth: 26
                                         implicitHeight: 24
                                         radius: Math.min(4, theme.radius)
-                                        color: grpActMouse.containsMouse ? theme.colors.selection : win.subtleBg
+                                        color: grpActMouse.containsMouse ? win.hoverBg : win.subtleBg
                                         border.width: 1
                                         border.color: win.borderColor
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: qsTr("More actions")
 
                                         IconGlyph {
                                             anchors.centerIn: parent
@@ -1189,15 +1221,17 @@ size: 15
                                 Label {
                                     visible: !win.ultraCompactCenter
                                     text: qsTr("%Ln hosts", "", backend.filteredCount)
-                                    font.pixelSize: 11
+                                    font.family: theme.monoFont
+                                    font.pixelSize: theme.fontPx(11)
                                     color: win.mutedColor
                                 }
 
                                 Button {
+                                    id: checkVisibleBtn
                                     flat: true
                                     Layout.alignment: Qt.AlignVCenter
                                     implicitWidth: checkBtnRow.implicitWidth + (win.ultraCompactCenter ? 12 : 16)
-                                    implicitHeight: 32
+                                    implicitHeight: theme.spacePx(32)
                                     topInset: 0
                                     bottomInset: 0
                                     verticalPadding: 0
@@ -1206,9 +1240,14 @@ size: 15
                                     enabled: backend.filteredCount > 0 && !backend.probing
                                     Material.roundedScale: theme.radius
                                     focusPolicy: Qt.NoFocus
+                                    Accessible.name: backend.probing ? qsTr("Checking…") : qsTr("Check")
                                     ToolTip.visible: win.ultraCompactCenter && hovered
                                     ToolTip.text: backend.probing ? qsTr("Checking…") : qsTr("Check")
                                     onClicked: backend.probeVisible()
+                                    background: Rectangle {
+                                        radius: Math.min(4, theme.radius)
+                                        color: checkVisibleBtn.down ? win.pressedBg : (checkVisibleBtn.hovered ? win.hoverBg : "transparent")
+                                    }
                                     contentItem: RowLayout {
                                         id: checkBtnRow
                                         spacing: 5
@@ -1216,7 +1255,7 @@ size: 15
                                         Label {
                                             visible: !win.ultraCompactCenter
                                             text: backend.probing ? qsTr("Checking…") : qsTr("Check")
-                                            font.pixelSize: 11
+                                            font.pixelSize: theme.fontPx(11)
                                             color: theme.foreground
                                         }
                                     }
@@ -1226,8 +1265,8 @@ size: 15
                                     objectName: "sortCombo"
                                     Layout.alignment: Qt.AlignVCenter
                                     Layout.preferredWidth: win.ultraCompactCenter ? 96 : 108
-                                    Layout.preferredHeight: 32
-                                    font.pixelSize: 11
+                                    Layout.preferredHeight: theme.spacePx(32)
+                                    font.pixelSize: theme.fontPx(11)
                                     topPadding: 4
                                     bottomPadding: 4
                                     Material.roundedScale: theme.radius
@@ -1266,7 +1305,7 @@ size: 15
                                         readonly property bool selectedRow: !isSection && modelData.id === backend.selectedId
                                         readonly property var res: (!isSection && modelData.resolvedCredential) ? modelData.resolvedCredential : ({})
                                         width: ListView.view.width
-                                        height: isSection ? 36 : 62
+                                        height: isSection ? theme.spacePx(36) : Math.max(theme.spacePx(62), hostRowCol.implicitHeight + 18)
 
                                         // Accordion section header (Group or Protocol).
                                         Rectangle {
@@ -1278,7 +1317,7 @@ size: 15
                                             radius: Math.min(6, theme.radius)
                                             color: sectionDrop.containsDrag
                                                 ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
-                                                : (sectionMouse.containsMouse ? theme.colors.selection : win.subtleBg)
+                                                : (sectionMouse.containsMouse ? win.hoverBg : win.subtleBg)
                                             border.width: 1
                                             border.color: sectionDrop.containsDrag ? theme.accent : win.borderColor
 
@@ -1338,7 +1377,7 @@ size: 15
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 24
                                                     text: modelData.label || ""
-                                                    font.pixelSize: 12
+                                                    font.pixelSize: theme.fontPx(12)
                                                     font.bold: true
                                                     color: theme.foreground
                                                     elide: Text.ElideRight
@@ -1350,7 +1389,7 @@ size: 15
                                                     radius: Math.min(4, theme.radius)
                                                     color: win.panelColor
                                                     border.width: 1
-                                                    border.color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
+                                                    border.color: win.dividerColor
 
                                                     RowLayout {
                                                         id: secCountRow
@@ -1367,7 +1406,8 @@ size: 15
                                                             text: (!win.ultraCompactCenter && (modelData.onlineCount || 0) > 0)
                                                                 ? ((modelData.onlineCount || 0) + "/" + (modelData.count || 0))
                                                                 : String(modelData.count || 0)
-                                                            font.pixelSize: 10
+                                                            font.family: theme.monoFont
+                                                            font.pixelSize: theme.fontPx(10)
                                                             font.bold: true
                                                             color: win.mutedColor
                                                         }
@@ -1383,8 +1423,8 @@ size: 15
                                             anchors.fill: parent
                                             radius: Math.min(6, theme.radius)
                                             color: rowDelegate.selectedRow
-                                                ? theme.colors.selection
-                                                : (rowMouse.containsMouse ? win.panelColor : "transparent")
+                                                ? win.selectionColor
+                                                : (rowMouse.containsMouse ? win.hoverBg : "transparent")
                                             border.width: 1
                                             border.color: rowDelegate.selectedRow ? theme.accent : (rowMouse.containsMouse ? win.borderColor : "transparent")
 
@@ -1464,6 +1504,7 @@ size: 15
                                                 }
 
                                                 ColumnLayout {
+                                                    id: hostRowCol
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 24
                                                     spacing: 3
@@ -1481,7 +1522,7 @@ size: 15
                                                         Label {
                                                             id: hostNameLabel
                                                             text: modelData.name || ""
-                                                            font.pixelSize: 13
+                                                            font.pixelSize: theme.fontPx(13)
                                                             font.bold: true
                                                             elide: Text.ElideRight
                                                             Layout.fillWidth: true
@@ -1514,7 +1555,8 @@ size: 15
                                                             Layout.fillWidth: true
                                                             Layout.minimumWidth: 24
                                                             text: modelData.displayTarget || ""
-                                                            font.pixelSize: 11
+                                                            font.family: theme.monoFont
+                                                            font.pixelSize: theme.fontPx(11)
                                                             color: win.mutedColor
                                                             elide: Text.ElideRight
                                                         }
@@ -1522,7 +1564,7 @@ size: 15
                                                         Label {
                                                             visible: !win.compactCenter && (modelData.group || "") !== "" && backend.groupFilter !== modelData.group && backend.sortMode !== "group"
                                                             text: modelData.group || ""
-                                                            font.pixelSize: 10
+                                                            font.pixelSize: theme.fontPx(10)
                                                             color: win.mutedColor
                                                             elide: Text.ElideLeft
                                                             Layout.maximumWidth: 130
@@ -1536,7 +1578,7 @@ size: 15
                                                     implicitWidth: modelData.probeState === "online"
                                                         ? (latLbl.implicitWidth + (win.ultraCompactCenter ? 8 : 10))
                                                         : 24
-                                                    implicitHeight: 20
+                                                    implicitHeight: theme.spacePx(20)
                                                     radius: Math.min(4, theme.radius)
                                                     color: modelData.probeState === "online"
                                                         ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.14)
@@ -1548,7 +1590,8 @@ size: 15
                                                         id: latLbl
                                                         visible: modelData.probeState === "online"
                                                         anchors.centerIn: parent
-                                                        font.pixelSize: 10
+                                                        font.family: theme.monoFont
+                                                        font.pixelSize: theme.fontPx(10)
                                                         font.bold: true
                                                         color: win.okColor
                                                         text: {
@@ -1573,6 +1616,8 @@ size: 15
                                                 Item {
                                                     Layout.preferredWidth: 22
                                                     Layout.preferredHeight: 22
+                                                    Accessible.role: Accessible.Button
+                                                    Accessible.name: qsTr("Toggle favorite")
                                                     IconGlyph {
                                                         anchors.centerIn: parent
                                                         name: modelData.favorite ? "star-filled" : "star"
@@ -1698,7 +1743,7 @@ size: 15
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 40
+                                Layout.preferredHeight: theme.spacePx(40)
                                 radius: Math.min(6, theme.radius)
                                 color: win.panelColor
                                 border.width: credSearchField.activeFocus ? 1.5 : 1
@@ -1712,17 +1757,17 @@ size: 15
 
                                     IconGlyph {
                                         name: "search"
-size: 15
+                                        size: 15
                                         color: credSearchField.activeFocus ? theme.accent : win.mutedColor
                                     }
                                     TextInput {
                                         id: credSearchField
                                         Layout.fillWidth: true
                                         color: theme.foreground
-                                        selectionColor: theme.colors.selection || theme.accent
+                                        selectionColor: win.selectionColor
                                         selectedTextColor: theme.foreground
                                         selectByMouse: true
-                                        font.pixelSize: 13
+                                        font.pixelSize: theme.fontPx(13)
                                         verticalAlignment: TextInput.AlignVCenter
                                         clip: true
                                         onTextChanged: backend.setCredentialSearchQuery(text)
@@ -1734,7 +1779,7 @@ size: 15
                                             elide: Text.ElideRight
                                             visible: credSearchField.text === ""
                                             text: qsTr("Search credentials…")
-                                            font.pixelSize: 13
+                                            font.pixelSize: theme.fontPx(13)
                                             color: win.mutedColor
                                         }
                                     }
@@ -1743,14 +1788,16 @@ size: 15
                                         visible: credSearchField.text === "" && !credSearchField.activeFocus
                                         implicitWidth: 22
                                         implicitHeight: 20
-                                        radius: 3
+                                        radius: Math.min(3, theme.radius)
                                         color: win.subtleBg
                                         border.width: 1
                                         border.color: win.borderColor
                                         Label {
                                             anchors.centerIn: parent
                                             text: "/"
-                                            font.pixelSize: 11
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(11)
+                                            font.bold: true
                                             color: win.mutedColor
                                         }
                                     }
@@ -1763,6 +1810,9 @@ size: 15
                                         padding: 0
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
+                                        Accessible.name: qsTr("Clear search")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("Clear search")
                                         onClicked: backend.setCredentialSearchQuery("")
                                         contentItem: Item {
                                             IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: win.mutedColor }
@@ -1776,12 +1826,13 @@ size: 15
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Credentials")
-                                    font.pixelSize: 15
+                                    font.pixelSize: theme.fontPx(15)
                                     font.bold: true
                                 }
                                 Label {
                                     text: qsTr("%Ln credentials", "", backend.credentials.length)
-                                    font.pixelSize: 11
+                                    font.family: theme.monoFont
+                                    font.pixelSize: theme.fontPx(11)
                                     color: win.mutedColor
                                 }
                             }
@@ -1803,11 +1854,11 @@ size: 15
                                         required property var modelData
                                         readonly property bool selectedRow: modelData.id === backend.selectedCredentialId
                                         width: ListView.view.width
-                                        height: 62
+                                        height: Math.max(theme.spacePx(62), credRowCol.implicitHeight + 18)
                                         radius: Math.min(6, theme.radius)
                                         color: selectedRow
-                                            ? theme.colors.selection
-                                            : (cRowMouse.containsMouse ? win.panelColor : "transparent")
+                                            ? win.selectionColor
+                                            : (cRowMouse.containsMouse ? win.hoverBg : "transparent")
                                         border.width: 1
                                         border.color: selectedRow ? theme.accent : (cRowMouse.containsMouse ? win.borderColor : "transparent")
 
@@ -1823,6 +1874,7 @@ size: 15
                                             }
 
                                             ColumnLayout {
+                                                id: credRowCol
                                                 Layout.fillWidth: true
                                                 Layout.minimumWidth: 24
                                                 spacing: 3
@@ -1838,7 +1890,7 @@ size: 15
                                                     Label {
                                                         id: credNameLabel
                                                         text: modelData.name
-                                                        font.pixelSize: 13
+                                                        font.pixelSize: theme.fontPx(13)
                                                         font.bold: true
                                                         elide: Text.ElideRight
                                                         Layout.fillWidth: true
@@ -1854,7 +1906,7 @@ size: 15
                                                     Label {
                                                         visible: !!modelData.isWorkspaceDefault
                                                         text: qsTr("Default")
-                                                        font.pixelSize: 10
+                                                        font.pixelSize: theme.fontPx(10)
                                                         font.bold: true
                                                         color: theme.accent
                                                     }
@@ -1865,7 +1917,8 @@ size: 15
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 24
                                                     text: modelData.summary
-                                                    font.pixelSize: 11
+                                                    font.family: theme.monoFont
+                                                    font.pixelSize: theme.fontPx(11)
                                                     color: win.mutedColor
                                                     elide: Text.ElideRight
                                                 }
@@ -1873,13 +1926,14 @@ size: 15
 
                                             Rectangle {
                                                 implicitWidth: useLbl.implicitWidth + 12
-                                                implicitHeight: 20
+                                                implicitHeight: theme.spacePx(20)
                                                 radius: Math.min(4, theme.radius)
                                                 color: win.subtleBg
                                                 Label {
                                                     id: useLbl
                                                     anchors.centerIn: parent
-                                                    font.pixelSize: 10
+                                                    font.family: theme.monoFont
+                                                    font.pixelSize: theme.fontPx(10)
                                                     color: win.mutedColor
                                                     text: qsTr("%Ln hosts", "", modelData.resolvedHostCount)
                                                 }
@@ -1969,7 +2023,7 @@ size: 28
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
                     z: 10
-                    color: (dragging || inspectorSplitMouse.containsMouse) ? theme.accent : win.borderColor
+                    color: (dragging || inspectorSplitMouse.containsMouse) ? theme.accent : win.dividerColor
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -2060,9 +2114,9 @@ size: 28
 
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            implicitHeight: 24
+                                            implicitHeight: theme.spacePx(24)
                                             radius: Math.min(4, theme.radius)
-                                            color: inspGrpMouse.containsMouse ? win.subtleBg : "transparent"
+                                            color: inspGrpMouse.containsMouse ? win.hoverBg : "transparent"
 
                                             RowLayout {
                                                 anchors.fill: parent
@@ -2077,7 +2131,7 @@ size: 28
                                                 Label {
                                                     Layout.fillWidth: true
                                                     text: win.selected.group || qsTr("Ungrouped")
-                                                    font.pixelSize: 11
+                                                    font.pixelSize: theme.fontPx(11)
                                                     color: win.mutedColor
                                                     elide: Text.ElideRight
                                                 }
@@ -2098,12 +2152,15 @@ size: 28
                                             padding: 0
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            Accessible.name: qsTr("Toggle favorite")
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Toggle favorite")
                                             onClicked: backend.toggleFavorite(win.selected.id)
                                             contentItem: Item {
                                                 IconGlyph {
                                                     anchors.centerIn: parent
                                                     name: win.selected.favorite ? "star-filled" : "star"
-size: 15
+                                                    size: 15
                                                     color: win.selected.favorite ? theme.accent : win.mutedColor
                                                 }
                                             }
@@ -2118,16 +2175,22 @@ size: 15
                                             objectName: "detailName"
                                             Layout.fillWidth: true
                                             text: win.selected.name || ""
-                                            font.pixelSize: 22
+                                            font.pixelSize: theme.fontPx(18)
                                             font.bold: true
                                             wrapMode: Text.Wrap
                                         }
-                                        Label {
+                                        TextEdit {
                                             Layout.fillWidth: true
+                                            readOnly: true
+                                            selectByMouse: true
+                                            activeFocusOnTab: false
                                             text: win.selected.displayTarget || ""
-                                            font.pixelSize: 12
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(12)
                                             color: win.mutedColor
-                                            wrapMode: Text.WrapAnywhere
+                                            selectionColor: win.selectionColor
+                                            selectedTextColor: theme.foreground
+                                            wrapMode: TextEdit.WrapAnywhere
                                         }
                                     }
 
@@ -2280,6 +2343,7 @@ size: 15
                                             rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            Accessible.name: qsTr("Edit")
                                             ToolTip.visible: win.compactInspector && hovered
                                             ToolTip.text: qsTr("Edit")
                                             onClicked: connectionDialog.openEdit(win.selected)
@@ -2288,7 +2352,7 @@ size: 15
                                                 spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "edit"; size: 13; color: theme.foreground }
-                                                Label { visible: !win.compactInspector; text: qsTr("Edit"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Edit"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
@@ -2306,6 +2370,7 @@ size: 15
                                             rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            Accessible.name: qsTr("Check")
                                             ToolTip.visible: win.compactInspector && hovered
                                             ToolTip.text: qsTr("Check")
                                             onClicked: backend.probeSelected()
@@ -2314,7 +2379,7 @@ size: 15
                                                 spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "activity"; size: 13; color: theme.foreground }
-                                                Label { visible: !win.compactInspector; text: qsTr("Check"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Check"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
@@ -2332,6 +2397,7 @@ size: 15
                                             rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            Accessible.name: qsTr("Copy")
                                             ToolTip.visible: win.compactInspector && hovered
                                             ToolTip.text: qsTr("Copy")
                                             onClicked: backend.copyTarget(win.selected.id)
@@ -2340,7 +2406,7 @@ size: 15
                                                 spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "copy"; size: 13; color: theme.foreground }
-                                                Label { visible: !win.compactInspector; text: qsTr("Copy"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Copy"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
@@ -2358,6 +2424,9 @@ size: 15
                                             flat: true
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            Accessible.name: qsTr("More actions")
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("More actions")
                                             onClicked: hostMoreMenu.opened ? hostMoreMenu.close() : hostMoreMenu.open()
                                             contentItem: Item {
                                                 IconGlyph { anchors.centerIn: parent; name: "more"; size: 14; color: theme.foreground }
@@ -2516,13 +2585,13 @@ size: 15
                                                 spacing: 6
                                                 IconGlyph {
                                                     name: credCard.res.sourceKind === "missing" ? "alert" : (credCard.res.hasKeyringPassword ? "lock" : "key")
-size: 13
+                                                    size: 13
                                                     color: credCard.res.sourceKind === "missing" ? win.dangerColor : theme.accent
                                                 }
                                                 Label {
                                                     Layout.fillWidth: true
                                                     text: qsTr("CREDENTIAL")
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: theme.fontPx(10)
                                                     font.bold: true
                                                     font.letterSpacing: 0.8
                                                     color: win.mutedColor
@@ -2530,9 +2599,13 @@ size: 13
                                                 Label {
                                                     visible: !!credCard.res.credentialId && credCard.res.sourceKind !== "missing"
                                                     text: qsTr("Open")
-                                                    font.pixelSize: 11
+                                                    font.pixelSize: theme.fontPx(11)
                                                     font.bold: true
+                                                    font.underline: openCredHover.hovered
                                                     color: theme.accent
+                                                    Accessible.role: Accessible.Button
+                                                    Accessible.name: qsTr("Open")
+                                                    HoverHandler { id: openCredHover }
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         anchors.margins: -6
@@ -2543,9 +2616,13 @@ size: 13
                                                 Label {
                                                     visible: credCard.res.sourceKind === "missing"
                                                     text: qsTr("Fix")
-                                                    font.pixelSize: 11
+                                                    font.pixelSize: theme.fontPx(11)
                                                     font.bold: true
+                                                    font.underline: fixCredHover.hovered
                                                     color: win.dangerColor
+                                                    Accessible.role: Accessible.Button
+                                                    Accessible.name: qsTr("Fix")
+                                                    HoverHandler { id: fixCredHover }
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         anchors.margins: -6
@@ -2558,7 +2635,7 @@ size: 13
                                             Label {
                                                 Layout.fillWidth: true
                                                 text: win.credSourceLabel(credCard.res)
-                                                font.pixelSize: 12
+                                                font.pixelSize: theme.fontPx(12)
                                                 font.bold: true
                                                 wrapMode: Text.Wrap
                                                 color: credCard.res.sourceKind === "missing" ? win.dangerColor : theme.foreground
@@ -2567,7 +2644,8 @@ size: 13
                                             Label {
                                                 Layout.fillWidth: true
                                                 visible: !!(credCard.res.username || credCard.res.keyFile)
-                                                font.pixelSize: 11
+                                                font.family: theme.monoFont
+                                                font.pixelSize: theme.fontPx(11)
                                                 color: win.mutedColor
                                                 wrapMode: Text.WrapAnywhere
                                                 text: {
@@ -2587,7 +2665,7 @@ size: 13
                                             Label {
                                                 Layout.fillWidth: true
                                                 visible: win.selected.protocol === "ssh" && !(credCard.res.username)
-                                                font.pixelSize: 11
+                                                font.pixelSize: theme.fontPx(11)
                                                 color: win.warnColor
                                                 wrapMode: Text.Wrap
                                                 text: qsTr("No username configured — SSH will use your local login.")
@@ -2612,7 +2690,7 @@ size: 13
                                             columnSpacing: 12
                                             rowSpacing: 8
 
-                                            Label { text: qsTr("Status"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { text: qsTr("Status"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
                                             RowLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 6
@@ -2625,22 +2703,22 @@ size: 13
                                                 Label {
                                                     Layout.fillWidth: true
                                                     text: win.probeLabel(win.selected)
-                                                    font.pixelSize: 12
+                                                    font.pixelSize: theme.fontPx(12)
                                                     wrapMode: Text.Wrap
                                                 }
                                             }
 
-                                            Label { text: qsTr("Host"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { Layout.fillWidth: true; text: win.selected.host || ""; font.pixelSize: 12; wrapMode: Text.WrapAnywhere }
+                                            Label { text: qsTr("Host"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { Layout.fillWidth: true; text: win.selected.host || ""; font.family: theme.monoFont; font.pixelSize: theme.fontPx(12); wrapMode: Text.WrapAnywhere }
 
-                                            Label { text: qsTr("Port"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { text: String(win.selected.port || ""); font.pixelSize: 12 }
+                                            Label { text: qsTr("Port"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { text: String(win.selected.port || ""); font.family: theme.monoFont; font.pixelSize: theme.fontPx(12) }
 
-                                            Label { text: qsTr("Last used"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { Layout.fillWidth: true; font.pixelSize: 12; text: win.formatLastConnected(win.selected.lastConnected); wrapMode: Text.Wrap }
+                                            Label { text: qsTr("Last used"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { Layout.fillWidth: true; font.family: theme.monoFont; font.pixelSize: theme.fontPx(12); text: win.formatLastConnected(win.selected.lastConnected); wrapMode: Text.Wrap }
 
-                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; text: qsTr("Options"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; Layout.fillWidth: true; font.pixelSize: 12; text: win.hostOptionsSummary(win.selected); wrapMode: Text.Wrap }
+                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; text: qsTr("Options"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; Layout.fillWidth: true; font.pixelSize: theme.fontPx(12); text: win.hostOptionsSummary(win.selected); wrapMode: Text.Wrap }
                                         }
                                     }
 
@@ -2711,16 +2789,22 @@ size: 13
                                         Label {
                                             Layout.fillWidth: true
                                             text: win.selectedCred.name || ""
-                                            font.pixelSize: 22
+                                            font.pixelSize: theme.fontPx(18)
                                             font.bold: true
                                             wrapMode: Text.Wrap
                                         }
-                                        Label {
+                                        TextEdit {
                                             Layout.fillWidth: true
+                                            readOnly: true
+                                            selectByMouse: true
+                                            activeFocusOnTab: false
                                             text: win.selectedCred.summary || ""
-                                            font.pixelSize: 12
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(12)
                                             color: win.mutedColor
-                                            wrapMode: Text.WrapAnywhere
+                                            selectionColor: win.selectionColor
+                                            selectedTextColor: theme.foreground
+                                            wrapMode: TextEdit.WrapAnywhere
                                         }
                                     }
 
@@ -2806,19 +2890,19 @@ size: 13
                                             columnSpacing: 12
                                             rowSpacing: 8
 
-                                            Label { visible: !!(win.selectedCred.username); text: qsTr("Username"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { visible: !!(win.selectedCred.username); Layout.fillWidth: true; text: win.selectedCred.username || ""; font.pixelSize: 12 }
+                                            Label { visible: !!(win.selectedCred.username); text: qsTr("Username"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.username); Layout.fillWidth: true; text: win.selectedCred.username || ""; font.family: theme.monoFont; font.pixelSize: theme.fontPx(12) }
 
-                                            Label { visible: !!(win.selectedCred.domain); text: qsTr("Domain"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { visible: !!(win.selectedCred.domain); Layout.fillWidth: true; text: win.selectedCred.domain || ""; font.pixelSize: 12 }
+                                            Label { visible: !!(win.selectedCred.domain); text: qsTr("Domain"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.domain); Layout.fillWidth: true; text: win.selectedCred.domain || ""; font.family: theme.monoFont; font.pixelSize: theme.fontPx(12) }
 
-                                            Label { visible: !!(win.selectedCred.keyFile); text: qsTr("SSH key"); font.pixelSize: 11; color: win.mutedColor }
-                                            Label { visible: !!(win.selectedCred.keyFile); Layout.fillWidth: true; text: win.selectedCred.keyFile || ""; font.pixelSize: 12; wrapMode: Text.WrapAnywhere }
+                                            Label { visible: !!(win.selectedCred.keyFile); text: qsTr("SSH key"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.keyFile); Layout.fillWidth: true; text: win.selectedCred.keyFile || ""; font.family: theme.monoFont; font.pixelSize: theme.fontPx(12); wrapMode: Text.WrapAnywhere }
 
-                                            Label { text: qsTr("Secret"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { text: qsTr("Secret"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
                                             Label {
                                                 Layout.fillWidth: true
-                                                font.pixelSize: 12
+                                                font.pixelSize: theme.fontPx(12)
                                                 text: win.selectedCred.hasKeyringPassword
                                                     ? qsTr("Stored in OS keyring")
                                                     : qsTr("Not stored")
@@ -2833,7 +2917,7 @@ size: 13
 
                                         Label {
                                             text: qsTr("USED BY")
-                                            font.pixelSize: 10
+                                            font.pixelSize: theme.fontPx(10)
                                             font.bold: true
                                             font.letterSpacing: 0.8
                                             color: win.mutedColor
@@ -2844,7 +2928,7 @@ size: 13
                                                 && (!credDetailCol.usage.groups || credDetailCol.usage.groups.length === 0)
                                                 && !credDetailCol.usage.isWorkspaceDefault
                                             text: qsTr("Not assigned to any host or group yet.")
-                                            font.pixelSize: 12
+                                            font.pixelSize: theme.fontPx(12)
                                             color: win.mutedColor
                                             wrapMode: Text.Wrap
                                         }
@@ -2854,16 +2938,19 @@ size: 13
                                             delegate: Rectangle {
                                                 required property string modelData
                                                 Layout.fillWidth: true
-                                                implicitHeight: 30
+                                                implicitHeight: theme.spacePx(30)
                                                 radius: Math.min(4, theme.radius)
-                                                color: win.subtleBg
+                                                color: usedGrpHover.hovered ? win.hoverBg : win.subtleBg
+                                                border.width: 1
+                                                border.color: usedGrpHover.hovered ? win.borderColor : "transparent"
+                                                HoverHandler { id: usedGrpHover }
                                                 RowLayout {
                                                     anchors.fill: parent
                                                     anchors.leftMargin: 10
                                                     anchors.rightMargin: 10
                                                     spacing: 6
                                                     IconGlyph { name: "folder"; size: 12; color: theme.accent }
-                                                    Label { Layout.fillWidth: true; text: modelData; font.pixelSize: 12; elide: Text.ElideRight }
+                                                    Label { Layout.fillWidth: true; text: modelData; font.pixelSize: theme.fontPx(12); elide: Text.ElideRight }
                                                 }
                                                 MouseArea {
                                                     cursorShape: Qt.PointingHandCursor
@@ -2878,16 +2965,19 @@ size: 13
                                             delegate: Rectangle {
                                                 required property var modelData
                                                 Layout.fillWidth: true
-                                                implicitHeight: 32
+                                                implicitHeight: theme.spacePx(32)
                                                 radius: Math.min(4, theme.radius)
-                                                color: win.subtleBg
+                                                color: usedHostHover.hovered ? win.hoverBg : win.subtleBg
+                                                border.width: 1
+                                                border.color: usedHostHover.hovered ? win.borderColor : "transparent"
+                                                HoverHandler { id: usedHostHover }
                                                 RowLayout {
                                                     anchors.fill: parent
                                                     anchors.leftMargin: 10
                                                     anchors.rightMargin: 10
                                                     spacing: 8
                                                     ProtocolBadge { protocol: modelData.protocol; compact: true }
-                                                    Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; elide: Text.ElideRight }
+                                                    Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: theme.fontPx(12); elide: Text.ElideRight }
                                                 }
                                                 MouseArea {
                                                     cursorShape: Qt.PointingHandCursor
@@ -2926,10 +3016,10 @@ size: 13
             // Bottom status bar.
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 30
+                Layout.preferredHeight: theme.spacePx(30)
                 color: win.sidebarColor
 
-                Rectangle { anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: win.borderColor }
+                Rectangle { anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: win.dividerColor }
 
                 RowLayout {
                     anchors.fill: parent
@@ -2941,7 +3031,7 @@ size: 13
                         objectName: "statusLabel"
                         Layout.fillWidth: true
                         text: backend.statusMessage
-                        font.pixelSize: 11
+                        font.pixelSize: theme.fontPx(11)
                         color: backend.statusIsError ? win.dangerColor : win.mutedColor
                         elide: Text.ElideRight
                     }
@@ -2950,20 +3040,22 @@ size: 13
                         text: win.compactWidth
                             ? qsTr("? Shortcuts")
                             : qsTr("V Credentials · / Search · N New · ↵ Connect · ? Shortcuts")
-                        font.pixelSize: 11
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(10)
                         color: win.mutedColor
                     }
 
                     Rectangle {
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 12
-                        color: win.borderColor
+                        color: win.dividerColor
                     }
 
                     Label {
                         objectName: "versionLabel"
                         text: "v" + Qt.application.version
-                        font.pixelSize: 11
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(11)
                         color: win.mutedColor
                     }
                 }
@@ -3038,9 +3130,9 @@ size: 13
                 delegate: Rectangle {
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: 40
+                    implicitHeight: theme.spacePx(40)
                     radius: Math.min(4, theme.radius)
-                    color: modelData.isActive ? theme.colors.selection : (wpMouse.containsMouse ? win.subtleBg : "transparent")
+                    color: modelData.isActive ? win.selectionColor : (wpMouse.containsMouse ? win.hoverBg : "transparent")
 
                     RowLayout {
                         anchors.fill: parent
@@ -3057,11 +3149,11 @@ size: 13
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
-                            Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; font.bold: modelData.isActive; elide: Text.ElideRight }
+                            Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: theme.fontPx(12); font.bold: modelData.isActive; elide: Text.ElideRight }
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("%Ln hosts", "", modelData.hostCount) + " · " + qsTr("%Ln credentials", "", modelData.credentialCount)
-                                font.pixelSize: 10
+                                font.pixelSize: theme.fontPx(10)
                                 color: win.mutedColor
                                 elide: Text.ElideRight
                             }
@@ -3087,7 +3179,7 @@ size: 13
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.borderColor }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.dividerColor }
 
             Button {
                 Layout.fillWidth: true

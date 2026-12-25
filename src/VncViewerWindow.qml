@@ -25,7 +25,8 @@ ApplicationWindow {
     property bool isFullscreen: visibility === Window.FullScreen
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
+    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+    readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
     readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
     readonly property color okColor: theme.colors.green || "#5ec97a"
@@ -125,7 +126,8 @@ ApplicationWindow {
 
                     Label {
                         text: session ? session.targetDisplay : ""
-                        font.pixelSize: 12
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(11)
                         color: vncWin.mutedColor
                         elide: Text.ElideRight
                     }
@@ -164,7 +166,8 @@ ApplicationWindow {
                                 return qsTr("Connection error")
                             }
                         }
-                        font.pixelSize: 11
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(11)
                         color: vncWin.mutedColor
                     }
 
@@ -184,6 +187,7 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
+                        Accessible.name: (session && session.fitToWindow) ? qsTr("Fit") : "1:1"
                         onClicked: {
                             session.fitToWindow = !session.fitToWindow
                             vncWin.activeCanvas().forceActiveFocus()
@@ -200,7 +204,8 @@ ApplicationWindow {
                         }
                         contentItem: Label {
                             text: (session && session.fitToWindow) ? qsTr("Fit") : "1:1"
-                            font.pixelSize: 11
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(11)
                             font.bold: true
                             color: (session && session.fitToWindow) ? theme.accent : theme.foreground
                             horizontalAlignment: Text.AlignHCenter
@@ -222,6 +227,7 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Toggle view-only mode")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Toggle view-only mode")
                         onClicked: {
@@ -282,7 +288,8 @@ ApplicationWindow {
                         }
                         contentItem: Label {
                             text: "Ctrl+Alt+Del"
-                            font.pixelSize: 11
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(11)
                             color: theme.foreground
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
@@ -302,6 +309,7 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Send clipboard text to remote host")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Send clipboard text to remote host")
                         onClicked: {
@@ -369,6 +377,7 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Fullscreen (F11)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Fullscreen (F11)")
                         onClicked: vncWin.toggleFullscreen()
@@ -393,6 +402,7 @@ ApplicationWindow {
                         flat: true
                         Material.roundedScale: theme.radius
                         focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Disconnect (Ctrl+Shift+W)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Disconnect (Ctrl+Shift+W)")
                         onClicked: vncWin.close()
@@ -409,7 +419,7 @@ ApplicationWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: vncWin.borderColor }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: vncWin.dividerColor }
 
             // Remote framebuffer viewport.
             Item {
@@ -518,7 +528,8 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             text: session ? session.targetDisplay : ""
-                            font.pixelSize: 12
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(12)
                             color: vncWin.mutedColor
                         }
 
@@ -573,6 +584,9 @@ ApplicationWindow {
                                 flat: true
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                Accessible.name: vncWin.showPassword ? qsTr("Hide password") : qsTr("Show password")
+                                ToolTip.visible: hovered
+                                ToolTip.text: vncWin.showPassword ? qsTr("Hide password") : qsTr("Show password")
                                 onClicked: vncWin.showPassword = !vncWin.showPassword
                                 contentItem: Item {
                                     IconGlyph {
@@ -677,11 +691,16 @@ ApplicationWindow {
                             }
                         }
 
-                        Label {
+                        TextEdit {
                             Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            font.pixelSize: 12
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnTab: false
+                            wrapMode: TextEdit.Wrap
+                            font.pixelSize: theme.fontPx(12)
                             color: vncWin.mutedColor
+                            selectionColor: theme.colors.selection || theme.accent
+                            selectedTextColor: theme.foreground
                             text: (session && session.errorMessage !== "")
                                 ? session.errorMessage
                                 : qsTr("The connection to %1 was closed.").arg(session ? session.targetDisplay : "")

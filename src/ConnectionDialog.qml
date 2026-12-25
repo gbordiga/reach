@@ -262,6 +262,7 @@ Dialog {
                     id: portField
                     objectName: "dialogPortField"
                     Layout.preferredWidth: 96
+                    font.family: theme.monoFont
                     placeholderText: qsTr("Port")
                     inputMethodHints: Qt.ImhDigitsOnly
                     onAccepted: dlg.submit()
@@ -299,6 +300,7 @@ Dialog {
                     bottomInset: 0
                     padding: 0
                     Material.roundedScale: theme.radius
+                    Accessible.name: qsTr("New folder")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("New folder")
                     onClicked: {

@@ -92,7 +92,7 @@ Dialog {
                         Label {
                             Layout.fillWidth: true
                             text: dlg.hostName
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(13)
                             font.bold: true
                             elide: Text.ElideRight
                         }
@@ -100,7 +100,8 @@ Dialog {
                             Layout.fillWidth: true
                             visible: dlg.targetDisplay !== ""
                             text: dlg.targetDisplay
-                            font.pixelSize: 11
+                            font.family: theme.monoFont
+                            font.pixelSize: theme.fontPx(11)
                             color: dlg.mutedColor
                             elide: Text.ElideRight
                         }
@@ -110,10 +111,16 @@ Dialog {
                 }
             }
 
-            Label {
+            TextEdit {
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                font.pixelSize: 13
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnTab: false
+                wrapMode: TextEdit.Wrap
+                font.pixelSize: theme.fontPx(13)
+                color: theme.foreground
+                selectionColor: theme.colors.selection || theme.accent
+                selectedTextColor: theme.foreground
                 text: dlg.reasonText
             }
 
@@ -121,7 +128,7 @@ Dialog {
                 Layout.fillWidth: true
                 visible: !dlg.isErrorOnly
                 wrapMode: Text.Wrap
-                font.pixelSize: 11
+                font.pixelSize: theme.fontPx(11)
                 color: dlg.mutedColor
                 text: dlg.isWebProto
                     ? qsTr("Reach skipped opening a blank browser window while this host is offline. Check your network or VPN connection.")

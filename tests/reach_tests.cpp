@@ -844,6 +844,8 @@ Host app-internal
         QCOMPARE(theme.accentForeground(), QColor("black"));
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
+        QCOMPARE(theme.textDim(), theme.foreground().darker(150));
+        QCOMPARE(theme.textFaint(), theme.foreground().darker(200));
     }
 
     void themeReadsThePalette() {
@@ -860,6 +862,33 @@ Host app-internal
         QCOMPARE(theme.accentForeground(), QColor("white"));
         QCOMPARE(theme.background(), QColor("#fafafa"));
         QVERIFY(theme.light());
+        QCOMPARE(theme.textSize(), 12);
+        QVERIFY(!theme.monoFont().isEmpty());
+        // spec/tokens.md light fallback: textDim mixes 1/3 toward background, textFaint 1/2.
+        QCOMPARE(theme.textDim(), QColor(105, 105, 105));
+        QCOMPARE(theme.textFaint(), QColor(141, 141, 141));
+        // Minimal palettes derive distinct tonal surfaces for sidebar/panel separation.
+        QVERIFY(theme.colors().value("lighter_background").value<QColor>().isValid());
+        QVERIFY(theme.colors().value("dark_background").value<QColor>().isValid());
+        QVERIFY(theme.colors().value("lighter_background").value<QColor>() != theme.background());
+        QVERIFY(theme.colors().value("dark_background").value<QColor>() != theme.background());
+    }
+
+    void themeReadsShellMetricsAndReloadsLive() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[font]\nbase-size = 13\n[spacing]\nscale = 1.0\n"));
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 15 # user override\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.textSize(), 15);
+        QCOMPARE(theme.fontPx(12), 15);
+        QCOMPARE(theme.spacePx(20), 25);
+
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 18\n[spacing]\nscale-with-font = false\n"));
+        QTRY_COMPARE(theme.textSize(), 18);
+        QCOMPARE(theme.fontPx(12), 18);
+        QCOMPARE(theme.spacePx(20), 20);
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
@@ -1471,6 +1500,11 @@ Host app-internal
 
         window->resize(1180, 730);
         backend.setSortMode("name");
+
+        // Live shell.toml text scaling applies cleanly with zero QML warnings.
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 14\n"));
+        QTRY_COMPARE(theme.textSize(), 14);
+        QTRY_VERIFY(connList->width() >= 400.0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -76,7 +76,7 @@ Popup {
             Label {
                 Layout.fillWidth: true
                 text: popup.isExport ? qsTr("Export workspace") : qsTr("Import connections")
-                font.pixelSize: 16
+                font.pixelSize: theme.fontPx(16)
                 font.bold: true
             }
             Button {
@@ -87,6 +87,9 @@ Popup {
                 topInset: 0
                 bottomInset: 0
                 Material.roundedScale: theme.radius
+                Accessible.name: qsTr("Close")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Close")
                 onClicked: popup.close()
                 contentItem: Item {
                     IconGlyph {
@@ -141,14 +144,14 @@ size: 16
                         Label {
                             Layout.fillWidth: true
                             text: modelData.title
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(13)
                             font.bold: true
                             wrapMode: Text.Wrap
                         }
                         Label {
                             Layout.fillWidth: true
                             text: modelData.subtitle
-                            font.pixelSize: 11
+                            font.pixelSize: theme.fontPx(11)
                             color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.66)
                             wrapMode: Text.Wrap
                         }
