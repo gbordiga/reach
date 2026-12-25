@@ -1313,6 +1313,20 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!delDlg->property("visible").toBool());
 
+        // Selecting Custom override for VNC in ConnectionDialog displays Password and hides Username.
+        backend.setSelectedId("h8");
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        connDlg->setProperty("selectedCredMode", QString("custom"));
+        auto *connUser = connDlg->findChild<QObject *>("connectionUserField");
+        auto *connPass = connDlg->findChild<QObject *>("connectionPasswordField");
+        QVERIFY(connUser && connPass);
+        QTRY_VERIFY(!connUser->property("visible").toBool());
+        QTRY_VERIFY(connPass->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        backend.setSelectedId("h1");
+
         // Exercise and capture the native RDP login and Host unreachable dialogs.
         auto *rdpDlg = window->findChild<QObject *>("rdpLoginDialog");
         QVERIFY(rdpDlg);
@@ -1598,16 +1612,25 @@ Host app-internal
 
         delete vncWin;
 
-        // 4. Main.qml's onVncSessionRequested actually instantiates and shows VncViewerWindow.
+        // 4. Main.qml's onVncSessionRequested instantiates VncViewerWindow, saves keyring password from inherit mode, and reuses it.
         {
-            Backend liveBackend(dir.path() + "/live_ws.json", nullptr, nullptr, &translator);
+            FakeKeyring vncKeyring;
+            Backend liveBackend(dir.path() + "/live_ws.json", nullptr, &vncKeyring, &translator);
+            liveBackend.setToolFinder(fakeTools({"secret-tool"}));
             const QString vncHostId = liveBackend.addConnection({
                 {"name", "live-kvm"},
                 {"protocol", "vnc"},
                 {"host", "127.0.0.1"},
                 {"port", port},
+                {"credentialMode", "inherit"},
             });
+            liveBackend.setSelectedId(vncHostId);
             liveBackend.setPrecheckEnabled(false);
+
+            VncSession *lastSession = nullptr;
+            QObject::connect(&liveBackend, &Backend::vncSessionRequested, this, [&](VncSession *s) {
+                lastSession = s;
+            });
 
             QQmlApplicationEngine mainEngine;
             QStringList mainWarnings;
@@ -1632,7 +1655,26 @@ Host app-internal
             }
             QVERIFY2(openedViewer, "Main.qml did not open VncViewerWindow");
             QVERIFY(openedViewer->isVisible());
+            QVERIFY(lastSession);
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("auth_required"), 5000);
+
+            // Saving from an "inherit" host switches credentialMode to "custom" so subsequent connects auto-login.
+            lastSession->retryWithCredentials({}, QStringLiteral("secret123"), true);
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("connected"), 5000);
+            QCOMPARE(vncKeyring.secrets.value(vncHostId), QStringLiteral("secret123"));
+            QCOMPARE(liveBackend.selectedConnection().value("credentialMode").toString(), QStringLiteral("custom"));
+            QCOMPARE(liveBackend.selectedConnection().value("hasKeyringPassword").toBool(), true);
             openedViewer->close();
+            QCoreApplication::processEvents();
+
+            lastSession = nullptr;
+            liveBackend.connectById(vncHostId);
+            QTRY_VERIFY_WITH_TIMEOUT(lastSession != nullptr, 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("connected"), 5000);
+            for (QWindow *w : QGuiApplication::topLevelWindows()) {
+                if (w->objectName() == QStringLiteral("vncViewerWindow"))
+                    w->close();
+            }
             QCoreApplication::processEvents();
             QVERIFY2(mainWarnings.isEmpty(), qPrintable(mainWarnings.join('\n')));
         }

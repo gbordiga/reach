@@ -1792,7 +1792,10 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         return;
     }
 
-    if (cleanUser != resolved.username || cleanDomain != resolved.domain || !resolved.credentialId.isEmpty()) {
+    if (cleanUser != resolved.username
+        || cleanDomain != resolved.domain
+        || !resolved.credentialId.isEmpty()
+        || currentWorkspace().hosts[idx].credentialMode != QStringLiteral("custom")) {
         pushUndoSnapshot();
         currentWorkspace().hosts[idx].credentialMode = QStringLiteral("custom");
         currentWorkspace().hosts[idx].credentialId.clear();

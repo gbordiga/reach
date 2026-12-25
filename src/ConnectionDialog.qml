@@ -169,9 +169,9 @@ Dialog {
             port: isNaN(parsedPort) ? backend.defaultPortFor(currentProtocol, useTlsCheck.checked) : parsedPort,
             credentialMode: effMode,
             credentialId: effMode === "linked" ? selectedCredId : "",
-            username: effMode === "custom" ? userField.text.trim() : "",
-            domain: effMode === "custom" ? domainField.text.trim() : "",
-            keyFile: effMode === "custom" ? keyField.text.trim() : "",
+            username: (effMode === "custom" && currentProtocol !== "vnc") ? userField.text.trim() : "",
+            domain: (effMode === "custom" && currentProtocol === "rdp") ? domainField.text.trim() : "",
+            keyFile: (effMode === "custom" && currentProtocol === "ssh") ? keyField.text.trim() : "",
             extraArgs: extraArgsField.text.trim(),
             useTls: useTlsCheck.checked,
             ignoreCert: ignoreCertCheck.checked,
@@ -439,11 +439,12 @@ Dialog {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        visible: dlg.selectedCredMode === "custom"
+                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol !== "vnc"
                         spacing: 12
 
                         TextField {
                             id: userField
+                            objectName: "connectionUserField"
                             Layout.fillWidth: true
                             placeholderText: qsTr("Username")
                             onAccepted: dlg.submit()
@@ -468,8 +469,9 @@ Dialog {
 
                     TextField {
                         id: passwordField
+                        objectName: "connectionPasswordField"
                         Layout.fillWidth: true
-                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol === "rdp"
+                        visible: dlg.selectedCredMode === "custom" && (dlg.currentProtocol === "rdp" || dlg.currentProtocol === "vnc")
                         echoMode: TextInput.Password
                         placeholderText: dlg.hadKeyringPassword
                             ? qsTr("Replace keyring password (leave blank to keep)")
@@ -478,7 +480,7 @@ Dialog {
                     }
 
                     CheckBox {
-                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol === "rdp" && dlg.hadKeyringPassword
+                        visible: dlg.selectedCredMode === "custom" && (dlg.currentProtocol === "rdp" || dlg.currentProtocol === "vnc") && dlg.hadKeyringPassword
                         text: qsTr("Remove saved keyring password")
                         checked: dlg.clearPasswordChecked
                         onToggled: dlg.clearPasswordChecked = checked
