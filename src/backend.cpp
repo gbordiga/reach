@@ -1440,9 +1440,10 @@ void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Con
             const QString msg = tr("Authentication failed — check your username, domain, or password.");
             setRawError(tr("RDP authentication failed for %1.").arg(conn.name));
             emit rdpLoginRequested(conn.id, buildRdpPromptInfo(conn, resolved, msg));
-        } else if (lower.contains(QStringLiteral("certificate"))
-                   || lower.contains(QStringLiteral("tls_connect_failed"))
-                   || lower.contains(QStringLiteral("verify"))) {
+        } else if (lower.contains(QStringLiteral("[error]"))
+                   && (lower.contains(QStringLiteral("certificate"))
+                       || lower.contains(QStringLiteral("tls_connect_failed"))
+                       || lower.contains(QStringLiteral("verify")))) {
             const QString msg = tr("Certificate verification failed for %1. Check certificate settings or enable 'Ignore certificate errors' if trusted.").arg(conn.name);
             setRawError(msg);
             emit rdpErrorDialog(conn.id, conn.name, msg, true);

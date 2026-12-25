@@ -1321,6 +1321,20 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
         if (const QString webapp = findTool(QStringLiteral("omarchy-launch-webapp")); !webapp.isEmpty()) {
             cmd.program = webapp;
             cmd.args = {url};
+            if (connection.ignoreCert) {
+                QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+                if (cacheRoot.isEmpty())
+                    cacheRoot = QDir::tempPath();
+                const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("reach/webapp-insecure"));
+                QDir().mkpath(profileDir);
+                // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
+                // even while the main browser is already running, without weakening normal browsing.
+                cmd.args << QStringLiteral("--ignore-certificate-errors")
+                         << QStringLiteral("--user-data-dir=%1").arg(profileDir)
+                         << QStringLiteral("--no-first-run")
+                         << QStringLiteral("--no-default-browser-check")
+                         << QStringLiteral("--test-type");
+            }
             return cmd;
         }
         if (const QString browser = findTool(QStringLiteral("omarchy-launch-browser")); !browser.isEmpty()) {

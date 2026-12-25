@@ -467,6 +467,13 @@ Host app-internal
         vm.useTls = true;
         QCOMPARE(buildLaunchCommand(vm, {}, false, fakeTools({"omarchy-launch-webapp"})).args,
                  QStringList{"https://10.0.0.201/ui/"});
+
+        vm.ignoreCert = true;
+        const LaunchCommand insecureVm = buildLaunchCommand(vm, {}, false, fakeTools({"omarchy-launch-webapp"}));
+        QVERIFY(insecureVm.args.contains("--ignore-certificate-errors"));
+        QVERIFY(insecureVm.args.contains("--test-type"));
+        QVERIFY(std::any_of(insecureVm.args.cbegin(), insecureVm.args.cend(),
+                            [](const QString &a) { return a.startsWith("--user-data-dir="); }));
     }
 
     void tcpProbeDetectsLocalServer() {
