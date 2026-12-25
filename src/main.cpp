@@ -1,0 +1,105 @@
+// reach — minimal remote access launcher for Omarchy.
+
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QKeySequence>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QStringList>
+#include <QTimer>
+#include <QUrl>
+
+#include "backend.h"
+#include "cli.h"
+#include "keyring.h"
+#include "portalfilepicker.h"
+#include "theme.h"
+#include "translator.h"
+
+int main(int argc, char *argv[]) {
+    QStringList rawArgs;
+    rawArgs.reserve(argc);
+    for (int i = 0; i < argc; ++i)
+        rawArgs.append(QString::fromLocal8Bit(argv[i]));
+
+    // Headless CLI commands run without a display server.
+    if (isCliInvocation(rawArgs)) {
+        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+        QCoreApplication app(argc, argv);
+        app.setApplicationName(QStringLiteral("reach"));
+        app.setApplicationVersion(QStringLiteral("0.1.0"));
+        return runCli(rawArgs);
+    }
+
+    QGuiApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("reach"));
+    app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setDesktopFileName(QStringLiteral("reach"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("reach"), QIcon(QStringLiteral(":/reach.svg"))));
+
+    QQuickStyle::setStyle(QStringLiteral("Material"));
+
+    Translator translator;
+    app.installTranslator(&translator);
+
+    Theme theme;
+    PortalFilePicker picker;
+    SecretToolKeyring keyring;
+    Backend backend({}, &picker, &keyring, &translator);
+
+    if (rawArgs.contains(QStringLiteral("--demo"))) {
+        backend.loadDemoData();
+    } else {
+        // Optional file argument opens/imports an .rtsz or .json file directly.
+        for (int i = 1; i < rawArgs.size(); ++i) {
+            const QString arg = rawArgs.at(i);
+            if (arg == QStringLiteral("open") || arg.startsWith(QLatin1Char('-')))
+                continue;
+            backend.importFromPath(arg);
+            break;
+        }
+    }
+
+    QQmlApplicationEngine engine;
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    engine.rootContext()->setContextProperty(QStringLiteral("translator"), &translator);
+    engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+    engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+
+    // `omarchy agent look app` runs the app offscreen with these set, to see
+    // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
+    // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
+    // save it once it has settled, and quit.
+    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
+        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
+            window->resize(size[0].toInt(), size[1].toInt());
+        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
+        for (int i = 0; i < keys.size(); ++i) {
+            QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
+                for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
+                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
+                        && shortcut->property("enabled").toBool()
+                        && QKeySequence(shortcut->property("sequence").toString()) == key) {
+                        QMetaObject::invokeMethod(shortcut, "activated");
+                        break;
+                    }
+                }
+            });
+        }
+        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
+            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+                window->grabWindow().save(shot);
+            QCoreApplication::quit();
+        });
+    }
+
+    return app.exec();
+}

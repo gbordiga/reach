@@ -1,0 +1,127 @@
+#include "keyring.h"
+
+#include <QEventLoopLocker>
+#include <QProcess>
+#include <QStandardPaths>
+#include <memory>
+
+SecretToolKeyring::SecretToolKeyring(QObject *parent) : Keyring(parent) {}
+
+QString SecretToolKeyring::findSecretTool() const {
+    return QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+}
+
+void SecretToolKeyring::store(const QString &connectionId, const QString &label,
+                              const QString &secret, ResultCallback callback) {
+    const QString tool = findSecretTool();
+    if (tool.isEmpty()) {
+        if (callback)
+            callback(false, tr("secret-tool is not installed (install libsecret)."));
+        return;
+    }
+
+    auto *proc = new QProcess(this);
+    auto locker = std::make_shared<QEventLoopLocker>();
+    const QString itemLabel = label.isEmpty() ? tr("Reach connection") : tr("Reach: %1").arg(label);
+
+    connect(proc, &QProcess::finished, this,
+            [proc, locker, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                if (!callback)
+                    return;
+                if (status == QProcess::NormalExit && exitCode == 0)
+                    callback(true, {});
+                else
+                    callback(false, err.isEmpty() ? tr("Could not store password in keyring.") : err);
+            });
+    connect(proc, &QProcess::errorOccurred, this,
+            [proc, locker, callback](QProcess::ProcessError) {
+                if (proc->state() == QProcess::NotRunning) {
+                    proc->deleteLater();
+                    if (callback)
+                        callback(false, tr("Could not start secret-tool."));
+                }
+            });
+
+    // secret-tool reads the secret from stdin, never from argv.
+    proc->start(tool, {QStringLiteral("store"),
+                       QStringLiteral("--label=%1").arg(itemLabel),
+                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("id"), connectionId});
+    const QByteArray payload = secret.toUtf8();
+    proc->write(payload);
+    proc->closeWriteChannel();
+}
+
+void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callback) {
+    const QString tool = findSecretTool();
+    if (tool.isEmpty()) {
+        if (callback)
+            callback(false, {}, tr("secret-tool is not installed (install libsecret)."));
+        return;
+    }
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this,
+            [proc, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+                QByteArray out = proc->readAllStandardOutput();
+                while (out.endsWith('\n') || out.endsWith('\r'))
+                    out.chop(1);
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                if (!callback)
+                    return;
+                if (status == QProcess::NormalExit && exitCode == 0)
+                    callback(true, QString::fromUtf8(out), {});
+                else
+                    callback(false, {}, err.isEmpty() ? tr("No password found in keyring.") : err);
+            });
+    connect(proc, &QProcess::errorOccurred, this,
+            [proc, callback](QProcess::ProcessError) {
+                if (proc->state() == QProcess::NotRunning) {
+                    proc->deleteLater();
+                    if (callback)
+                        callback(false, {}, tr("Could not start secret-tool."));
+                }
+            });
+
+    proc->start(tool, {QStringLiteral("lookup"),
+                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("id"), connectionId});
+}
+
+void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callback) {
+    const QString tool = findSecretTool();
+    if (tool.isEmpty()) {
+        if (callback)
+            callback(false, tr("secret-tool is not installed (install libsecret)."));
+        return;
+    }
+
+    auto *proc = new QProcess(this);
+    auto locker = std::make_shared<QEventLoopLocker>();
+    connect(proc, &QProcess::finished, this,
+            [proc, locker, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                if (!callback)
+                    return;
+                if (status == QProcess::NormalExit && exitCode == 0)
+                    callback(true, {});
+                else
+                    callback(false, err.isEmpty() ? tr("Could not remove password from keyring.") : err);
+            });
+    connect(proc, &QProcess::errorOccurred, this,
+            [proc, locker, callback](QProcess::ProcessError) {
+                if (proc->state() == QProcess::NotRunning) {
+                    proc->deleteLater();
+                    if (callback)
+                        callback(false, tr("Could not start secret-tool."));
+                }
+            });
+
+    proc->start(tool, {QStringLiteral("clear"),
+                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("id"), connectionId});
+}

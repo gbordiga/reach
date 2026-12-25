@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Reach
+Name[it]=Reach
+Name[da]=Reach
+Comment=Minimal remote access launcher for SSH, RDP, VNC, and web consoles
+Comment[it]=Launcher minimale per accesso remoto SSH, RDP, VNC e console web
+Comment[da]=Minimal fjernadgangsstarter til SSH, RDP, VNC og webkonsoller
+Exec=reach %f
+Icon=reach
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=reach
+Keywords=ssh;rdp;vnc;vmware;remote;royalts;rtsz;
