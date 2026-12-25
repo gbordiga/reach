@@ -272,6 +272,7 @@ private slots:
 
         // Reload and verify launch receives inherited keyring password via stdin.
         Backend reloaded(path, nullptr, &keyring);
+        reloaded.setPrecheckEnabled(false);
         reloaded.setToolFinder(fakeTools({"sdl-freerdp3"}));
         QByteArray capturedStdin;
         LaunchCommand capturedCmd;
@@ -444,8 +445,13 @@ Host app-internal
         const LaunchCommand rdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({"sdl-freerdp3"}));
         QVERIFY(rdpCmd.isValid());
         QVERIFY(rdpCmd.needsStdinPassword);
+        QVERIFY(rdpCmd.args.contains("-sdl-connection-dialog"));
         QVERIFY(rdpCmd.args.contains("/from-stdin:force"));
         QVERIFY(rdpCmd.args.contains("/d:CORP"));
+
+        const LaunchCommand xrdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({"xfreerdp3"}));
+        QVERIFY(xrdpCmd.isValid());
+        QVERIFY(!xrdpCmd.args.contains("-sdl-connection-dialog"));
 
         Connection vnc;
         vnc.protocol = "vnc";
@@ -479,6 +485,112 @@ Host app-internal
         backend.probeSelected();
         QTRY_COMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
         QCOMPARE(backend.selectedConnection().value("id").toString(), id);
+    }
+
+    void webPrecheckBlocksUnreachableAndAllowsForce() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const int port = server.serverPort();
+        server.close();
+
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("web.json"));
+        backend.setProbeTimeoutMs(400);
+        backend.setToolFinder(fakeTools({"omarchy-launch-webapp"}));
+
+        int launches = 0;
+        backend.setLaunchRunner([&](const LaunchCommand &, const QByteArray &, QString *) {
+            ++launches;
+            return true;
+        });
+
+        QString unreachableId;
+        connect(&backend, &Backend::launchUnreachable, this,
+                [&](const QString &id, const QString &, const QString &, const QString &, const QString &) {
+                    unreachableId = id;
+                });
+
+        const QString webId = backend.addConnection({
+            {"name", "internal-web"},
+            {"protocol", "web"},
+            {"host", "127.0.0.1"},
+            {"port", port},
+            {"useTls", true},
+        });
+        backend.connectById(webId);
+        QTRY_COMPARE(unreachableId, webId);
+        QCOMPARE(launches, 0);
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("offline"));
+
+        // "Open anyway" bypasses the TCP precheck.
+        backend.connectById(webId, true);
+        QCOMPARE(launches, 1);
+
+        // Once the service responds, normal Connect launches immediately.
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        backend.connectById(webId);
+        QTRY_COMPARE(launches, 2);
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
+    }
+
+    void rdpPromptFlowAndKeyringSave() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+        QTemporaryDir dir;
+        FakeKeyring keyring;
+        Backend backend(dir.filePath("rdp.json"), nullptr, &keyring);
+        backend.setProbeTimeoutMs(500);
+        backend.setToolFinder(fakeTools({"sdl-freerdp3"}));
+
+        int launches = 0;
+        LaunchCommand lastCmd;
+        QByteArray lastStdin;
+        backend.setLaunchRunner([&](const LaunchCommand &cmd, const QByteArray &stdinData, QString *) {
+            ++launches;
+            lastCmd = cmd;
+            lastStdin = stdinData;
+            return true;
+        });
+
+        QVariantMap promptPayload;
+        connect(&backend, &Backend::rdpLoginRequested, this, [&](const QString &, const QVariantMap &info) {
+            promptPayload = info;
+        });
+
+        const QString rdpId = backend.addConnection({
+            {"name", "win-box"},
+            {"protocol", "rdp"},
+            {"host", "127.0.0.1"},
+            {"port", static_cast<int>(server.serverPort())},
+            {"credentialMode", "none"},
+        });
+
+        // Precheck passes -> opens native Reach RDP login dialog instead of launching bare sdl-freerdp3.
+        backend.connectById(rdpId);
+        QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
+        QCOMPARE(launches, 0);
+
+        // Submitting dialog credentials saves them to keyring and pipes password to sdl-freerdp3.
+        backend.submitRdpCredentials(rdpId, QStringLiteral("alice"), QStringLiteral("CORP"),
+                                     QStringLiteral("Secret123!"), true);
+        QCOMPARE(launches, 1);
+        QCOMPARE(lastStdin, QByteArray("Secret123!\n"));
+        QVERIFY(lastCmd.args.contains("-sdl-connection-dialog"));
+        QVERIFY(lastCmd.args.contains("/u:alice"));
+        QVERIFY(lastCmd.args.contains("/d:CORP"));
+        QVERIFY(lastCmd.args.contains("/from-stdin:force"));
+        QCOMPARE(keyring.secrets.value(rdpId), QString("Secret123!"));
+
+        // Subsequent connects reuse saved keyring credentials directly; Connect as... re-prompts.
+        promptPayload.clear();
+        backend.connectById(rdpId);
+        QTRY_COMPARE(launches, 2);
+        QVERIFY(promptPayload.isEmpty());
+
+        backend.connectRdpPrompted(rdpId);
+        QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
+        QCOMPARE(launches, 2);
     }
 
     void cliWorkflowWorksHeadless() {
@@ -829,6 +941,40 @@ Host app-internal
         maybeSave("dialog-delete");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!delDlg->property("visible").toBool());
+
+        // Exercise and capture the native RDP login and Host unreachable dialogs.
+        auto *rdpDlg = window->findChild<QObject *>("rdpLoginDialog");
+        QVERIFY(rdpDlg);
+        QVariantMap sampleRdp{
+            {"id", "h3"},
+            {"name", "win-erp-01"},
+            {"displayTarget", "CORP\\admin@erp.internal.example"},
+            {"username", "admin"},
+            {"domain", "CORP"},
+            {"credentialId", "cred-corp"},
+            {"credentialName", "CORP Admin"},
+            {"canSaveKeyring", true},
+            {"probeState", "online"},
+            {"latencyMs", 6},
+        };
+        QMetaObject::invokeMethod(rdpDlg, "openFor", Q_ARG(QVariant, QVariant::fromValue(sampleRdp)));
+        QTRY_VERIFY(rdpDlg->property("opened").toBool());
+        maybeSave("dialog-rdp-login");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!rdpDlg->property("visible").toBool());
+
+        auto *unreachDlg = window->findChild<QObject *>("unreachableDialog");
+        QVERIFY(unreachDlg);
+        QMetaObject::invokeMethod(unreachDlg, "openUnreachable",
+                                  Q_ARG(QVariant, QString("h9")),
+                                  Q_ARG(QVariant, QString("core-switch-01")),
+                                  Q_ARG(QVariant, QString("web")),
+                                  Q_ARG(QVariant, QString("http://10.0.0.254")),
+                                  Q_ARG(QVariant, QString("Timed out reaching 10.0.0.254:80 — verify your network or VPN connection.")));
+        QTRY_VERIFY(unreachDlg->property("opened").toBool());
+        maybeSave("dialog-unreachable");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

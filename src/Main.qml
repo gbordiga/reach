@@ -32,6 +32,7 @@ ApplicationWindow {
     readonly property bool compactWidth: win.width < 1040
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
+        || rdpLoginDialog.opened || unreachableDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || hostMoreMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
@@ -161,6 +162,15 @@ ApplicationWindow {
                     break
                 }
             }
+        }
+        function onLaunchUnreachable(id, name, protocol, targetDisplay, reason) {
+            unreachableDialog.openUnreachable(id, name, protocol, targetDisplay, reason)
+        }
+        function onRdpLoginRequested(id, promptInfo) {
+            rdpLoginDialog.openFor(promptInfo)
+        }
+        function onRdpErrorDialog(id, name, reason, certError) {
+            unreachableDialog.openLaunchError(id, name, "rdp", reason)
         }
     }
 
@@ -1606,6 +1616,7 @@ size: 15
                                         implicitHeight: 40
                                         topInset: 0
                                         bottomInset: 0
+                                        enabled: !backend.launching
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
                                         onClicked: backend.connectSelected()
@@ -1617,9 +1628,9 @@ size: 15
                                         contentItem: RowLayout {
                                             spacing: 8
                                             Item { Layout.fillWidth: true }
-                                            IconGlyph { name: "play"; size: 13; color: theme.accentForeground }
+                                            IconGlyph { name: backend.launching ? "activity" : "play"; size: 13; color: theme.accentForeground }
                                             Label {
-                                                text: qsTr("Connect")
+                                                text: backend.launching ? qsTr("Checking…") : qsTr("Connect")
                                                 font.pixelSize: 13
                                                 font.bold: true
                                                 color: theme.accentForeground
@@ -1717,18 +1728,40 @@ size: 15
                                             Menu {
                                                 id: hostMoreMenu
                                                 objectName: "hostMoreMenu"
-                                                width: 176
+                                                width: 212
                                                 x: win.rightToLeft ? 0 : (moreBtn.width - width)
                                                 y: moreBtn.height + 4
                                                 padding: 4
                                                 modal: true
                                                 focus: true
                                                 background: Rectangle {
-                                                    implicitWidth: 176
+                                                    implicitWidth: 212
                                                     color: theme.background
                                                     border.color: win.borderColor
                                                     border.width: 1
                                                     radius: Math.min(6, theme.radius)
+                                                }
+                                                MenuItem {
+                                                    id: rdpAsMenuItem
+                                                    visible: win.selected.protocol === "rdp"
+                                                    implicitHeight: visible ? 36 : 0
+                                                    height: visible ? 36 : 0
+                                                    leftPadding: 10
+                                                    rightPadding: 10
+                                                    text: qsTr("Connect as…")
+                                                    onTriggered: backend.connectRdpPrompted(win.selected.id)
+                                                    contentItem: RowLayout {
+                                                        spacing: 8
+                                                        LayoutMirroring.enabled: win.rightToLeft
+                                                        LayoutMirroring.childrenInherit: true
+                                                        IconGlyph { name: "user"; size: 13; color: theme.foreground }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: rdpAsMenuItem.text
+                                                            font.pixelSize: 12
+                                                            color: theme.foreground
+                                                        }
+                                                    }
                                                 }
                                                 MenuItem {
                                                     id: dupMenuItem
@@ -2547,6 +2580,15 @@ size: 13
     CredentialDialog { id: credentialDialog }
     WorkspaceDialog { id: workspaceDialog }
     ImportExportDialog { id: importExportPopup }
+    RdpLoginDialog { id: rdpLoginDialog }
+    UnreachableDialog {
+        id: unreachableDialog
+        onEditHostRequested: function(id) {
+            backend.setSelectedId(id)
+            if (backend.selectedConnection && backend.selectedConnection.id === id)
+                connectionDialog.openEdit(backend.selectedConnection)
+        }
+    }
 
     Dialog {
         id: deleteDialog

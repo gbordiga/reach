@@ -52,6 +52,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(bool probing READ probing NOTIFY probeChanged)
+    Q_PROPERTY(bool launching READ launching NOTIFY launchingChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap availableTools READ availableTools CONSTANT)
@@ -65,6 +66,7 @@ public:
     void setToolFinder(ToolFinder finder);
     void setLaunchRunner(LaunchRunner runner);
     void setProbeTimeoutMs(int timeoutMs);
+    void setPrecheckEnabled(bool enabled);
     void loadDemoData();
 
     QVariantList workspaces() const { return m_workspaceList; }
@@ -96,6 +98,7 @@ public:
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     bool canRedo() const { return !m_redoStack.isEmpty(); }
     bool probing() const { return m_probingCount > 0; }
+    bool launching() const { return !m_launchingId.isEmpty(); }
     QString statusMessage() const { return m_statusMessage; }
     bool statusIsError() const { return m_statusIsError; }
     QVariantMap availableTools() const;
@@ -145,8 +148,12 @@ public:
     Q_INVOKABLE void redo();
 
     // Actions.
-    Q_INVOKABLE void connectSelected();
-    Q_INVOKABLE void connectById(const QString &id);
+    Q_INVOKABLE void connectSelected(bool force = false);
+    Q_INVOKABLE void connectById(const QString &id, bool force = false);
+    Q_INVOKABLE void connectRdpPrompted(const QString &id, bool force = false);
+    Q_INVOKABLE void submitRdpCredentials(const QString &id, const QString &username,
+                                          const QString &domain, const QString &password,
+                                          bool saveToKeyring = false);
     Q_INVOKABLE void probeSelected();
     Q_INVOKABLE void probeVisible();
     Q_INVOKABLE void copyTarget(const QString &id);
@@ -167,6 +174,11 @@ signals:
     void filterChanged();
     void historyChanged();
     void probeChanged();
+    void launchingChanged();
+    void launchUnreachable(const QString &id, const QString &name, const QString &protocol,
+                           const QString &targetDisplay, const QString &reason);
+    void rdpLoginRequested(const QString &id, const QVariantMap &promptInfo);
+    void rdpErrorDialog(const QString &id, const QString &name, const QString &reason, bool certError);
     void statusChanged();
 
 private:
@@ -203,6 +215,7 @@ private:
         ExportedSsh,
         KeyringSaved,
         KeyringRemoved,
+        Prechecking,
         ProbeDone,
         ProbeBatchDone,
         RawError
@@ -231,7 +244,14 @@ private:
     void setRawError(const QString &message);
     void refreshStatusText();
     void startNextProbes();
-    void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved, const QString &password);
+    void startConnectFlow(const QString &id, bool force, bool forcePrompt);
+    void proceedAfterPrecheck(const Connection &conn, bool forcePrompt);
+    QVariantMap buildRdpPromptInfo(const Connection &conn, const ResolvedCredential &resolved,
+                                   const QString &errorMessage = {}) const;
+    void watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
+                           const ResolvedCredential &resolved, const QString &wsId);
+    void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
+                            const QString &password, bool forceStdin = false);
 
     bool m_singleFileMode = false;
     QString m_singleFilePath;
@@ -244,6 +264,8 @@ private:
     Translator *m_translator = nullptr;
     ToolFinder m_toolFinder;
     LaunchRunner m_launchRunner;
+    bool m_hasCustomLaunchRunner = false;
+    bool m_precheckEnabled = true;
     int m_probeTimeoutMs = 1500;
 
     QList<WorkspaceData> m_workspaces;
@@ -261,6 +283,7 @@ private:
     QHash<QString, ProbeInfo> m_probes;
     QStringList m_probeQueue;
     int m_probingCount = 0;
+    QString m_launchingId;
 
     QList<WorkspaceData> m_undoStack;
     QList<WorkspaceData> m_redoStack;

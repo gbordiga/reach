@@ -176,5 +176,8 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                                  const ToolFinder &findTool = defaultToolFinder());
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error);
+bool launchDetachedWatchable(const QString &program, const QStringList &args,
+                             const QByteArray &stdinData, int *monitorReadFd,
+                             QString *logPathOut, QString *error);
 
 QList<WorkspaceData> demoWorkspaces();

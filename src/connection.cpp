@@ -12,6 +12,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QUrl>
 #include <QUuid>
 #include <QXmlStreamReader>
@@ -1402,6 +1403,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
         }
         const int p = connection.effectivePort();
         const QString server = (p != 3389) ? QStringLiteral("%1:%2").arg(targetHost).arg(p) : targetHost;
+        const bool isSdl = QFileInfo(freerdp).fileName().startsWith(QStringLiteral("sdl-freerdp"));
         cmd.program = freerdp;
         cmd.args << QStringLiteral("/v:%1").arg(server);
         if (!resolved.username.isEmpty())
@@ -1410,6 +1412,8 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.args << QStringLiteral("/d:%1").arg(resolved.domain);
         if (!connection.name.isEmpty())
             cmd.args << QStringLiteral("/t:%1").arg(connection.name);
+        if (isSdl)
+            cmd.args << QStringLiteral("-sdl-connection-dialog");
         cmd.args << (connection.ignoreCert ? QStringLiteral("/cert:ignore") : QStringLiteral("/cert:tofu"));
         if (connection.dynamicRes)
             cmd.args << QStringLiteral("+dynamic-resolution");
@@ -1449,12 +1453,47 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error) {
+    return launchDetachedWatchable(program, args, stdinData, nullptr, nullptr, error);
+}
+
+bool launchDetachedWatchable(const QString &program, const QStringList &args,
+                             const QByteArray &stdinData, int *monitorReadFd,
+                             QString *logPathOut, QString *error) {
 #ifdef Q_OS_UNIX
+    if (monitorReadFd)
+        *monitorReadFd = -1;
+    if (logPathOut)
+        logPathOut->clear();
+
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
         if (error)
             *error = trConn("Could not open pipe for credentials.");
         return false;
+    }
+
+    int exitPipe[2]{-1, -1};
+    int logFd = -1;
+    QString logPath;
+    if (monitorReadFd) {
+        if (pipe2(exitPipe, O_CLOEXEC) != 0) {
+            close(pipeFds[0]);
+            close(pipeFds[1]);
+            if (error)
+                *error = trConn("Could not start remote client.");
+            return false;
+        }
+        QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        if (runtimeDir.isEmpty())
+            runtimeDir = QDir::tempPath();
+        QDir().mkpath(runtimeDir);
+        QTemporaryFile tmp(QDir(runtimeDir).filePath(QStringLiteral("reach-client-XXXXXX.log")));
+        tmp.setAutoRemove(false);
+        if (tmp.open()) {
+            logPath = tmp.fileName();
+            logFd = ::open(logPath.toLocal8Bit().constData(), O_WRONLY | O_APPEND | O_CLOEXEC);
+            tmp.close();
+        }
     }
 
     QList<QByteArray> utf8Args;
@@ -1472,12 +1511,18 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
     if (pid < 0) {
         close(pipeFds[0]);
         close(pipeFds[1]);
+        if (exitPipe[0] >= 0) close(exitPipe[0]);
+        if (exitPipe[1] >= 0) close(exitPipe[1]);
+        if (logFd >= 0) close(logFd);
+        if (!logPath.isEmpty()) QFile::remove(logPath);
         if (error)
             *error = trConn("Could not start remote client.");
         return false;
     }
     if (pid == 0) {
         close(pipeFds[1]);
+        if (exitPipe[0] >= 0)
+            close(exitPipe[0]);
         setsid();
         const pid_t grand = fork();
         if (grand != 0)
@@ -1488,14 +1533,26 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
         const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
         if (devnull >= 0) {
             dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
+            if (logFd < 0)
+                dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
+        if (logFd >= 0) {
+            dup2(logFd, STDERR_FILENO);
+            close(logFd);
+        }
+        // Keep exitPipe[1] open in the session child so the parent learns of early exit via EOF.
+        if (exitPipe[1] >= 0)
+            fcntl(exitPipe[1], F_SETFD, 0);
         execvp(argv[0], argv.data());
         _exit(127);
     }
 
     close(pipeFds[0]);
+    if (exitPipe[1] >= 0)
+        close(exitPipe[1]);
+    if (logFd >= 0)
+        close(logFd);
     const char *ptr = stdinData.constData();
     ssize_t remaining = stdinData.size();
     while (remaining > 0) {
@@ -1511,11 +1568,17 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
     close(pipeFds[1]);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (monitorReadFd)
+        *monitorReadFd = exitPipe[0];
+    if (logPathOut)
+        *logPathOut = logPath;
     return true;
 #else
     Q_UNUSED(program);
     Q_UNUSED(args);
     Q_UNUSED(stdinData);
+    Q_UNUSED(monitorReadFd);
+    Q_UNUSED(logPathOut);
     if (error)
         *error = trConn("Passing credentials over stdin is unsupported on this platform.");
     return false;

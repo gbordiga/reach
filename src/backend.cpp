@@ -12,10 +12,16 @@
 #include <QMap>
 #include <QProcess>
 #include <QSaveFile>
+#include <QSocketNotifier>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
+#include <memory>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 #include "filepicker.h"
 #include "keyring.h"
@@ -211,11 +217,16 @@ void Backend::setToolFinder(ToolFinder finder) {
 }
 
 void Backend::setLaunchRunner(LaunchRunner runner) {
+    m_hasCustomLaunchRunner = static_cast<bool>(runner);
     m_launchRunner = runner ? std::move(runner) : defaultRunLaunch;
 }
 
 void Backend::setProbeTimeoutMs(int timeoutMs) {
     m_probeTimeoutMs = qMax(100, timeoutMs);
+}
+
+void Backend::setPrecheckEnabled(bool enabled) {
+    m_precheckEnabled = enabled;
 }
 
 void Backend::loadDemoData() {
@@ -558,6 +569,10 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
     m_probeQueue.clear();
+    if (!m_launchingId.isEmpty()) {
+        m_launchingId.clear();
+        emit launchingChanged();
+    }
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -618,6 +633,10 @@ bool Backend::deleteWorkspace(const QString &id) {
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
     m_probeQueue.clear();
+    if (!m_launchingId.isEmpty()) {
+        m_launchingId.clear();
+        emit launchingChanged();
+    }
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -639,6 +658,10 @@ void Backend::switchWorkspace(const QString &id) {
         return;
     m_activeWorkspaceIndex = idx;
     m_probeQueue.clear();
+    if (!m_launchingId.isEmpty()) {
+        m_launchingId.clear();
+        emit launchingChanged();
+    }
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -1141,13 +1164,308 @@ void Backend::redo() {
 
 // --- Connect & Probe ---
 
-void Backend::connectSelected() {
+void Backend::connectSelected(bool force) {
     if (!m_selectedId.isEmpty())
-        connectById(m_selectedId);
+        connectById(m_selectedId, force);
 }
 
-void Backend::launchWithPassword(const Connection &conn, const ResolvedCredential &resolved, const QString &password) {
-    const bool useStdin = !password.isEmpty() && conn.protocol == QStringLiteral("rdp");
+void Backend::connectById(const QString &id, bool force) {
+    startConnectFlow(id, force, false);
+}
+
+void Backend::connectRdpPrompted(const QString &id, bool force) {
+    startConnectFlow(id, force, true);
+}
+
+QVariantMap Backend::buildRdpPromptInfo(const Connection &conn, const ResolvedCredential &resolved,
+                                        const QString &errorMessage) const {
+    const ProbeInfo probe = m_probes.value(conn.id);
+    const bool hasKeyringTool = availableTools().value(QStringLiteral("keyring")).toBool();
+    return {
+        {QStringLiteral("id"), conn.id},
+        {QStringLiteral("name"), conn.name},
+        {QStringLiteral("displayTarget"), conn.displayTarget(resolved.username, resolved.domain)},
+        {QStringLiteral("host"), conn.probeHost()},
+        {QStringLiteral("port"), conn.effectivePort()},
+        {QStringLiteral("probeState"), probeStateString(static_cast<int>(probe.state))},
+        {QStringLiteral("latencyMs"), probe.latencyMs},
+        {QStringLiteral("username"), resolved.username},
+        {QStringLiteral("domain"), resolved.domain},
+        {QStringLiteral("sourceKind"), resolved.sourceKind},
+        {QStringLiteral("sourceLabel"), resolved.sourceLabel},
+        {QStringLiteral("credentialId"), resolved.credentialId},
+        {QStringLiteral("credentialName"), resolved.credentialName},
+        {QStringLiteral("hasKeyringPassword"), resolved.hasKeyringPassword},
+        {QStringLiteral("canSaveKeyring"), !m_demoMode && hasKeyringTool},
+        {QStringLiteral("errorMessage"), errorMessage},
+    };
+}
+
+void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) {
+    const int idx = hostIndexById(id);
+    if (idx < 0)
+        return;
+
+    const Connection conn = currentWorkspace().hosts[idx];
+    const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
+    const LaunchCommand checkCmd = buildLaunchCommand(conn, resolved, false, m_toolFinder);
+    if (!checkCmd.isValid()) {
+        setRawError(checkCmd.error);
+        return;
+    }
+
+    // SSH handles ProxyJump bastions and interactive diagnostics inside its own terminal.
+    const bool needsPrecheck = m_precheckEnabled && !force && conn.protocol != QStringLiteral("ssh");
+    if (!needsPrecheck) {
+        proceedAfterPrecheck(conn, forcePrompt);
+        return;
+    }
+
+    const QString host = conn.probeHost();
+    const int port = conn.effectivePort();
+    if (host.isEmpty() || port <= 0) {
+        setRawError(tr("Host cannot be empty."));
+        return;
+    }
+    if (m_launchingId == id)
+        return;
+
+    m_launchingId = id;
+    emit launchingChanged();
+    m_probes.insert(id, {ProbeState::Checking, -1});
+    rebuildView();
+    setStatus(StatusKind::Prechecking, false, {conn.name});
+
+    const QString wsId = currentWorkspace().meta.id;
+    const QString targetDisplay = (conn.protocol == QStringLiteral("web") || conn.protocol == QStringLiteral("vmware"))
+        ? conn.targetUrl()
+        : QStringLiteral("%1:%2").arg(host).arg(port);
+
+    auto *socket = new QTcpSocket(this);
+    auto *timer = new QTimer(socket);
+    auto *elapsed = new QElapsedTimer();
+    auto finished = std::make_shared<bool>(false);
+    timer->setSingleShot(true);
+
+    auto complete = [this, socket, elapsed, finished, conn, wsId, host, port, targetDisplay, forcePrompt](bool online, const QString &failReason) {
+        if (*finished)
+            return;
+        *finished = true;
+        const int ms = online ? static_cast<int>(elapsed->elapsed()) : -1;
+        delete elapsed;
+        socket->abort();
+        socket->deleteLater();
+
+        if (m_launchingId == conn.id) {
+            m_launchingId.clear();
+            emit launchingChanged();
+        }
+        if (currentWorkspace().meta.id != wsId)
+            return;
+
+        m_probes.insert(conn.id, {online ? ProbeState::Online : ProbeState::Offline, ms});
+        rebuildView();
+
+        if (online) {
+            const int liveIdx = hostIndexById(conn.id);
+            proceedAfterPrecheck(liveIdx >= 0 ? currentWorkspace().hosts[liveIdx] : conn, forcePrompt);
+            return;
+        }
+
+        const QString reason = failReason.isEmpty()
+            ? tr("Timed out reaching %1:%2 — verify your network or VPN connection.").arg(host).arg(port)
+            : failReason;
+        setRawError(tr("%1 is unreachable: %2").arg(conn.name, reason));
+        emit launchUnreachable(conn.id, conn.name, conn.protocol, targetDisplay, reason);
+    };
+
+    connect(socket, &QTcpSocket::connected, this, [complete]() { complete(true, {}); });
+    connect(socket, &QTcpSocket::errorOccurred, this, [complete, socket, host, port](QAbstractSocket::SocketError err) {
+        QString reason;
+        if (err == QAbstractSocket::HostNotFoundError)
+            reason = tr("Could not resolve host \"%1\".").arg(host);
+        else if (err == QAbstractSocket::ConnectionRefusedError)
+            reason = tr("Connection refused on port %1.").arg(port);
+        else
+            reason = socket->errorString();
+        complete(false, reason);
+    });
+    connect(timer, &QTimer::timeout, this, [complete]() { complete(false, {}); });
+
+    elapsed->start();
+    timer->start(m_probeTimeoutMs);
+    socket->connectToHost(host, static_cast<quint16>(port));
+}
+
+void Backend::proceedAfterPrecheck(const Connection &conn, bool forcePrompt) {
+    const int idx = hostIndexById(conn.id);
+    const Connection liveConn = idx >= 0 ? currentWorkspace().hosts[idx] : conn;
+    const ResolvedCredential resolved = currentWorkspace().resolveCredential(liveConn);
+
+    if (liveConn.protocol != QStringLiteral("rdp")) {
+        launchWithPassword(liveConn, resolved, {});
+        return;
+    }
+
+    if (!forcePrompt && !resolved.username.isEmpty() && resolved.hasKeyringPassword
+        && !resolved.keyringId.isEmpty() && m_keyring && !m_demoMode) {
+        m_keyring->lookup(resolved.keyringId, [this, liveConn, resolved](bool ok, const QString &secret, const QString &err) {
+            if (!ok) {
+                emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(
+                    liveConn, resolved, err.isEmpty() ? tr("No password found in keyring.") : err));
+                return;
+            }
+            launchWithPassword(liveConn, resolved, secret);
+        });
+        return;
+    }
+
+    emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(liveConn, resolved));
+}
+
+void Backend::submitRdpCredentials(const QString &id, const QString &username,
+                                   const QString &domain, const QString &password,
+                                   bool saveToKeyring) {
+    const int idx = hostIndexById(id);
+    if (idx < 0)
+        return;
+    const QString cleanUser = username.trimmed();
+    const QString cleanDomain = domain.trimmed();
+    if (cleanUser.isEmpty()) {
+        setRawError(tr("Username is required."));
+        return;
+    }
+
+    Connection conn = currentWorkspace().hosts[idx];
+    ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
+    ResolvedCredential effective = resolved;
+    effective.username = cleanUser;
+    effective.domain = cleanDomain;
+
+    if (saveToKeyring && m_keyring && !m_demoMode && !password.isEmpty()) {
+        const QString wsId = currentWorkspace().meta.id;
+        if (!resolved.credentialId.isEmpty()
+            && cleanUser == resolved.username
+            && cleanDomain == resolved.domain) {
+            const QString credId = resolved.credentialId;
+            const QString credName = resolved.credentialName.isEmpty() ? conn.name : resolved.credentialName;
+            m_keyring->store(credId, credName, password, [this, credId, wsId](bool ok, const QString &err) {
+                if (!ok) {
+                    setRawError(err);
+                    return;
+                }
+                if (currentWorkspace().meta.id != wsId)
+                    return;
+                const int ci = credIndexById(credId);
+                if (ci >= 0) {
+                    currentWorkspace().credentials[ci].hasKeyringPassword = true;
+                    save(false);
+                    rebuildCredentialsView();
+                    rebuildView();
+                }
+            });
+        } else {
+            pushUndoSnapshot();
+            currentWorkspace().hosts[idx].credentialMode = QStringLiteral("custom");
+            currentWorkspace().hosts[idx].credentialId.clear();
+            currentWorkspace().hosts[idx].username = cleanUser;
+            currentWorkspace().hosts[idx].domain = cleanDomain;
+            currentWorkspace().hosts[idx].keyFile.clear();
+            conn = currentWorkspace().hosts[idx];
+            save(false);
+            rebuildCredentialsView();
+            rebuildView();
+
+            const QString hostId = conn.id;
+            m_keyring->store(hostId, conn.name, password, [this, hostId, wsId](bool ok, const QString &err) {
+                if (!ok) {
+                    setRawError(err);
+                    return;
+                }
+                if (currentWorkspace().meta.id != wsId)
+                    return;
+                const int hi = hostIndexById(hostId);
+                if (hi >= 0) {
+                    currentWorkspace().hosts[hi].hasKeyringPassword = true;
+                    save(false);
+                    rebuildView();
+                }
+            });
+        }
+    }
+
+    launchWithPassword(conn, effective, password, true);
+}
+
+void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
+                                const ResolvedCredential &resolved, const QString &wsId) {
+#ifdef Q_OS_UNIX
+    if (monitorFd < 0)
+        return;
+
+    auto cleaned = std::make_shared<bool>(false);
+    auto *notifier = new QSocketNotifier(monitorFd, QSocketNotifier::Read, this);
+
+    auto cleanup = [cleaned, notifier, monitorFd, logPath](bool removeLog) {
+        if (*cleaned)
+            return;
+        *cleaned = true;
+        notifier->setEnabled(false);
+        notifier->deleteLater();
+        ::close(monitorFd);
+        if (removeLog && !logPath.isEmpty())
+            QFile::remove(logPath);
+    };
+
+    QTimer::singleShot(12000, this, [cleanup]() { cleanup(true); });
+
+    connect(notifier, &QSocketNotifier::activated, this, [this, cleanup, logPath, conn, resolved, wsId]() {
+        QByteArray logBytes;
+        if (!logPath.isEmpty()) {
+            QFile f(logPath);
+            if (f.open(QIODevice::ReadOnly))
+                logBytes = f.read(16384);
+        }
+        cleanup(true);
+
+        if (currentWorkspace().meta.id != wsId)
+            return;
+
+        const QString text = QString::fromUtf8(logBytes);
+        const QString lower = text.toLower();
+        if (lower.contains(QStringLiteral("logon_failure"))
+            || lower.contains(QStringLiteral("authentication_failed"))
+            || lower.contains(QStringLiteral("authentication failed"))
+            || lower.contains(QStringLiteral("access denied"))) {
+            const QString msg = tr("Authentication failed — check your username, domain, or password.");
+            setRawError(tr("RDP authentication failed for %1.").arg(conn.name));
+            emit rdpLoginRequested(conn.id, buildRdpPromptInfo(conn, resolved, msg));
+        } else if (lower.contains(QStringLiteral("certificate"))
+                   || lower.contains(QStringLiteral("tls_connect_failed"))
+                   || lower.contains(QStringLiteral("verify"))) {
+            const QString msg = tr("Certificate verification failed for %1. Check certificate settings or enable 'Ignore certificate errors' if trusted.").arg(conn.name);
+            setRawError(msg);
+            emit rdpErrorDialog(conn.id, conn.name, msg, true);
+        } else if (lower.contains(QStringLiteral("errconnect_"))
+                   || lower.contains(QStringLiteral("the connection failed"))
+                   || lower.contains(QStringLiteral("[error]"))) {
+            const QString msg = tr("%1 closed immediately: connection failed.").arg(conn.name);
+            setRawError(msg);
+            emit rdpErrorDialog(conn.id, conn.name, msg, false);
+        }
+    });
+#else
+    Q_UNUSED(monitorFd);
+    Q_UNUSED(logPath);
+    Q_UNUSED(conn);
+    Q_UNUSED(resolved);
+    Q_UNUSED(wsId);
+#endif
+}
+
+void Backend::launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
+                                 const QString &password, bool forceStdin) {
+    const bool useStdin = (forceStdin || !password.isEmpty()) && conn.protocol == QStringLiteral("rdp");
     const LaunchCommand cmd = buildLaunchCommand(conn, resolved, useStdin, m_toolFinder);
     if (!cmd.isValid()) {
         setRawError(cmd.error);
@@ -1156,7 +1474,15 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
 
     QString err;
     const QByteArray payload = useStdin ? (password.toUtf8() + '\n') : QByteArray();
-    if (!m_launchRunner(cmd, payload, &err)) {
+    if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
+        int monitorFd = -1;
+        QString logPath;
+        if (!launchDetachedWatchable(cmd.program, cmd.args, payload, &monitorFd, &logPath, &err)) {
+            setRawError(err);
+            return;
+        }
+        watchEarlyRdpExit(monitorFd, logPath, conn, resolved, currentWorkspace().meta.id);
+    } else if (!m_launchRunner(cmd, payload, &err)) {
         setRawError(err);
         return;
     }
@@ -1168,26 +1494,6 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
         rebuildView();
     }
     setStatus(StatusKind::Connected, false, {conn.name});
-}
-
-void Backend::connectById(const QString &id) {
-    const int idx = hostIndexById(id);
-    if (idx < 0)
-        return;
-    const Connection conn = currentWorkspace().hosts[idx];
-    const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
-    if (conn.protocol == QStringLiteral("rdp") && resolved.hasKeyringPassword && !resolved.keyringId.isEmpty()
-        && m_keyring && !m_demoMode) {
-        m_keyring->lookup(resolved.keyringId, [this, conn, resolved](bool ok, const QString &secret, const QString &err) {
-            if (!ok) {
-                setRawError(err);
-                return;
-            }
-            launchWithPassword(conn, resolved, secret);
-        });
-        return;
-    }
-    launchWithPassword(conn, resolved, {});
 }
 
 void Backend::probeSelected() {
@@ -1473,6 +1779,9 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::KeyringRemoved:
         m_statusMessage = tr("Removed keyring password for %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::Prechecking:
+        m_statusMessage = tr("Checking reachability of %1…").arg(m_statusArgs.value(0));
         break;
     case StatusKind::ProbeDone:
         m_statusMessage = m_statusIsError
