@@ -19,7 +19,15 @@ using LaunchRunner = std::function<bool(const LaunchCommand &cmd, const QByteArr
 
 class Backend : public QObject {
     Q_OBJECT
+    // Multi-workspace state.
+    Q_PROPERTY(QVariantList workspaces READ workspaces NOTIFY workspacesChanged)
+    Q_PROPERTY(QVariantMap activeWorkspace READ activeWorkspace NOTIFY workspacesChanged)
+    Q_PROPERTY(QString activeWorkspaceId READ activeWorkspaceId NOTIFY workspacesChanged)
+    Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
+
+    // Hosts view.
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
+    Q_PROPERTY(QVariantList groupTree READ groupTree NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantMap selectedConnection READ selectedConnection NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedId READ selectedId WRITE setSelectedId NOTIFY selectionChanged)
@@ -31,6 +39,16 @@ class Backend : public QObject {
     Q_PROPERTY(int filteredCount READ filteredCount NOTIFY connectionsChanged)
     Q_PROPERTY(int favoriteCount READ favoriteCount NOTIFY connectionsChanged)
     Q_PROPERTY(int recentCount READ recentCount NOTIFY connectionsChanged)
+
+    // Centralized credentials view.
+    Q_PROPERTY(QVariantList credentials READ credentials NOTIFY credentialsChanged)
+    Q_PROPERTY(QVariantList allCredentials READ allCredentials NOTIFY credentialsChanged)
+    Q_PROPERTY(QVariantMap selectedCredential READ selectedCredential NOTIFY credentialSelectionChanged)
+    Q_PROPERTY(QString selectedCredentialId READ selectedCredentialId WRITE setSelectedCredentialId NOTIFY credentialSelectionChanged)
+    Q_PROPERTY(int credentialCount READ credentialCount NOTIFY credentialsChanged)
+    Q_PROPERTY(QString credentialSearchQuery READ credentialSearchQuery WRITE setCredentialSearchQuery NOTIFY filterChanged)
+
+    // Common state.
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(bool probing READ probing NOTIFY probeChanged)
@@ -49,7 +67,13 @@ public:
     void setProbeTimeoutMs(int timeoutMs);
     void loadDemoData();
 
-    QVariantList connections() const { return m_filtered; }
+    QVariantList workspaces() const { return m_workspaceList; }
+    QVariantMap activeWorkspace() const;
+    QString activeWorkspaceId() const;
+    QString viewMode() const { return m_viewMode; }
+
+    QVariantList connections() const { return m_filteredHosts; }
+    QVariantList groupTree() const { return m_groupTree; }
     QVariantList groups() const { return m_groups; }
     QVariantMap selectedConnection() const;
     QString selectedId() const { return m_selectedId; }
@@ -57,10 +81,18 @@ public:
     QString protocolFilter() const { return m_protocolFilter; }
     QString groupFilter() const { return m_groupFilter; }
     QString sortMode() const { return m_sortMode; }
-    int totalCount() const { return m_connections.size(); }
-    int filteredCount() const { return m_filtered.size(); }
+    int totalCount() const;
+    int filteredCount() const { return m_filteredHosts.size(); }
     int favoriteCount() const;
     int recentCount() const;
+
+    QVariantList credentials() const { return m_filteredCredentials; }
+    QVariantList allCredentials() const { return m_allCredentials; }
+    QVariantMap selectedCredential() const;
+    QString selectedCredentialId() const { return m_selectedCredentialId; }
+    int credentialCount() const;
+    QString credentialSearchQuery() const { return m_credentialSearchQuery; }
+
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     bool canRedo() const { return !m_redoStack.isEmpty(); }
     bool probing() const { return m_probingCount > 0; }
@@ -68,40 +100,70 @@ public:
     bool statusIsError() const { return m_statusIsError; }
     QVariantMap availableTools() const;
 
-    const QList<Connection> &rawConnections() const { return m_connections; }
+    // Workspace actions.
+    Q_INVOKABLE QString createWorkspace(const QString &name, const QString &color = QStringLiteral("blue"),
+                                        const QString &notes = {});
+    Q_INVOKABLE bool updateWorkspace(const QString &id, const QString &name, const QString &color,
+                                     const QString &defaultCredentialId, const QString &notes = {});
+    Q_INVOKABLE bool deleteWorkspace(const QString &id);
+    Q_INVOKABLE void switchWorkspace(const QString &id);
 
+    // Navigation & filters.
+    Q_INVOKABLE void setViewMode(const QString &mode);
     Q_INVOKABLE void setSelectedId(const QString &id);
+    Q_INVOKABLE void setSelectedCredentialId(const QString &id);
     Q_INVOKABLE void selectRelative(int delta);
     Q_INVOKABLE void setSearchQuery(const QString &query);
+    Q_INVOKABLE void setCredentialSearchQuery(const QString &query);
     Q_INVOKABLE void setProtocolFilter(const QString &protocol);
     Q_INVOKABLE void setGroupFilter(const QString &group);
+    Q_INVOKABLE void toggleGroupExpanded(const QString &groupPath);
+    Q_INVOKABLE void setGroupDefaultCredential(const QString &groupPath, const QString &credentialId);
     Q_INVOKABLE void setSortMode(const QString &mode);
     Q_INVOKABLE void clearFilters();
 
+    // Host CRUD.
     Q_INVOKABLE QString addConnection(const QVariantMap &data, const QString &password = {});
     Q_INVOKABLE bool updateConnection(const QString &id, const QVariantMap &data,
                                       const QString &password = {}, bool removePassword = false);
     Q_INVOKABLE bool deleteConnection(const QString &id);
     Q_INVOKABLE QString duplicateConnection(const QString &id);
     Q_INVOKABLE void toggleFavorite(const QString &id);
+
+    // Centralized credential CRUD.
+    Q_INVOKABLE QString addCredential(const QVariantMap &data, const QString &secret = {});
+    Q_INVOKABLE bool updateCredential(const QString &id, const QVariantMap &data,
+                                      const QString &secret = {}, bool removeSecret = false);
+    Q_INVOKABLE bool deleteCredential(const QString &id);
+    Q_INVOKABLE QString duplicateCredential(const QString &id);
+    Q_INVOKABLE QVariantMap credentialUsage(const QString &id) const;
+    Q_INVOKABLE void jumpToCredential(const QString &id);
+    Q_INVOKABLE void jumpToHost(const QString &id);
+
+    // Undo / Redo.
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
+    // Actions.
     Q_INVOKABLE void connectSelected();
     Q_INVOKABLE void connectById(const QString &id);
     Q_INVOKABLE void probeSelected();
     Q_INVOKABLE void probeVisible();
     Q_INVOKABLE void copyTarget(const QString &id);
-    Q_INVOKABLE void openImportPicker();
-    Q_INVOKABLE void openExportPicker();
-    Q_INVOKABLE bool importFromPath(const QString &path);
-    Q_INVOKABLE bool exportToPath(const QString &path);
+    Q_INVOKABLE void openImportPicker(const QString &formatHint = QStringLiteral("auto"));
+    Q_INVOKABLE void openExportPicker(const QString &format = QStringLiteral("json"));
+    Q_INVOKABLE bool importFromPath(const QString &path, const QString &formatHint = QStringLiteral("auto"));
+    Q_INVOKABLE bool exportToPath(const QString &path, const QString &format = QStringLiteral("json"));
     Q_INVOKABLE void clearStatus();
     Q_INVOKABLE int defaultPortFor(const QString &protocol, bool useTls = true) const;
 
 signals:
+    void workspacesChanged();
+    void viewModeChanged();
     void connectionsChanged();
     void selectionChanged();
+    void credentialsChanged();
+    void credentialSelectionChanged();
     void filterChanged();
     void historyChanged();
     void probeChanged();
@@ -117,17 +179,28 @@ private:
 
     enum class StatusKind {
         None,
+        WorkspaceCreated,
+        WorkspaceUpdated,
+        WorkspaceDeleted,
+        WorkspaceSwitched,
         Added,
         Updated,
         Deleted,
         Duplicated,
+        CredAdded,
+        CredUpdated,
+        CredDeleted,
+        CredDuplicated,
+        GroupCredUpdated,
         Undone,
         Redone,
         Connected,
         Copied,
         Imported,
+        ImportedWorkspace,
         ImportedWithSkipped,
         Exported,
+        ExportedSsh,
         KeyringSaved,
         KeyringRemoved,
         ProbeDone,
@@ -140,18 +213,32 @@ private:
         int latencyMs = -1;
     };
 
-    int indexById(const QString &id) const;
+    WorkspaceData &currentWorkspace();
+    const WorkspaceData &currentWorkspace() const;
+    int workspaceIndexById(const QString &id) const;
+    int hostIndexById(const QString &id) const;
+    int credIndexById(const QString &id) const;
+    void loadMultiWorkspaceStore();
+    void saveState();
     void pushUndoSnapshot();
     bool save(bool reportError = true);
+    void rebuildWorkspacesList();
+    void rebuildCredentialsView();
     void rebuildView();
+    QVariantMap hostToUiMap(const Connection &c) const;
+    QVariantMap credToUiMap(const Credential &c) const;
     void setStatus(StatusKind kind, bool isError = false, const QStringList &args = {}, int count = 0, int count2 = 0);
     void setRawError(const QString &message);
     void refreshStatusText();
     void startNextProbes();
-    void launchWithPassword(const Connection &conn, const QString &password);
+    void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved, const QString &password);
 
-    QString m_configPath;
+    bool m_singleFileMode = false;
+    QString m_singleFilePath;
+    QString m_workspacesDir;
+    QString m_statePath;
     bool m_demoMode = false;
+
     FilePicker *m_picker = nullptr;
     Keyring *m_keyring = nullptr;
     Translator *m_translator = nullptr;
@@ -159,18 +246,29 @@ private:
     LaunchRunner m_launchRunner;
     int m_probeTimeoutMs = 1500;
 
-    QList<Connection> m_connections;
-    QVariantList m_filtered;
+    QList<WorkspaceData> m_workspaces;
+    int m_activeWorkspaceIndex = 0;
+    QVariantList m_workspaceList;
+    QString m_viewMode = QStringLiteral("hosts"); // hosts | credentials
+
+    QVariantList m_filteredHosts;
+    QVariantList m_groupTree;
     QVariantList m_groups;
+    QSet<QString> m_collapsedGroups;
+    QVariantList m_allCredentials;
+    QVariantList m_filteredCredentials;
+
     QHash<QString, ProbeInfo> m_probes;
     QStringList m_probeQueue;
     int m_probingCount = 0;
 
-    QList<QList<Connection>> m_undoStack;
-    QList<QList<Connection>> m_redoStack;
+    QList<WorkspaceData> m_undoStack;
+    QList<WorkspaceData> m_redoStack;
 
     QString m_selectedId;
+    QString m_selectedCredentialId;
     QString m_searchQuery;
+    QString m_credentialSearchQuery;
     QString m_protocolFilter = QStringLiteral("all");
     QString m_groupFilter = QStringLiteral("__all__");
     QString m_sortMode = QStringLiteral("name");

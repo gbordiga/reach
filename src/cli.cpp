@@ -1,7 +1,10 @@
 #include "cli.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -47,14 +50,29 @@ void writeErr(const QString &text) {
 QString helpText() {
     return QStringLiteral(
         "Usage:\n"
-        "  reach [open] [--demo]\n"
-        "  reach list [--config <file>] [--protocol <ssh|rdp|vnc|web|vmware>] [--group <name>] [--search <text>] [--json]\n"
-        "  reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--config <file>] [--json]\n"
-        "  reach remove <id> [--config <file>] [--json]\n"
-        "  reach import <file.rtsz|.json> [--config <file>] [--json]\n"
-        "  reach export <file.json> [--config <file>] [--json]\n"
-        "  reach check [<id>] [--timeout <ms>] [--config <file>] [--json]\n"
+        "  reach [open] [--demo] [<file>]\n"
+        "  reach workspaces list|create|remove [--json]\n"
+        "  reach credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach list [--workspace <name>] [--config <file>] [--protocol <ssh|rdp|vnc|web|vmware>] [--group <name>] [--search <text>] [--json]\n"
+        "  reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach remove <id> [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach check [<id>] [--timeout <ms>] [--workspace <name>] [--config <file>] [--json]\n"
         "  reach --help | --version\n");
+}
+
+QString resolveTargetPath(const QString &configArg, const QString &workspaceArg) {
+    if (!configArg.isEmpty())
+        return configArg;
+    const QString wsDir = defaultWorkspacesDir();
+    if (!workspaceArg.isEmpty())
+        return workspaceSlugPath(wsDir, workspaceArg);
+    const QDir dir(wsDir);
+    const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    if (!files.isEmpty())
+        return files.first().filePath();
+    return workspaceSlugPath(wsDir, QStringLiteral("personal"));
 }
 
 bool probeTcpBlocking(const QString &host, int port, int timeoutMs, int *latencyMs) {
@@ -95,6 +113,8 @@ bool isCliInvocation(const QStringList &args) {
         QStringLiteral("--help"),
         QStringLiteral("-v"),
         QStringLiteral("--version"),
+        QStringLiteral("workspaces"),
+        QStringLiteral("credentials"),
         QStringLiteral("list"),
         QStringLiteral("add"),
         QStringLiteral("remove"),
@@ -116,18 +136,167 @@ int runCli(const QStringList &rawArgs) {
         return 0;
     }
     if (cmd == QStringLiteral("-v") || cmd == QStringLiteral("--version")) {
-        writeOut(QStringLiteral("reach 0.1.0"));
+        writeOut(QStringLiteral("reach 0.2.0"));
         return 0;
     }
 
     const bool jsonOut = takeFlag(args, QStringLiteral("--json"));
     const QString configArg = takeOption(args, QStringLiteral("--config"));
-    const QString configPath = configArg.isEmpty() ? defaultConfigPath() : configArg;
+    const QString workspaceArg = takeOption(args, QStringLiteral("--workspace"));
 
-    QList<Connection> connections;
+    if (cmd == QStringLiteral("workspaces")) {
+        const QString sub = args.isEmpty() ? QStringLiteral("list") : args.takeFirst();
+        const QString wsDir = defaultWorkspacesDir();
+        QDir().mkpath(wsDir);
+
+        if (sub == QStringLiteral("list")) {
+            QJsonArray arr;
+            QStringList lines;
+            for (const QFileInfo &fi : QDir(wsDir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+                WorkspaceData ws;
+                if (!loadWorkspaceFile(fi.filePath(), &ws, nullptr))
+                    continue;
+                QJsonObject o = ws.meta.toJson();
+                o.insert(QStringLiteral("hosts"), ws.hosts.size());
+                o.insert(QStringLiteral("credentials"), ws.credentials.size());
+                o.insert(QStringLiteral("path"), fi.filePath());
+                arr.append(o);
+                lines << QStringLiteral("%1  %2  (%3 hosts, %4 creds)")
+                             .arg(fi.completeBaseName(), ws.meta.name)
+                             .arg(ws.hosts.size())
+                             .arg(ws.credentials.size());
+            }
+            if (jsonOut)
+                writeOut(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+            else if (!lines.isEmpty())
+                writeOut(lines.join(QLatin1Char('\n')));
+            return 0;
+        }
+        if (sub == QStringLiteral("create")) {
+            if (args.isEmpty()) {
+                writeErr(QStringLiteral("Missing workspace name."));
+                return 1;
+            }
+            const QString name = args.first();
+            const QString color = takeOption(args, QStringLiteral("--color"));
+            WorkspaceData ws;
+            ws.meta.id = Connection::newId();
+            ws.meta.name = name;
+            ws.meta.color = WorkspaceMeta::colors().contains(color) ? color : QStringLiteral("blue");
+            const QString path = workspaceSlugPath(wsDir, name);
+            QString err;
+            if (!saveWorkspaceFile(path, ws, &err)) {
+                writeErr(err);
+                return 1;
+            }
+            if (jsonOut) {
+                QJsonObject o = ws.meta.toJson();
+                o.insert(QStringLiteral("path"), path);
+                writeOut(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
+            } else {
+                writeOut(QStringLiteral("Created workspace %1 (%2)").arg(name, path));
+            }
+            return 0;
+        }
+        if (sub == QStringLiteral("remove")) {
+            if (args.isEmpty()) {
+                writeErr(QStringLiteral("Missing workspace name or slug."));
+                return 1;
+            }
+            const QString path = workspaceSlugPath(wsDir, args.first());
+            if (!QFile::remove(path)) {
+                writeErr(QStringLiteral("Workspace not found: %1").arg(args.first()));
+                return 1;
+            }
+            if (jsonOut)
+                writeOut(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("removed"), args.first()}}).toJson(QJsonDocument::Compact)));
+            else
+                writeOut(QStringLiteral("Removed workspace %1").arg(args.first()));
+            return 0;
+        }
+        writeErr(QStringLiteral("Unknown workspaces subcommand: %1").arg(sub));
+        return 1;
+    }
+
+    const QString targetPath = resolveTargetPath(configArg, workspaceArg);
+    WorkspaceData ws;
     QString err;
-    if (!loadConnectionsJson(configPath, &connections, &err)) {
+    if (!loadWorkspaceFile(targetPath, &ws, &err)) {
         writeErr(err);
+        return 1;
+    }
+
+    if (cmd == QStringLiteral("credentials")) {
+        const QString sub = args.isEmpty() ? QStringLiteral("list") : args.takeFirst();
+        if (sub == QStringLiteral("list")) {
+            QJsonArray arr;
+            QStringList lines;
+            for (const Credential &c : ws.credentials) {
+                QJsonObject o = c.toJson();
+                o.insert(QStringLiteral("usageCount"), ws.credentialUsageCount(c.id));
+                arr.append(o);
+                lines << QStringLiteral("%1  [%2]  %3  (%4)")
+                             .arg(c.id.left(8), c.kind.toUpper(), c.name, c.displaySummary());
+            }
+            if (jsonOut)
+                writeOut(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+            else if (!lines.isEmpty())
+                writeOut(lines.join(QLatin1Char('\n')));
+            return 0;
+        }
+        if (sub == QStringLiteral("add")) {
+            Credential c;
+            c.id = Credential::newId();
+            c.name = takeOption(args, QStringLiteral("--name")).trimmed();
+            const QString kind = takeOption(args, QStringLiteral("--kind")).toLower();
+            c.kind = Credential::isValidKind(kind) ? kind : QStringLiteral("password");
+            c.username = takeOption(args, QStringLiteral("--user")).trimmed();
+            c.domain = takeOption(args, QStringLiteral("--domain")).trimmed();
+            c.keyFile = takeOption(args, QStringLiteral("--key")).trimmed();
+            if (c.name.isEmpty()) {
+                writeErr(QStringLiteral("Credential name is required (--name)."));
+                return 1;
+            }
+            ws.credentials.append(c);
+            if (!saveWorkspaceFile(targetPath, ws, &err)) {
+                writeErr(err);
+                return 1;
+            }
+            if (jsonOut)
+                writeOut(QString::fromUtf8(QJsonDocument(c.toJson()).toJson(QJsonDocument::Compact)));
+            else
+                writeOut(QStringLiteral("Added credential %1 (%2)").arg(c.name, c.id));
+            return 0;
+        }
+        if (sub == QStringLiteral("remove")) {
+            if (args.isEmpty()) {
+                writeErr(QStringLiteral("Missing credential id."));
+                return 1;
+            }
+            const QString target = args.first();
+            int match = -1;
+            for (int i = 0; i < ws.credentials.size(); ++i) {
+                if (ws.credentials[i].id == target || ws.credentials[i].id.startsWith(target)) {
+                    match = i;
+                    break;
+                }
+            }
+            if (match < 0) {
+                writeErr(QStringLiteral("Credential not found: %1").arg(target));
+                return 1;
+            }
+            const Credential removed = ws.credentials.takeAt(match);
+            if (!saveWorkspaceFile(targetPath, ws, &err)) {
+                writeErr(err);
+                return 1;
+            }
+            if (jsonOut)
+                writeOut(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("removed"), removed.id}}).toJson(QJsonDocument::Compact)));
+            else
+                writeOut(QStringLiteral("Removed credential %1").arg(removed.name));
+            return 0;
+        }
+        writeErr(QStringLiteral("Unknown credentials subcommand: %1").arg(sub));
         return 1;
     }
 
@@ -138,16 +307,17 @@ int runCli(const QStringList &rawArgs) {
 
         QJsonArray arr;
         QStringList lines;
-        for (const Connection &c : connections) {
+        for (const Connection &c : ws.hosts) {
             if (!proto.isEmpty() && c.protocol != proto)
                 continue;
-            if (!group.isEmpty() && c.group != group)
+            if (!group.isEmpty() && c.group != group && !c.group.startsWith(group + QStringLiteral(" / ")))
                 continue;
-            if (!search.isEmpty() && !c.matchesSearch(search))
+            const ResolvedCredential r = ws.resolveCredential(c);
+            if (!search.isEmpty() && !c.matchesSearch(search, r.credentialName + QLatin1Char(' ') + r.username))
                 continue;
             arr.append(c.toJson());
             lines << QStringLiteral("%1  [%2]  %3  (%4)")
-                         .arg(c.id.left(8), c.protocol.toUpper(), c.name, c.displayTarget());
+                         .arg(c.id.left(8), c.protocol.toUpper(), c.name, c.displayTarget(r.username, r.domain));
         }
         if (jsonOut)
             writeOut(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
@@ -165,6 +335,7 @@ int runCli(const QStringList &rawArgs) {
         c.group = takeOption(args, QStringLiteral("--group")).trimmed();
         c.username = takeOption(args, QStringLiteral("--user")).trimmed();
         c.domain = takeOption(args, QStringLiteral("--domain")).trimmed();
+        c.credentialId = takeOption(args, QStringLiteral("--credential")).trimmed();
         const QString portStr = takeOption(args, QStringLiteral("--port"));
         if (!Connection::isValidProtocol(c.protocol)) {
             writeErr(QStringLiteral("Invalid protocol (expected ssh, rdp, vnc, web, or vmware)."));
@@ -178,9 +349,15 @@ int runCli(const QStringList &rawArgs) {
             c.name = c.probeHost();
         const int port = portStr.toInt();
         c.port = (port > 0 && port <= 65535) ? port : Connection::defaultPort(c.protocol, c.useTls);
+        if (!c.credentialId.isEmpty())
+            c.credentialMode = QStringLiteral("linked");
+        else if (!c.username.isEmpty() || !c.domain.isEmpty())
+            c.credentialMode = QStringLiteral("custom");
+        else
+            c.credentialMode = QStringLiteral("inherit");
 
-        connections.append(c);
-        if (!saveConnectionsJson(configPath, connections, &err)) {
+        ws.hosts.append(c);
+        if (!saveWorkspaceFile(targetPath, ws, &err)) {
             writeErr(err);
             return 1;
         }
@@ -193,13 +370,13 @@ int runCli(const QStringList &rawArgs) {
 
     if (cmd == QStringLiteral("remove")) {
         if (args.isEmpty()) {
-            writeErr(QStringLiteral("Missing connection id."));
+            writeErr(QStringLiteral("Missing host id."));
             return 1;
         }
         const QString target = args.first();
         int match = -1;
-        for (int i = 0; i < connections.size(); ++i) {
-            if (connections[i].id == target || connections[i].id.startsWith(target)) {
+        for (int i = 0; i < ws.hosts.size(); ++i) {
+            if (ws.hosts[i].id == target || ws.hosts[i].id.startsWith(target)) {
                 match = i;
                 break;
             }
@@ -208,8 +385,8 @@ int runCli(const QStringList &rawArgs) {
             writeErr(QStringLiteral("Connection not found: %1").arg(target));
             return 1;
         }
-        const Connection removed = connections.takeAt(match);
-        if (!saveConnectionsJson(configPath, connections, &err)) {
+        const Connection removed = ws.hosts.takeAt(match);
+        if (!saveWorkspaceFile(targetPath, ws, &err)) {
             writeErr(err);
             return 1;
         }
@@ -221,24 +398,28 @@ int runCli(const QStringList &rawArgs) {
     }
 
     if (cmd == QStringLiteral("import")) {
+        const QString formatHint = takeOption(args, QStringLiteral("--format"));
         if (args.isEmpty()) {
             writeErr(QStringLiteral("Missing file path."));
             return 1;
         }
-        QList<Connection> imported;
+        WorkspaceData imported;
         ImportStats stats;
-        if (!importConnectionsFile(args.first(), &imported, &stats, &err)) {
+        if (!importWorkspaceOrConnections(args.first(), formatHint, &imported, &stats, &err)) {
             writeErr(err);
             return 1;
         }
-        connections.append(imported);
-        if (!saveConnectionsJson(configPath, connections, &err)) {
+        ws.credentials.append(imported.credentials);
+        ws.groups.append(imported.groups);
+        ws.hosts.append(imported.hosts);
+        if (!saveWorkspaceFile(targetPath, ws, &err)) {
             writeErr(err);
             return 1;
         }
         if (jsonOut) {
             const QJsonObject obj{
                 {QStringLiteral("imported"), stats.imported},
+                {QStringLiteral("importedCredentials"), stats.importedCredentials},
                 {QStringLiteral("skippedCredentials"), stats.skippedCredentials},
                 {QStringLiteral("skippedInlineSecrets"), stats.skippedInlineSecrets},
                 {QStringLiteral("skippedAutofillSecrets"), stats.skippedAutofillSecrets},
@@ -247,28 +428,39 @@ int runCli(const QStringList &rawArgs) {
             };
             writeOut(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
         } else {
-            writeOut(QStringLiteral("Imported %1 connections (skipped %2 secrets)")
+            writeOut(QStringLiteral("Imported %1 hosts and %2 credentials (skipped %3 secrets)")
                          .arg(stats.imported)
+                         .arg(stats.importedCredentials)
                          .arg(stats.totalSkippedSecrets()));
         }
         return 0;
     }
 
     if (cmd == QStringLiteral("export")) {
+        const QString format = takeOption(args, QStringLiteral("--format")).toLower();
         if (args.isEmpty()) {
             writeErr(QStringLiteral("Missing destination path."));
             return 1;
         }
-        if (!saveConnectionsJson(args.first(), connections, &err)) {
-            writeErr(err);
-            return 1;
+        if (format == QStringLiteral("ssh")) {
+            if (!exportSshConfigFile(args.first(), ws, &err)) {
+                writeErr(err);
+                return 1;
+            }
+        } else {
+            if (!saveWorkspaceFile(args.first(), ws, &err)) {
+                writeErr(err);
+                return 1;
+            }
         }
         if (jsonOut) {
-            const QJsonObject obj{{QStringLiteral("exported"), connections.size()},
-                                  {QStringLiteral("path"), args.first()}};
-            writeOut(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+            writeOut(QString::fromUtf8(QJsonDocument(QJsonObject{
+                {QStringLiteral("exported"), ws.hosts.size()},
+                {QStringLiteral("format"), format.isEmpty() ? QStringLiteral("json") : format},
+                {QStringLiteral("path"), args.first()},
+            }).toJson(QJsonDocument::Compact)));
         } else {
-            writeOut(QStringLiteral("Exported %1 connections to %2").arg(connections.size()).arg(args.first()));
+            writeOut(QStringLiteral("Exported workspace %1 to %2").arg(ws.meta.name, args.first()));
         }
         return 0;
     }
@@ -283,7 +475,7 @@ int runCli(const QStringList &rawArgs) {
         bool allOnline = true;
         int checked = 0;
 
-        for (const Connection &c : connections) {
+        for (const Connection &c : ws.hosts) {
             if (!filterId.isEmpty() && c.id != filterId && !c.id.startsWith(filterId))
                 continue;
             ++checked;

@@ -15,25 +15,27 @@
 #include <QUrl>
 #include <QUuid>
 #include <QXmlStreamReader>
+#include <algorithm>
 
 #ifdef Q_OS_UNIX
 #include <cerrno>
 #include <fcntl.h>
-#include <unistd.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
 
+constexpr const char *kWorkspaceSchema = "reach.workspace/v2";
+constexpr const char *kSchemaUrl = "https://raw.githubusercontent.com/gbordiga/reach/master/schemas/reach-workspace.schema.json";
+
 QString cleanName(const QString &raw, int *nameSecretsSkipped) {
     QString trimmed = raw.trimmed();
-    // Royal TS users occasionally paste passwords after a '|' delimiter in object names.
     const qsizetype pipePos = trimmed.indexOf(QLatin1Char('|'));
     if (pipePos > 0) {
         const QString tail = trimmed.mid(pipePos + 1).trimmed();
         if (!tail.isEmpty()) {
             trimmed = trimmed.left(pipePos).trimmed();
-            // Drop trailing inline email/user left right before the secret.
             static const QRegularExpression trailingEmail(QStringLiteral("\\s+\\S+@\\S+$"));
             trimmed.remove(trailingEmail);
             if (nameSecretsSkipped)
@@ -43,6 +45,23 @@ QString cleanName(const QString &raw, int *nameSecretsSkipped) {
     static const QRegularExpression ws(QStringLiteral("\\s+"));
     trimmed.replace(ws, QStringLiteral(" "));
     return trimmed.trimmed();
+}
+
+QString normalizeGroupPath(const QString &raw) {
+    const QStringList rawParts = raw.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QStringList parts;
+    for (const QString &p : rawParts) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty())
+            parts.append(t);
+    }
+    return parts.join(QStringLiteral(" / "));
+}
+
+QString parentGroupPath(const QString &groupPath) {
+    const QString norm = normalizeGroupPath(groupPath);
+    const qsizetype idx = norm.lastIndexOf(QStringLiteral(" / "));
+    return idx < 0 ? QString() : norm.left(idx);
 }
 
 QString extractHostFromUri(const QString &uri, int *parsedPort, bool *hasHttps, bool *hasHttp) {
@@ -63,7 +82,6 @@ QString extractHostFromUri(const QString &uri, int *parsedPort, bool *hasHttps, 
         }
     }
 
-    // Handle bare host:port (avoid splitting IPv6 literals without brackets).
     const qsizetype colon = trimmed.lastIndexOf(QLatin1Char(':'));
     if (colon > 0 && trimmed.indexOf(QLatin1Char(':')) == colon) {
         bool ok = false;
@@ -103,6 +121,137 @@ QString trConnArg(const char *text, const QString &arg) {
 
 } // namespace
 
+// --- Credential ---
+
+QStringList Credential::kinds() {
+    return {QStringLiteral("password"), QStringLiteral("ssh-key"), QStringLiteral("user")};
+}
+
+bool Credential::isValidKind(const QString &kind) {
+    return kinds().contains(kind.toLower());
+}
+
+QString Credential::newId() {
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QJsonObject Credential::toJson() const {
+    return {
+        {QStringLiteral("id"), id.isEmpty() ? newId() : id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("kind"), isValidKind(kind) ? kind.toLower() : QStringLiteral("password")},
+        {QStringLiteral("username"), username},
+        {QStringLiteral("domain"), domain},
+        {QStringLiteral("keyFile"), keyFile},
+        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
+        {QStringLiteral("notes"), notes},
+    };
+}
+
+Credential Credential::fromJson(const QJsonObject &obj) {
+    Credential c;
+    c.id = obj.value(QStringLiteral("id")).toString();
+    if (c.id.isEmpty())
+        c.id = newId();
+    c.name = obj.value(QStringLiteral("name")).toString().trimmed();
+    const QString k = obj.value(QStringLiteral("kind")).toString().toLower();
+    c.kind = isValidKind(k) ? k : QStringLiteral("password");
+    c.username = obj.value(QStringLiteral("username")).toString().trimmed();
+    c.domain = obj.value(QStringLiteral("domain")).toString().trimmed();
+    c.keyFile = obj.value(QStringLiteral("keyFile")).toString().trimmed();
+    c.hasKeyringPassword = obj.value(QStringLiteral("hasKeyringPassword")).toBool(false);
+    c.notes = obj.value(QStringLiteral("notes")).toString();
+    if (c.name.isEmpty())
+        c.name = c.username.isEmpty() ? QStringLiteral("Credential") : c.username;
+    return c;
+}
+
+QVariantMap Credential::toVariantMap() const {
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("username"), username},
+        {QStringLiteral("domain"), domain},
+        {QStringLiteral("keyFile"), keyFile},
+        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
+        {QStringLiteral("notes"), notes},
+        {QStringLiteral("summary"), displaySummary()},
+    };
+}
+
+Credential Credential::fromVariantMap(const QVariantMap &map) {
+    return fromVariantMap(map, Credential{});
+}
+
+Credential Credential::fromVariantMap(const QVariantMap &map, const Credential &base) {
+    Credential c = base;
+    if (c.id.isEmpty())
+        c.id = newId();
+    if (map.contains(QStringLiteral("name")))
+        c.name = map.value(QStringLiteral("name")).toString().trimmed();
+    if (map.contains(QStringLiteral("kind"))) {
+        const QString k = map.value(QStringLiteral("kind")).toString().toLower();
+        if (isValidKind(k))
+            c.kind = k;
+    }
+    if (map.contains(QStringLiteral("username")))
+        c.username = map.value(QStringLiteral("username")).toString().trimmed();
+    if (map.contains(QStringLiteral("domain")))
+        c.domain = map.value(QStringLiteral("domain")).toString().trimmed();
+    if (map.contains(QStringLiteral("keyFile")))
+        c.keyFile = map.value(QStringLiteral("keyFile")).toString().trimmed();
+    if (map.contains(QStringLiteral("hasKeyringPassword")))
+        c.hasKeyringPassword = map.value(QStringLiteral("hasKeyringPassword")).toBool();
+    if (map.contains(QStringLiteral("notes")))
+        c.notes = map.value(QStringLiteral("notes")).toString();
+    if (c.name.isEmpty())
+        c.name = c.username.isEmpty() ? QStringLiteral("Credential") : c.username;
+    return c;
+}
+
+QString Credential::displaySummary() const {
+    if (!domain.isEmpty() && !username.isEmpty())
+        return QStringLiteral("%1\\%2").arg(domain, username);
+    if (!username.isEmpty())
+        return username;
+    if (!keyFile.isEmpty())
+        return keyFile;
+    return kind;
+}
+
+bool Credential::matchesSearch(const QString &query) const {
+    const QString q = query.trimmed().toLower();
+    if (q.isEmpty())
+        return true;
+    const QString hay = QStringList{name, kind, username, domain, keyFile, notes}
+                            .join(QLatin1Char(' '))
+                            .toLower();
+    for (const QString &term : q.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        if (!hay.contains(term))
+            return false;
+    }
+    return true;
+}
+
+// --- GroupConfig ---
+
+QJsonObject GroupConfig::toJson() const {
+    return {
+        {QStringLiteral("path"), normalizeGroupPath(path)},
+        {QStringLiteral("defaultCredentialId"), defaultCredentialId},
+    };
+}
+
+GroupConfig GroupConfig::fromJson(const QJsonObject &obj) {
+    GroupConfig g;
+    g.path = normalizeGroupPath(obj.value(QStringLiteral("path")).toString());
+    g.defaultCredentialId = obj.value(QStringLiteral("defaultCredentialId")).toString().trimmed();
+    return g;
+}
+
+// --- Connection ---
+
 QStringList Connection::protocols() {
     return {
         QStringLiteral("ssh"),
@@ -113,8 +262,21 @@ QStringList Connection::protocols() {
     };
 }
 
+QStringList Connection::credentialModes() {
+    return {
+        QStringLiteral("inherit"),
+        QStringLiteral("linked"),
+        QStringLiteral("custom"),
+        QStringLiteral("none"),
+    };
+}
+
 bool Connection::isValidProtocol(const QString &protocol) {
     return protocols().contains(protocol.toLower());
+}
+
+bool Connection::isValidCredentialMode(const QString &mode) {
+    return credentialModes().contains(mode.toLower());
 }
 
 int Connection::defaultPort(const QString &protocol, bool useTls) {
@@ -138,65 +300,15 @@ QString Connection::newId() {
 
 QJsonObject Connection::toJson() const {
     // Secrets are never serialized to disk; only the keyring flag is kept.
-    QJsonObject obj;
-    obj.insert(QStringLiteral("id"), id.isEmpty() ? newId() : id);
-    obj.insert(QStringLiteral("name"), name);
-    obj.insert(QStringLiteral("protocol"), protocol.toLower());
-    obj.insert(QStringLiteral("group"), group);
-    obj.insert(QStringLiteral("host"), host);
-    obj.insert(QStringLiteral("port"), effectivePort());
-    obj.insert(QStringLiteral("username"), username);
-    obj.insert(QStringLiteral("domain"), domain);
-    obj.insert(QStringLiteral("keyFile"), keyFile);
-    obj.insert(QStringLiteral("extraArgs"), extraArgs);
-    obj.insert(QStringLiteral("useTls"), useTls);
-    obj.insert(QStringLiteral("ignoreCert"), ignoreCert);
-    obj.insert(QStringLiteral("fullscreen"), fullscreen);
-    obj.insert(QStringLiteral("audio"), audio);
-    obj.insert(QStringLiteral("dynamicRes"), dynamicRes);
-    obj.insert(QStringLiteral("favorite"), favorite);
-    obj.insert(QStringLiteral("hasKeyringPassword"), hasKeyringPassword);
-    obj.insert(QStringLiteral("notes"), notes);
-    obj.insert(QStringLiteral("lastConnected"), lastConnected);
-    return obj;
-}
-
-Connection Connection::fromJson(const QJsonObject &obj) {
-    Connection c;
-    c.id = obj.value(QStringLiteral("id")).toString();
-    if (c.id.isEmpty())
-        c.id = newId();
-    c.name = obj.value(QStringLiteral("name")).toString().trimmed();
-    const QString proto = obj.value(QStringLiteral("protocol")).toString().toLower();
-    c.protocol = isValidProtocol(proto) ? proto : QStringLiteral("ssh");
-    c.group = obj.value(QStringLiteral("group")).toString().trimmed();
-    c.host = obj.value(QStringLiteral("host")).toString().trimmed();
-    c.useTls = obj.value(QStringLiteral("useTls")).toBool(true);
-    const int p = obj.value(QStringLiteral("port")).toInt(0);
-    c.port = (p > 0 && p <= 65535) ? p : defaultPort(c.protocol, c.useTls);
-    c.username = obj.value(QStringLiteral("username")).toString().trimmed();
-    c.domain = obj.value(QStringLiteral("domain")).toString().trimmed();
-    c.keyFile = obj.value(QStringLiteral("keyFile")).toString().trimmed();
-    c.extraArgs = obj.value(QStringLiteral("extraArgs")).toString().trimmed();
-    c.ignoreCert = obj.value(QStringLiteral("ignoreCert")).toBool(false);
-    c.fullscreen = obj.value(QStringLiteral("fullscreen")).toBool(false);
-    c.audio = obj.value(QStringLiteral("audio")).toBool(false);
-    c.dynamicRes = obj.value(QStringLiteral("dynamicRes")).toBool(true);
-    c.favorite = obj.value(QStringLiteral("favorite")).toBool(false);
-    c.hasKeyringPassword = obj.value(QStringLiteral("hasKeyringPassword")).toBool(false);
-    c.notes = obj.value(QStringLiteral("notes")).toString();
-    c.lastConnected = obj.value(QStringLiteral("lastConnected")).toString();
-    return c;
-}
-
-QVariantMap Connection::toVariantMap() const {
     return {
-        {QStringLiteral("id"), id},
+        {QStringLiteral("id"), id.isEmpty() ? newId() : id},
         {QStringLiteral("name"), name},
-        {QStringLiteral("protocol"), protocol},
-        {QStringLiteral("group"), group},
+        {QStringLiteral("protocol"), protocol.toLower()},
+        {QStringLiteral("group"), normalizeGroupPath(group)},
         {QStringLiteral("host"), host},
         {QStringLiteral("port"), effectivePort()},
+        {QStringLiteral("credentialMode"), isValidCredentialMode(credentialMode) ? credentialMode.toLower() : QStringLiteral("inherit")},
+        {QStringLiteral("credentialId"), credentialId},
         {QStringLiteral("username"), username},
         {QStringLiteral("domain"), domain},
         {QStringLiteral("keyFile"), keyFile},
@@ -210,8 +322,73 @@ QVariantMap Connection::toVariantMap() const {
         {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
         {QStringLiteral("notes"), notes},
         {QStringLiteral("lastConnected"), lastConnected},
-        {QStringLiteral("displayTarget"), displayTarget()},
-        {QStringLiteral("copyText"), copyText()},
+    };
+}
+
+Connection Connection::fromJson(const QJsonObject &obj) {
+    Connection c;
+    c.id = obj.value(QStringLiteral("id")).toString();
+    if (c.id.isEmpty())
+        c.id = newId();
+    c.name = obj.value(QStringLiteral("name")).toString().trimmed();
+    const QString proto = obj.value(QStringLiteral("protocol")).toString().toLower();
+    c.protocol = isValidProtocol(proto) ? proto : QStringLiteral("ssh");
+    c.group = normalizeGroupPath(obj.value(QStringLiteral("group")).toString());
+    c.host = obj.value(QStringLiteral("host")).toString().trimmed();
+    c.useTls = obj.value(QStringLiteral("useTls")).toBool(true);
+    const int p = obj.value(QStringLiteral("port")).toInt(0);
+    c.port = (p > 0 && p <= 65535) ? p : defaultPort(c.protocol, c.useTls);
+    c.credentialId = obj.value(QStringLiteral("credentialId")).toString().trimmed();
+    c.username = obj.value(QStringLiteral("username")).toString().trimmed();
+    c.domain = obj.value(QStringLiteral("domain")).toString().trimmed();
+    c.keyFile = obj.value(QStringLiteral("keyFile")).toString().trimmed();
+    c.extraArgs = obj.value(QStringLiteral("extraArgs")).toString().trimmed();
+    c.hasKeyringPassword = obj.value(QStringLiteral("hasKeyringPassword")).toBool(false);
+
+    const QString mode = obj.value(QStringLiteral("credentialMode")).toString().toLower();
+    if (isValidCredentialMode(mode)) {
+        c.credentialMode = mode;
+    } else if (!c.credentialId.isEmpty()) {
+        c.credentialMode = QStringLiteral("linked");
+    } else if (!c.username.isEmpty() || !c.domain.isEmpty() || !c.keyFile.isEmpty() || c.hasKeyringPassword) {
+        c.credentialMode = QStringLiteral("custom");
+    } else {
+        c.credentialMode = QStringLiteral("inherit");
+    }
+
+    c.ignoreCert = obj.value(QStringLiteral("ignoreCert")).toBool(false);
+    c.fullscreen = obj.value(QStringLiteral("fullscreen")).toBool(false);
+    c.audio = obj.value(QStringLiteral("audio")).toBool(false);
+    c.dynamicRes = obj.value(QStringLiteral("dynamicRes")).toBool(true);
+    c.favorite = obj.value(QStringLiteral("favorite")).toBool(false);
+    c.notes = obj.value(QStringLiteral("notes")).toString();
+    c.lastConnected = obj.value(QStringLiteral("lastConnected")).toString();
+    return c;
+}
+
+QVariantMap Connection::toVariantMap() const {
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("protocol"), protocol},
+        {QStringLiteral("group"), normalizeGroupPath(group)},
+        {QStringLiteral("host"), host},
+        {QStringLiteral("port"), effectivePort()},
+        {QStringLiteral("credentialMode"), credentialMode},
+        {QStringLiteral("credentialId"), credentialId},
+        {QStringLiteral("username"), username},
+        {QStringLiteral("domain"), domain},
+        {QStringLiteral("keyFile"), keyFile},
+        {QStringLiteral("extraArgs"), extraArgs},
+        {QStringLiteral("useTls"), useTls},
+        {QStringLiteral("ignoreCert"), ignoreCert},
+        {QStringLiteral("fullscreen"), fullscreen},
+        {QStringLiteral("audio"), audio},
+        {QStringLiteral("dynamicRes"), dynamicRes},
+        {QStringLiteral("favorite"), favorite},
+        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
+        {QStringLiteral("notes"), notes},
+        {QStringLiteral("lastConnected"), lastConnected},
     };
 }
 
@@ -231,7 +408,7 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
             c.protocol = p;
     }
     if (map.contains(QStringLiteral("group")))
-        c.group = map.value(QStringLiteral("group")).toString().trimmed();
+        c.group = normalizeGroupPath(map.value(QStringLiteral("group")).toString());
     if (map.contains(QStringLiteral("host")))
         c.host = map.value(QStringLiteral("host")).toString().trimmed();
     if (map.contains(QStringLiteral("useTls")))
@@ -242,6 +419,8 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
     } else if (c.port <= 0) {
         c.port = defaultPort(c.protocol, c.useTls);
     }
+    if (map.contains(QStringLiteral("credentialId")))
+        c.credentialId = map.value(QStringLiteral("credentialId")).toString().trimmed();
     if (map.contains(QStringLiteral("username")))
         c.username = map.value(QStringLiteral("username")).toString().trimmed();
     if (map.contains(QStringLiteral("domain")))
@@ -250,6 +429,22 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
         c.keyFile = map.value(QStringLiteral("keyFile")).toString().trimmed();
     if (map.contains(QStringLiteral("extraArgs")))
         c.extraArgs = map.value(QStringLiteral("extraArgs")).toString().trimmed();
+    if (map.contains(QStringLiteral("hasKeyringPassword")))
+        c.hasKeyringPassword = map.value(QStringLiteral("hasKeyringPassword")).toBool();
+
+    if (map.contains(QStringLiteral("credentialMode"))) {
+        const QString m = map.value(QStringLiteral("credentialMode")).toString().toLower();
+        if (isValidCredentialMode(m))
+            c.credentialMode = m;
+    } else if (base.id.isEmpty()) {
+        if (!c.credentialId.isEmpty())
+            c.credentialMode = QStringLiteral("linked");
+        else if (!c.username.isEmpty() || !c.domain.isEmpty() || !c.keyFile.isEmpty() || c.hasKeyringPassword)
+            c.credentialMode = QStringLiteral("custom");
+        else
+            c.credentialMode = QStringLiteral("inherit");
+    }
+
     if (map.contains(QStringLiteral("ignoreCert")))
         c.ignoreCert = map.value(QStringLiteral("ignoreCert")).toBool();
     if (map.contains(QStringLiteral("fullscreen")))
@@ -260,8 +455,6 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
         c.dynamicRes = map.value(QStringLiteral("dynamicRes")).toBool();
     if (map.contains(QStringLiteral("favorite")))
         c.favorite = map.value(QStringLiteral("favorite")).toBool();
-    if (map.contains(QStringLiteral("hasKeyringPassword")))
-        c.hasKeyringPassword = map.value(QStringLiteral("hasKeyringPassword")).toBool();
     if (map.contains(QStringLiteral("notes")))
         c.notes = map.value(QStringLiteral("notes")).toString();
     if (map.contains(QStringLiteral("lastConnected")))
@@ -295,12 +488,10 @@ QString Connection::targetUrl() const {
     const QString trimmed = host.trimmed();
     if (trimmed.isEmpty())
         return {};
-
     if (trimmed.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
         || trimmed.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
         return trimmed;
     }
-
     const QString scheme = useTls ? QStringLiteral("https") : QStringLiteral("http");
     const int p = effectivePort();
     const int defPort = useTls ? 443 : 80;
@@ -315,7 +506,7 @@ QString Connection::targetUrl() const {
     return QStringLiteral("%1://%2%3").arg(scheme, h, portPart);
 }
 
-QString Connection::displayTarget() const {
+QString Connection::displayTarget(const QString &effectiveUser, const QString &effectiveDomain) const {
     if (protocol == QStringLiteral("web") || protocol == QStringLiteral("vmware"))
         return targetUrl();
     const QString pHost = probeHost();
@@ -323,45 +514,276 @@ QString Connection::displayTarget() const {
     const QString hostPart = (p > 0 && p != defaultPort(protocol, useTls))
         ? QStringLiteral("%1:%2").arg(pHost).arg(p)
         : pHost;
-    if (!username.isEmpty() && protocol == QStringLiteral("ssh"))
-        return QStringLiteral("%1@%2").arg(username, hostPart);
-    if (!domain.isEmpty() && !username.isEmpty() && protocol == QStringLiteral("rdp"))
-        return QStringLiteral("%1\\%2@%3").arg(domain, username, hostPart);
-    if (!username.isEmpty() && protocol == QStringLiteral("rdp"))
-        return QStringLiteral("%1@%2").arg(username, hostPart);
+    const QString user = effectiveUser.isEmpty() ? username : effectiveUser;
+    const QString dom = effectiveDomain.isEmpty() ? domain : effectiveDomain;
+    if (!user.isEmpty() && protocol == QStringLiteral("ssh"))
+        return QStringLiteral("%1@%2").arg(user, hostPart);
+    if (!dom.isEmpty() && !user.isEmpty() && protocol == QStringLiteral("rdp"))
+        return QStringLiteral("%1\\%2@%3").arg(dom, user, hostPart);
+    if (!user.isEmpty() && protocol == QStringLiteral("rdp"))
+        return QStringLiteral("%1@%2").arg(user, hostPart);
     return hostPart;
 }
 
-QString Connection::copyText() const {
+QString Connection::copyText(const QString &effectiveUser, const QString &effectiveKeyFile) const {
     if (protocol == QStringLiteral("web") || protocol == QStringLiteral("vmware"))
         return targetUrl();
     if (protocol == QStringLiteral("ssh")) {
+        const QString user = effectiveUser.isEmpty() ? username : effectiveUser;
+        const QString key = effectiveKeyFile.isEmpty() ? keyFile : effectiveKeyFile;
         QStringList parts{QStringLiteral("ssh")};
         if (effectivePort() != 22)
             parts << QStringLiteral("-p") << QString::number(effectivePort());
-        if (!keyFile.isEmpty())
-            parts << QStringLiteral("-i") << keyFile;
-        parts << (username.isEmpty() ? probeHost() : QStringLiteral("%1@%2").arg(username, probeHost()));
+        if (!key.isEmpty())
+            parts << QStringLiteral("-i") << key;
+        parts << (user.isEmpty() ? probeHost() : QStringLiteral("%1@%2").arg(user, probeHost()));
         return parts.join(QLatin1Char(' '));
     }
     return QStringLiteral("%1:%2").arg(probeHost()).arg(effectivePort());
 }
 
-bool Connection::matchesSearch(const QString &query) const {
+bool Connection::matchesSearch(const QString &query, const QString &extraText) const {
     const QString q = query.trimmed().toLower();
     if (q.isEmpty())
         return true;
-    const QString haystack = QStringList{name, protocol, group, host, username, domain, notes}
+    const QString haystack = QStringList{name, protocol, group, host, username, domain, notes, extraText}
                                  .join(QLatin1Char(' '))
                                  .toLower();
-    // Require every space-separated term to appear anywhere in the metadata.
-    const QStringList terms = q.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    for (const QString &term : terms) {
+    for (const QString &term : q.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         if (!haystack.contains(term))
             return false;
     }
     return true;
 }
+
+// --- WorkspaceMeta ---
+
+QStringList WorkspaceMeta::colors() {
+    return {
+        QStringLiteral("blue"),
+        QStringLiteral("green"),
+        QStringLiteral("orange"),
+        QStringLiteral("red"),
+        QStringLiteral("cyan"),
+        QStringLiteral("magenta"),
+    };
+}
+
+QString WorkspaceMeta::sanitizeSlug(const QString &name) {
+    QString slug = name.trimmed().toLower();
+    static const QRegularExpression nonSlug(QStringLiteral("[^a-z0-9]+"));
+    slug.replace(nonSlug, QStringLiteral("-"));
+    while (slug.startsWith(QLatin1Char('-')))
+        slug.remove(0, 1);
+    while (slug.endsWith(QLatin1Char('-')))
+        slug.chop(1);
+    return slug.isEmpty() ? QStringLiteral("workspace") : slug;
+}
+
+QJsonObject WorkspaceMeta::toJson() const {
+    return {
+        {QStringLiteral("id"), id.isEmpty() ? Connection::newId() : id},
+        {QStringLiteral("name"), name.isEmpty() ? QStringLiteral("Default") : name},
+        {QStringLiteral("color"), colors().contains(color) ? color : QStringLiteral("blue")},
+        {QStringLiteral("defaultCredentialId"), defaultCredentialId},
+        {QStringLiteral("notes"), notes},
+    };
+}
+
+WorkspaceMeta WorkspaceMeta::fromJson(const QJsonObject &obj) {
+    WorkspaceMeta m;
+    m.id = obj.value(QStringLiteral("id")).toString();
+    if (m.id.isEmpty())
+        m.id = Connection::newId();
+    m.name = obj.value(QStringLiteral("name")).toString().trimmed();
+    if (m.name.isEmpty())
+        m.name = QStringLiteral("Default");
+    const QString col = obj.value(QStringLiteral("color")).toString().toLower();
+    m.color = colors().contains(col) ? col : QStringLiteral("blue");
+    m.defaultCredentialId = obj.value(QStringLiteral("defaultCredentialId")).toString().trimmed();
+    m.notes = obj.value(QStringLiteral("notes")).toString();
+    return m;
+}
+
+QVariantMap WorkspaceMeta::toVariantMap() const {
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("color"), color},
+        {QStringLiteral("defaultCredentialId"), defaultCredentialId},
+        {QStringLiteral("notes"), notes},
+    };
+}
+
+// --- ResolvedCredential ---
+
+QVariantMap ResolvedCredential::toVariantMap() const {
+    return {
+        {QStringLiteral("sourceKind"), sourceKind},
+        {QStringLiteral("sourceLabel"), sourceLabel},
+        {QStringLiteral("credentialId"), credentialId},
+        {QStringLiteral("credentialName"), credentialName},
+        {QStringLiteral("credentialKind"), credentialKind},
+        {QStringLiteral("username"), username},
+        {QStringLiteral("domain"), domain},
+        {QStringLiteral("keyFile"), keyFile},
+        {QStringLiteral("keyringId"), keyringId},
+        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
+    };
+}
+
+// --- WorkspaceData ---
+
+QString WorkspaceData::groupDefaultCredentialId(const QString &groupPath) const {
+    const QString norm = normalizeGroupPath(groupPath);
+    for (const GroupConfig &g : groups) {
+        if (g.path == norm)
+            return g.defaultCredentialId;
+    }
+    return {};
+}
+
+void WorkspaceData::setGroupDefaultCredentialId(const QString &groupPath, const QString &credId) {
+    const QString norm = normalizeGroupPath(groupPath);
+    if (norm.isEmpty())
+        return;
+    for (int i = 0; i < groups.size(); ++i) {
+        if (groups[i].path == norm) {
+            if (credId.isEmpty())
+                groups.removeAt(i);
+            else
+                groups[i].defaultCredentialId = credId;
+            return;
+        }
+    }
+    if (!credId.isEmpty())
+        groups.append({norm, credId});
+}
+
+QStringList WorkspaceData::allGroupPaths() const {
+    QSet<QString> set;
+    for (const Connection &h : hosts) {
+        const QString g = normalizeGroupPath(h.group);
+        if (!g.isEmpty()) {
+            set.insert(g);
+            QString p = parentGroupPath(g);
+            while (!p.isEmpty()) {
+                set.insert(p);
+                p = parentGroupPath(p);
+            }
+        }
+    }
+    for (const GroupConfig &gc : groups) {
+        if (!gc.path.isEmpty()) {
+            set.insert(gc.path);
+            QString p = parentGroupPath(gc.path);
+            while (!p.isEmpty()) {
+                set.insert(p);
+                p = parentGroupPath(p);
+            }
+        }
+    }
+    QStringList out = set.values();
+    std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+    return out;
+}
+
+ResolvedCredential WorkspaceData::resolveCredential(const Connection &host) const {
+    auto findCred = [&](const QString &cid) -> const Credential * {
+        if (cid.isEmpty())
+            return nullptr;
+        for (const Credential &c : credentials) {
+            if (c.id == cid)
+                return &c;
+        }
+        return nullptr;
+    };
+
+    auto fromCred = [](const Credential &c, const QString &sourceKind, const QString &sourceLabel) {
+        ResolvedCredential r;
+        r.sourceKind = sourceKind;
+        r.sourceLabel = sourceLabel;
+        r.credentialId = c.id;
+        r.credentialName = c.name;
+        r.credentialKind = c.kind;
+        r.username = c.username;
+        r.domain = c.domain;
+        r.keyFile = c.keyFile;
+        r.keyringId = c.id;
+        r.hasKeyringPassword = c.hasKeyringPassword;
+        return r;
+    };
+
+    ResolvedCredential r;
+    const QString mode = host.credentialMode.toLower();
+    if (mode == QStringLiteral("none"))
+        return r;
+
+    if (mode == QStringLiteral("custom")) {
+        r.sourceKind = QStringLiteral("custom");
+        r.username = host.username;
+        r.domain = host.domain;
+        r.keyFile = host.keyFile;
+        r.keyringId = host.id;
+        r.hasKeyringPassword = host.hasKeyringPassword;
+        r.credentialKind = !host.keyFile.isEmpty() ? QStringLiteral("ssh-key")
+            : (host.hasKeyringPassword ? QStringLiteral("password") : QStringLiteral("user"));
+        return r;
+    }
+
+    if (mode == QStringLiteral("linked")) {
+        if (const Credential *c = findCred(host.credentialId))
+            return fromCred(*c, QStringLiteral("linked"), c->name);
+        r.sourceKind = QStringLiteral("missing");
+        r.credentialId = host.credentialId;
+        return r;
+    }
+
+    // "inherit": walk up group path, then fall back to workspace default.
+    QString currentGroup = normalizeGroupPath(host.group);
+    while (!currentGroup.isEmpty()) {
+        const QString gCredId = groupDefaultCredentialId(currentGroup);
+        if (!gCredId.isEmpty()) {
+            if (const Credential *c = findCred(gCredId))
+                return fromCred(*c, QStringLiteral("group"), currentGroup);
+            r.sourceKind = QStringLiteral("missing");
+            r.sourceLabel = currentGroup;
+            r.credentialId = gCredId;
+            return r;
+        }
+        currentGroup = parentGroupPath(currentGroup);
+    }
+
+    if (!meta.defaultCredentialId.isEmpty()) {
+        if (const Credential *c = findCred(meta.defaultCredentialId))
+            return fromCred(*c, QStringLiteral("workspace"), meta.name);
+        r.sourceKind = QStringLiteral("missing");
+        r.sourceLabel = meta.name;
+        r.credentialId = meta.defaultCredentialId;
+    }
+    return r;
+}
+
+int WorkspaceData::credentialUsageCount(const QString &credId) const {
+    if (credId.isEmpty())
+        return 0;
+    int count = 0;
+    if (meta.defaultCredentialId == credId)
+        ++count;
+    for (const GroupConfig &g : groups) {
+        if (g.defaultCredentialId == credId)
+            ++count;
+    }
+    for (const Connection &h : hosts) {
+        if (h.credentialMode == QStringLiteral("linked") && h.credentialId == credId)
+            ++count;
+    }
+    return count;
+}
+
+// --- Paths & Persistence ---
 
 ToolFinder defaultToolFinder() {
     return [](const QString &name) {
@@ -369,16 +791,38 @@ ToolFinder defaultToolFinder() {
     };
 }
 
-QString defaultConfigPath() {
+QString defaultConfigDir() {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
-    return QDir(dir).filePath(QStringLiteral("reach/connections.json"));
+    return QDir(dir).filePath(QStringLiteral("reach"));
 }
 
-bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *error) {
+QString defaultWorkspacesDir() {
+    return QDir(defaultConfigDir()).filePath(QStringLiteral("workspaces"));
+}
+
+QString defaultConfigPath() {
+    return QDir(defaultConfigDir()).filePath(QStringLiteral("connections.json"));
+}
+
+QString defaultStatePath() {
+    return QDir(defaultConfigDir()).filePath(QStringLiteral("state.json"));
+}
+
+QString workspaceSlugPath(const QString &workspacesDir, const QString &nameOrSlug) {
+    return QDir(workspacesDir).filePath(WorkspaceMeta::sanitizeSlug(nameOrSlug) + QStringLiteral(".json"));
+}
+
+bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) {
     QFile file(path);
     if (!file.exists()) {
+        WorkspaceData ws;
+        ws.meta.id = Connection::newId();
+        ws.meta.name = QFileInfo(path).completeBaseName();
+        if (ws.meta.name.isEmpty())
+            ws.meta.name = QStringLiteral("Default");
+        ws.filePath = path;
         if (out)
-            out->clear();
+            *out = ws;
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -393,31 +837,73 @@ bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *e
             *error = trConnArg("Invalid JSON in %1.", path);
         return false;
     }
-    const QJsonArray arr = doc.object().value(QStringLiteral("connections")).toArray();
-    QList<Connection> loaded;
-    loaded.reserve(arr.size());
-    for (const QJsonValue &val : arr) {
-        if (val.isObject())
-            loaded.append(Connection::fromJson(val.toObject()));
+
+    const QJsonObject root = doc.object();
+    WorkspaceData ws;
+    ws.filePath = path;
+
+    if (root.value(QStringLiteral("schema")).toString() == QLatin1String(kWorkspaceSchema)
+        || root.contains(QStringLiteral("hosts"))) {
+        ws.meta = WorkspaceMeta::fromJson(root.value(QStringLiteral("workspace")).toObject());
+        if (!root.contains(QStringLiteral("workspace")))
+            ws.meta.name = QFileInfo(path).completeBaseName();
+        for (const QJsonValue &val : root.value(QStringLiteral("credentials")).toArray()) {
+            if (val.isObject())
+                ws.credentials.append(Credential::fromJson(val.toObject()));
+        }
+        for (const QJsonValue &val : root.value(QStringLiteral("groups")).toArray()) {
+            if (val.isObject()) {
+                const GroupConfig gc = GroupConfig::fromJson(val.toObject());
+                if (!gc.path.isEmpty() && !gc.defaultCredentialId.isEmpty())
+                    ws.groups.append(gc);
+            }
+        }
+        for (const QJsonValue &val : root.value(QStringLiteral("hosts")).toArray()) {
+            if (val.isObject())
+                ws.hosts.append(Connection::fromJson(val.toObject()));
+        }
+    } else {
+        // Legacy Reach v1 connections.json compatibility.
+        ws.meta.id = Connection::newId();
+        ws.meta.name = QStringLiteral("Default");
+        for (const QJsonValue &val : root.value(QStringLiteral("connections")).toArray()) {
+            if (val.isObject())
+                ws.hosts.append(Connection::fromJson(val.toObject()));
+        }
     }
+
     if (out)
-        *out = loaded;
+        *out = ws;
     return true;
 }
 
-bool saveConnectionsJson(const QString &path, const QList<Connection> &connections, QString *error) {
+bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error) {
     const QFileInfo info(path);
     if (!QDir().mkpath(info.absolutePath())) {
         if (error)
             *error = trConnArg("Could not create folder %1.", info.absolutePath());
         return false;
     }
-    QJsonArray arr;
-    for (const Connection &c : connections)
-        arr.append(c.toJson());
+
+    QJsonArray credsArr;
+    for (const Credential &c : ws.credentials)
+        credsArr.append(c.toJson());
+    QJsonArray groupsArr;
+    for (const GroupConfig &g : ws.groups) {
+        if (!g.path.isEmpty() && !g.defaultCredentialId.isEmpty())
+            groupsArr.append(g.toJson());
+    }
+    QJsonArray hostsArr;
+    for (const Connection &h : ws.hosts)
+        hostsArr.append(h.toJson());
+
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
-    root.insert(QStringLiteral("connections"), arr);
+    root.insert(QStringLiteral("$schema"), QString::fromLatin1(kSchemaUrl));
+    root.insert(QStringLiteral("schema"), QString::fromLatin1(kWorkspaceSchema));
+    root.insert(QStringLiteral("workspace"), ws.meta.toJson());
+    root.insert(QStringLiteral("credentials"), credsArr);
+    root.insert(QStringLiteral("groups"), groupsArr);
+    root.insert(QStringLiteral("hosts"), hostsArr);
 
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
@@ -435,6 +921,25 @@ bool saveConnectionsJson(const QString &path, const QList<Connection> &connectio
     return true;
 }
 
+bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *error) {
+    WorkspaceData ws;
+    if (!loadWorkspaceFile(path, &ws, error))
+        return false;
+    if (out)
+        *out = ws.hosts;
+    return true;
+}
+
+bool saveConnectionsJson(const QString &path, const QList<Connection> &connections, QString *error) {
+    WorkspaceData ws;
+    ws.meta.id = Connection::newId();
+    ws.meta.name = QFileInfo(path).completeBaseName();
+    ws.hosts = connections;
+    return saveWorkspaceFile(path, ws, error);
+}
+
+// --- Optional Royal TS .rtsz XML importer ---
+
 bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *stats, QString *error) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -444,7 +949,6 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
     }
 
     const QByteArray bytes = file.readAll();
-    // Encrypted or compressed Royal TS documents start with the ZIP signature.
     if (bytes.startsWith("PK\x03\x04") || bytes.startsWith("PK\x05\x06")) {
         if (error) {
             *error = trConn("Encrypted or zipped .rtsz files cannot be imported directly. "
@@ -550,7 +1054,6 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
             continue;
         }
 
-        // Count and drop any embedded secrets instead of importing them.
         if (!obj.fields.value(QStringLiteral("CredentialPassword")).trimmed().isEmpty()
             || !obj.fields.value(QStringLiteral("CredentialPassphrase")).trimmed().isEmpty()) {
             ++localStats.skippedInlineSecrets;
@@ -564,6 +1067,7 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         c.id = Connection::newId();
         c.protocol = protocol;
         c.group = group;
+        c.credentialMode = QStringLiteral("inherit");
         c.name = cleanName(obj.fields.value(QStringLiteral("Name")), &localStats.skippedNameSecrets);
 
         const QString uri = obj.fields.value(QStringLiteral("URI")).trimmed();
@@ -602,7 +1106,6 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         c.notes = obj.fields.value(QStringLiteral("Description")).trimmed();
         if (c.name.isEmpty())
             c.name = c.probeHost();
-
         imported.append(c);
     }
 
@@ -614,26 +1117,195 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
     return true;
 }
 
-bool importConnectionsFile(const QString &path, QList<Connection> *out, ImportStats *stats, QString *error) {
-    if (path.endsWith(QStringLiteral(".rtsz"), Qt::CaseInsensitive))
-        return importRtszFile(path, out, stats, error);
-    QList<Connection> loaded;
-    if (!loadConnectionsJson(path, &loaded, error))
+// --- Standard OpenSSH config importer & exporter ---
+
+bool importSshConfigFile(const QString &path, QList<Connection> *out, ImportStats *stats, QString *error) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (error)
+            *error = trConnArg("Could not open %1.", path);
         return false;
-    for (Connection &c : loaded) {
-        c.id = Connection::newId();
-        c.hasKeyringPassword = false;
     }
+
+    QList<Connection> imported;
+    Connection current;
+    bool inHost = false;
+    bool skipHost = false;
+
+    auto flush = [&]() {
+        if (!inHost || skipHost)
+            return;
+        if (current.host.isEmpty())
+            current.host = current.name;
+        if (!current.probeHost().isEmpty()) {
+            if (current.port <= 0)
+                current.port = 22;
+            current.credentialMode = (!current.username.isEmpty() || !current.keyFile.isEmpty())
+                ? QStringLiteral("custom")
+                : QStringLiteral("inherit");
+            imported.append(current);
+        }
+    };
+
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        static const QRegularExpression sep(QStringLiteral("[\\s=]+"));
+        const qsizetype firstSep = line.indexOf(sep);
+        if (firstSep < 0)
+            continue;
+        const QString key = line.left(firstSep).toLower();
+        QString value = line.mid(firstSep).trimmed();
+        if (value.startsWith(QLatin1Char('=')))
+            value = value.mid(1).trimmed();
+
+        if (key == QStringLiteral("host")) {
+            flush();
+            const QString alias = value.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(0);
+            inHost = true;
+            skipHost = alias.isEmpty() || alias.contains(QLatin1Char('*')) || alias.contains(QLatin1Char('?'));
+            current = Connection{};
+            current.id = Connection::newId();
+            current.name = alias;
+            current.protocol = QStringLiteral("ssh");
+            current.group = QStringLiteral("OpenSSH");
+            current.port = 22;
+        } else if (key == QStringLiteral("match")) {
+            flush();
+            inHost = false;
+            skipHost = true;
+        } else if (inHost && !skipHost) {
+            if (key == QStringLiteral("hostname")) {
+                current.host = value;
+            } else if (key == QStringLiteral("user")) {
+                current.username = value;
+            } else if (key == QStringLiteral("port")) {
+                const int p = value.toInt();
+                if (p > 0 && p <= 65535)
+                    current.port = p;
+            } else if (key == QStringLiteral("identityfile")) {
+                current.keyFile = value;
+            } else if (key == QStringLiteral("proxyjump")) {
+                const QString arg = QStringLiteral("-J %1").arg(value);
+                current.extraArgs = current.extraArgs.isEmpty() ? arg : (current.extraArgs + QLatin1Char(' ') + arg);
+            }
+        }
+    }
+    flush();
+
+    if (out)
+        *out = imported;
     if (stats) {
         *stats = ImportStats{};
-        stats->imported = loaded.size();
+        stats->imported = imported.size();
     }
-    if (out)
-        *out = loaded;
     return true;
 }
 
-LaunchCommand buildLaunchCommand(const Connection &connection, bool hasPassword,
+bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *error) {
+    const QFileInfo info(path);
+    if (!QDir().mkpath(info.absolutePath())) {
+        if (error)
+            *error = trConnArg("Could not create folder %1.", info.absolutePath());
+        return false;
+    }
+
+    QStringList lines;
+    lines << QStringLiteral("# Exported by Reach — workspace: %1").arg(ws.meta.name);
+    lines << QString();
+
+    for (const Connection &h : ws.hosts) {
+        if (h.protocol != QStringLiteral("ssh"))
+            continue;
+        const ResolvedCredential resolved = ws.resolveCredential(h);
+        QString alias = WorkspaceMeta::sanitizeSlug(h.name);
+        if (alias.isEmpty())
+            alias = h.probeHost();
+        lines << QStringLiteral("Host %1").arg(alias);
+        lines << QStringLiteral("    HostName %1").arg(h.probeHost());
+        if (h.effectivePort() != 22)
+            lines << QStringLiteral("    Port %1").arg(h.effectivePort());
+        if (!resolved.username.isEmpty())
+            lines << QStringLiteral("    User %1").arg(resolved.username);
+        if (!resolved.keyFile.isEmpty())
+            lines << QStringLiteral("    IdentityFile %1").arg(resolved.keyFile);
+        lines << QString();
+    }
+
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = trConnArg("Could not write %1.", path);
+        return false;
+    }
+    const QByteArray bytes = lines.join(QLatin1Char('\n')).toUtf8();
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        if (error)
+            *error = trConnArg("Could not save %1.", path);
+        return false;
+    }
+    return true;
+}
+
+bool importWorkspaceOrConnections(const QString &path, const QString &formatHint,
+                                  WorkspaceData *out, ImportStats *stats, QString *error) {
+    QString fmt = formatHint.toLower();
+    if (fmt.isEmpty() || fmt == QStringLiteral("auto")) {
+        if (path.endsWith(QStringLiteral(".rtsz"), Qt::CaseInsensitive))
+            fmt = QStringLiteral("rtsz");
+        else if (path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+            fmt = QStringLiteral("json");
+        else
+            fmt = QStringLiteral("ssh");
+    }
+
+    WorkspaceData result;
+    ImportStats localStats;
+
+    if (fmt == QStringLiteral("rtsz")) {
+        if (!importRtszFile(path, &result.hosts, &localStats, error))
+            return false;
+    } else if (fmt == QStringLiteral("ssh")) {
+        if (!importSshConfigFile(path, &result.hosts, &localStats, error))
+            return false;
+    } else {
+        if (!loadWorkspaceFile(path, &result, error))
+            return false;
+        // Re-key imported IDs while preserving internal credential/group links.
+        QHash<QString, QString> credMap;
+        for (Credential &c : result.credentials) {
+            const QString oldId = c.id;
+            c.id = Credential::newId();
+            c.hasKeyringPassword = false;
+            credMap.insert(oldId, c.id);
+        }
+        result.meta.defaultCredentialId = credMap.value(result.meta.defaultCredentialId);
+        for (GroupConfig &g : result.groups)
+            g.defaultCredentialId = credMap.value(g.defaultCredentialId);
+        for (Connection &h : result.hosts) {
+            h.id = Connection::newId();
+            h.hasKeyringPassword = false;
+            if (!h.credentialId.isEmpty())
+                h.credentialId = credMap.value(h.credentialId);
+        }
+        localStats.imported = result.hosts.size();
+        localStats.importedCredentials = result.credentials.size();
+    }
+
+    if (out)
+        *out = result;
+    if (stats)
+        *stats = localStats;
+    return true;
+}
+
+// --- Command builder & launcher ---
+
+LaunchCommand buildLaunchCommand(const Connection &connection,
+                                 const ResolvedCredential &resolved,
+                                 bool hasPassword,
                                  const ToolFinder &findTool) {
     LaunchCommand cmd;
     const QString proto = connection.protocol.toLower();
@@ -675,32 +1347,42 @@ LaunchCommand buildLaunchCommand(const Connection &connection, bool hasPassword,
         const int p = connection.effectivePort();
         if (p != 22)
             sshArgs << QStringLiteral("-p") << QString::number(p);
-        if (!connection.keyFile.isEmpty())
-            sshArgs << QStringLiteral("-i") << connection.keyFile;
+        if (!resolved.keyFile.isEmpty())
+            sshArgs << QStringLiteral("-i") << resolved.keyFile;
         if (!connection.extraArgs.isEmpty())
             sshArgs << QProcess::splitCommand(connection.extraArgs);
-        sshArgs << (connection.username.isEmpty()
+        sshArgs << (resolved.username.isEmpty()
                         ? targetHost
-                        : QStringLiteral("%1@%2").arg(connection.username, targetHost));
+                        : QStringLiteral("%1@%2").arg(resolved.username, targetHost));
 
         const QString appId = QStringLiteral("org.omarchy.reach.ssh");
         const QString title = connection.name.isEmpty() ? targetHost : connection.name;
+        // Keep the terminal open when ssh exits non-zero so auth/network errors stay readable.
+        const QStringList keepOpenArgs{
+            QStringLiteral("sh"),
+            QStringLiteral("-c"),
+            QStringLiteral("status=0; \"$@\" || status=$?; if [ \"$status\" -ne 0 ]; then printf '\\n[reach] ssh exited with status %s — press Enter to close ' \"$status\"; IFS= read -r _ || true; fi; exit \"$status\""),
+            QStringLiteral("_"),
+        };
+        QStringList wrappedArgs = keepOpenArgs;
+        wrappedArgs.append(sshArgs);
+
         if (const QString tui = findTool(QStringLiteral("omarchy-launch-tui")); !tui.isEmpty()) {
             cmd.program = tui;
             cmd.args = {QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("--title=%1").arg(title)};
-            cmd.args.append(sshArgs);
+            cmd.args.append(wrappedArgs);
             return cmd;
         }
         if (const QString term = findTool(QStringLiteral("xdg-terminal-exec")); !term.isEmpty()) {
             cmd.program = term;
             cmd.args = {QStringLiteral("-e")};
-            cmd.args.append(sshArgs);
+            cmd.args.append(wrappedArgs);
             return cmd;
         }
         if (const QString foot = findTool(QStringLiteral("foot")); !foot.isEmpty()) {
             cmd.program = foot;
             cmd.args = {QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("-T"), title};
-            cmd.args.append(sshArgs);
+            cmd.args.append(wrappedArgs);
             return cmd;
         }
         cmd.error = trConn("No terminal launcher found (install foot or xdg-terminal-exec).");
@@ -722,10 +1404,10 @@ LaunchCommand buildLaunchCommand(const Connection &connection, bool hasPassword,
         const QString server = (p != 3389) ? QStringLiteral("%1:%2").arg(targetHost).arg(p) : targetHost;
         cmd.program = freerdp;
         cmd.args << QStringLiteral("/v:%1").arg(server);
-        if (!connection.username.isEmpty())
-            cmd.args << QStringLiteral("/u:%1").arg(connection.username);
-        if (!connection.domain.isEmpty())
-            cmd.args << QStringLiteral("/d:%1").arg(connection.domain);
+        if (!resolved.username.isEmpty())
+            cmd.args << QStringLiteral("/u:%1").arg(resolved.username);
+        if (!resolved.domain.isEmpty())
+            cmd.args << QStringLiteral("/d:%1").arg(resolved.domain);
         if (!connection.name.isEmpty())
             cmd.args << QStringLiteral("/t:%1").arg(connection.name);
         cmd.args << (connection.ignoreCert ? QStringLiteral("/cert:ignore") : QStringLiteral("/cert:tofu"));
@@ -768,8 +1450,6 @@ LaunchCommand buildLaunchCommand(const Connection &connection, bool hasPassword,
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error) {
 #ifdef Q_OS_UNIX
-    // Double-fork inside setsid so the remote client survives closing Reach,
-    // while passing the password strictly over an anonymous pipe (never argv).
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
         if (error)
@@ -842,65 +1522,103 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
 #endif
 }
 
-QList<Connection> demoConnections() {
-    auto make = [](const QString &name, const QString &proto, const QString &group,
-                   const QString &host, int port, const QString &user, const QString &domain,
-                   bool fav, const QString &notes, const QString &lastConnected,
-                   bool hasKeyring = false, bool ignoreCert = false, bool useTls = true) {
+QList<WorkspaceData> demoWorkspaces() {
+    WorkspaceData prod;
+    prod.meta = {QStringLiteral("ws-prod"), QStringLiteral("Production"), QStringLiteral("blue"), QString(), QStringLiteral("Core cloud & office hosts")};
+    Credential sshDeploy{QStringLiteral("cred-deploy"), QStringLiteral("Deploy SSH Key"), QStringLiteral("ssh-key"),
+                         QStringLiteral("deploy"), {}, QStringLiteral("~/.ssh/id_ed25519"), false,
+                         QStringLiteral("Standard deployment key for Linux nodes.")};
+    Credential corpAdmin{QStringLiteral("cred-corp"), QStringLiteral("CORP Admin"), QStringLiteral("password"),
+                         QStringLiteral("admin"), QStringLiteral("CORP"), {}, true,
+                         QStringLiteral("Domain administrator account stored in system keyring.")};
+    Credential pveRoot{QStringLiteral("cred-pve"), QStringLiteral("Hypervisor Root"), QStringLiteral("user"),
+                       QStringLiteral("root@pam"), {}, {}, false,
+                       QStringLiteral("Proxmox / ESXi console identity.")};
+    prod.credentials = {sshDeploy, corpAdmin, pveRoot};
+    prod.groups = {
+        {QStringLiteral("Cloud / Production"), sshDeploy.id},
+        {QStringLiteral("Office / Servers"), corpAdmin.id},
+        {QStringLiteral("Lab / Hypervisors"), pveRoot.id},
+    };
+
+    auto makeHost = [](const QString &id, const QString &name, const QString &proto, const QString &group,
+                       const QString &host, int port, const QString &credMode, const QString &credId,
+                       bool fav, const QString &notes, const QString &lastConnected,
+                       bool ignoreCert = false, bool useTls = true) {
         Connection c;
-        c.id = Connection::newId();
+        c.id = id;
         c.name = name;
         c.protocol = proto;
         c.group = group;
         c.host = host;
         c.port = port;
-        c.username = user;
-        c.domain = domain;
+        c.credentialMode = credMode;
+        c.credentialId = credId;
         c.favorite = fav;
         c.notes = notes;
         c.lastConnected = lastConnected;
-        c.hasKeyringPassword = hasKeyring;
         c.ignoreCert = ignoreCert;
         c.useTls = useTls;
         return c;
     };
 
-    return {
-        make(QStringLiteral("prod-app-01"), QStringLiteral("ssh"), QStringLiteral("Cloud / Production"),
-             QStringLiteral("10.10.20.11"), 22, QStringLiteral("deploy"), {}, true,
-             QStringLiteral("Primary API node behind Caddy reverse proxy."),
-             QStringLiteral("2026-12-25T16:40:00Z"), false, false, true),
-        make(QStringLiteral("prod-db-01"), QStringLiteral("ssh"), QStringLiteral("Cloud / Production"),
-             QStringLiteral("10.10.20.21"), 2222, QStringLiteral("postgres"), {}, false,
-             QStringLiteral("PostgreSQL 17 primary cluster node."),
-             QStringLiteral("2026-12-24T11:15:00Z"), false, false, true),
-        make(QStringLiteral("win-erp-01"), QStringLiteral("rdp"), QStringLiteral("Office / Servers"),
-             QStringLiteral("erp.internal.example"), 3389, QStringLiteral("admin"), QStringLiteral("CORP"), true,
-             QStringLiteral("Windows Server 2025 ERP host with dynamic resolution."),
-             QStringLiteral("2026-12-25T09:12:00Z"), true, false, true),
-        make(QStringLiteral("win-build-02"), QStringLiteral("rdp"), QStringLiteral("Office / Servers"),
-             QStringLiteral("192.168.10.42"), 3389, QStringLiteral("builder"), {}, false,
-             QStringLiteral("CI Windows runner for desktop packaging."),
-             {}, false, true, true),
-        make(QStringLiteral("Proxmox Cluster"), QStringLiteral("web"), QStringLiteral("Lab / Hypervisors"),
-             QStringLiteral("https://pve.lab.example:8006"), 8006, QStringLiteral("root@pam"), {}, true,
-             QStringLiteral("Main virtualization cluster web console."),
-             QStringLiteral("2026-12-25T14:05:00Z"), false, false, true),
-        make(QStringLiteral("ESXi Host 01"), QStringLiteral("vmware"), QStringLiteral("Lab / Hypervisors"),
-             QStringLiteral("192.168.10.201"), 443, QStringLiteral("root"), {}, false,
-             QStringLiteral("Dedicated ESXi host console."),
-             {}, false, true, true),
-        make(QStringLiteral("Portainer"), QStringLiteral("web"), QStringLiteral("Cloud / Production"),
-             QStringLiteral("https://docker.internal.example:9443"), 9443, {}, {}, false,
-             QStringLiteral("Container stack manager."),
-             QStringLiteral("2026-12-22T18:30:00Z"), false, false, true),
-        make(QStringLiteral("rack-kvm-01"), QStringLiteral("vnc"), QStringLiteral("Lab / Hypervisors"),
-             QStringLiteral("192.168.10.15"), 5900, {}, {}, false,
-             QStringLiteral("IP-KVM console for bare-metal maintenance."),
-             {}, false, false, false),
-        make(QStringLiteral("core-switch-01"), QStringLiteral("web"), QStringLiteral("Office / Network"),
-             QStringLiteral("http://192.168.10.254"), 80, QStringLiteral("admin"), {}, false,
-             QStringLiteral("Legacy switch management UI (HTTP only)."),
-             {}, false, false, false),
+    prod.hosts = {
+        makeHost(QStringLiteral("h1"), QStringLiteral("prod-app-01"), QStringLiteral("ssh"), QStringLiteral("Cloud / Production"),
+                 QStringLiteral("10.10.20.11"), 22, QStringLiteral("inherit"), {}, true,
+                 QStringLiteral("Primary API node behind Caddy reverse proxy."),
+                 QStringLiteral("2026-12-25T16:40:00Z")),
+        makeHost(QStringLiteral("h2"), QStringLiteral("prod-db-01"), QStringLiteral("ssh"), QStringLiteral("Cloud / Production"),
+                 QStringLiteral("10.10.20.21"), 2222, QStringLiteral("inherit"), {}, false,
+                 QStringLiteral("PostgreSQL 17 primary cluster node."),
+                 QStringLiteral("2026-12-24T11:15:00Z")),
+        makeHost(QStringLiteral("h3"), QStringLiteral("win-erp-01"), QStringLiteral("rdp"), QStringLiteral("Office / Servers"),
+                 QStringLiteral("erp.internal.example"), 3389, QStringLiteral("inherit"), {}, true,
+                 QStringLiteral("Windows Server 2025 ERP host with dynamic resolution."),
+                 QStringLiteral("2026-12-25T09:12:00Z")),
+        makeHost(QStringLiteral("h4"), QStringLiteral("win-build-02"), QStringLiteral("rdp"), QStringLiteral("Office / Servers"),
+                 QStringLiteral("192.168.10.42"), 3389, QStringLiteral("inherit"), {}, false,
+                 QStringLiteral("CI Windows runner for desktop packaging."), {}, true),
+        makeHost(QStringLiteral("h5"), QStringLiteral("Proxmox Cluster"), QStringLiteral("web"), QStringLiteral("Lab / Hypervisors"),
+                 QStringLiteral("https://pve.lab.example:8006"), 8006, QStringLiteral("inherit"), {}, true,
+                 QStringLiteral("Main virtualization cluster web console."),
+                 QStringLiteral("2026-12-25T14:05:00Z")),
+        makeHost(QStringLiteral("h6"), QStringLiteral("ESXi Host 01"), QStringLiteral("vmware"), QStringLiteral("Lab / Hypervisors"),
+                 QStringLiteral("192.168.10.201"), 443, QStringLiteral("linked"), pveRoot.id, false,
+                 QStringLiteral("Dedicated ESXi host console."), {}, true),
+        makeHost(QStringLiteral("h7"), QStringLiteral("Portainer"), QStringLiteral("web"), QStringLiteral("Cloud / Production"),
+                 QStringLiteral("https://docker.internal.example:9443"), 9443, QStringLiteral("none"), {}, false,
+                 QStringLiteral("Container stack manager."),
+                 QStringLiteral("2026-12-22T18:30:00Z")),
+        makeHost(QStringLiteral("h8"), QStringLiteral("rack-kvm-01"), QStringLiteral("vnc"), QStringLiteral("Lab / Hypervisors"),
+                 QStringLiteral("192.168.10.15"), 5900, QStringLiteral("none"), {}, false,
+                 QStringLiteral("IP-KVM console for bare-metal maintenance."), {}),
+        makeHost(QStringLiteral("h9"), QStringLiteral("core-switch-01"), QStringLiteral("web"), QStringLiteral("Office / Network"),
+                 QStringLiteral("http://192.168.10.254"), 80, QStringLiteral("none"), {}, false,
+                 QStringLiteral("Legacy switch management UI (HTTP only)."), {}, false, false),
     };
+
+    WorkspaceData homelab;
+    homelab.meta = {QStringLiteral("ws-home"), QStringLiteral("Homelab"), QStringLiteral("green"), QString(), QStringLiteral("Personal NAS, router, and sandbox VMs")};
+    Credential homeSsh{QStringLiteral("cred-home-ssh"), QStringLiteral("Home SSH"), QStringLiteral("ssh-key"),
+                       QStringLiteral("pi"), {}, QStringLiteral("~/.ssh/id_ed25519"), false, {}};
+    homelab.credentials = {homeSsh};
+    homelab.meta.defaultCredentialId = homeSsh.id;
+    homelab.hosts = {
+        makeHost(QStringLiteral("hl1"), QStringLiteral("nas-home"), QStringLiteral("web"), QStringLiteral("Storage"),
+                 QStringLiteral("https://nas.home.arpa"), 443, QStringLiteral("none"), {}, true,
+                 QStringLiteral("Backup NAS web interface."), QStringLiteral("2026-12-25T10:00:00Z")),
+        makeHost(QStringLiteral("hl2"), QStringLiteral("pi-dns"), QStringLiteral("ssh"), QStringLiteral("Network"),
+                 QStringLiteral("192.168.1.2"), 22, QStringLiteral("inherit"), {}, false,
+                 QStringLiteral("Local DNS resolver."), {}),
+    };
+
+    WorkspaceData client;
+    client.meta = {QStringLiteral("ws-client"), QStringLiteral("Northwind Client"), QStringLiteral("orange"), QString(), QStringLiteral("Isolated customer site access")};
+    client.hosts = {
+        makeHost(QStringLiteral("cl1"), QStringLiteral("nw-bastion"), QStringLiteral("ssh"), QStringLiteral("Edge"),
+                 QStringLiteral("bastion.northwind.example"), 22, QStringLiteral("none"), {}, true,
+                 QStringLiteral("VPN jump host."), {}),
+    };
+
+    return {prod, homelab, client};
 }

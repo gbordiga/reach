@@ -30,13 +30,13 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
         QCoreApplication app(argc, argv);
         app.setApplicationName(QStringLiteral("reach"));
-        app.setApplicationVersion(QStringLiteral("0.1.0"));
+        app.setApplicationVersion(QStringLiteral("0.2.0"));
         return runCli(rawArgs);
     }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("reach"));
-    app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setApplicationVersion(QStringLiteral("0.2.0"));
     app.setDesktopFileName(QStringLiteral("reach"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("reach"), QIcon(QStringLiteral(":/reach.svg"))));
 
@@ -45,12 +45,14 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    const bool demoMode = rawArgs.contains(QStringLiteral("--demo"));
     Theme theme;
     PortalFilePicker picker;
     SecretToolKeyring keyring;
-    Backend backend({}, &picker, &keyring, &translator);
+    // Use an isolated path in --demo mode so preview launches never touch user config.
+    Backend backend(demoMode ? QStringLiteral(":/demo-unused.json") : QString(), &picker, &keyring, &translator);
 
-    if (rawArgs.contains(QStringLiteral("--demo"))) {
+    if (demoMode) {
         backend.loadDemoData();
     } else {
         // Optional file argument opens/imports an .rtsz or .json file directly.

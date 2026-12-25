@@ -8,7 +8,7 @@ Dialog {
     objectName: "connectionDialog"
     anchors.centerIn: Overlay.overlay
     modal: true
-    padding: 20
+    padding: 22
     Material.roundedScale: theme.radius
     background: Rectangle {
         color: theme.background
@@ -21,11 +21,27 @@ Dialog {
     property string editId: ""
     property bool hadKeyringPassword: false
     property bool clearPasswordChecked: false
+    property string selectedCredMode: "inherit"
+    property string selectedCredId: ""
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property string currentProtocol: protoBox.currentValue || "ssh"
+    readonly property bool usesCredentials: currentProtocol !== "web" || selectedCredMode === "linked" || selectedCredMode === "custom"
 
-    title: editing ? qsTr("Edit connection") : qsTr("New connection")
+    title: editing ? qsTr("Edit host") : qsTr("New host")
+
+    function syncCredBox() {
+        let idx = 0
+        for (let i = 0; i < backend.allCredentials.length; ++i) {
+            if (backend.allCredentials[i].id === selectedCredId) {
+                idx = i
+                break
+            }
+        }
+        linkedCredBox.currentIndex = backend.allCredentials.length > 0 ? idx : -1
+        if (selectedCredId === "" && backend.allCredentials.length > 0)
+            selectedCredId = backend.allCredentials[0].id
+    }
 
     function openNew(defaultGroup) {
         editing = false
@@ -37,6 +53,9 @@ Dialog {
         groupField.text = (defaultGroup && !defaultGroup.startsWith("__")) ? defaultGroup : ""
         hostField.text = ""
         portField.text = String(backend.defaultPortFor("ssh", true))
+        selectedCredMode = "inherit"
+        credModeBox.currentIndex = 0
+        selectedCredId = backend.allCredentials.length > 0 ? backend.allCredentials[0].id : ""
         userField.text = ""
         domainField.text = ""
         keyField.text = ""
@@ -49,6 +68,7 @@ Dialog {
         fullscreenCheck.checked = false
         favCheck.checked = false
         notesField.text = ""
+        syncCredBox()
         open()
     }
 
@@ -59,11 +79,16 @@ Dialog {
         clearPasswordChecked = false
         nameField.text = conn.name || ""
         const protos = ["ssh", "rdp", "vnc", "web", "vmware"]
-        const idx = protos.indexOf(conn.protocol || "ssh")
-        protoBox.currentIndex = idx >= 0 ? idx : 0
+        const pIdx = protos.indexOf(conn.protocol || "ssh")
+        protoBox.currentIndex = pIdx >= 0 ? pIdx : 0
         groupField.text = conn.group || ""
         hostField.text = conn.host || ""
         portField.text = String(conn.port || backend.defaultPortFor(conn.protocol || "ssh", conn.useTls !== false))
+
+        const modes = ["inherit", "linked", "custom", "none"]
+        selectedCredMode = modes.indexOf(conn.credentialMode || "inherit") >= 0 ? conn.credentialMode : "inherit"
+        credModeBox.currentIndex = modes.indexOf(selectedCredMode)
+        selectedCredId = conn.credentialId || ""
         userField.text = conn.username || ""
         domainField.text = conn.domain || ""
         keyField.text = conn.keyFile || ""
@@ -76,6 +101,7 @@ Dialog {
         fullscreenCheck.checked = !!conn.fullscreen
         favCheck.checked = !!conn.favorite
         notesField.text = conn.notes || ""
+        syncCredBox()
         open()
     }
 
@@ -92,9 +118,11 @@ Dialog {
             group: groupField.text.trim(),
             host: host,
             port: isNaN(parsedPort) ? backend.defaultPortFor(currentProtocol, useTlsCheck.checked) : parsedPort,
-            username: userField.text.trim(),
-            domain: domainField.text.trim(),
-            keyFile: keyField.text.trim(),
+            credentialMode: selectedCredMode,
+            credentialId: selectedCredMode === "linked" ? selectedCredId : "",
+            username: selectedCredMode === "custom" ? userField.text.trim() : "",
+            domain: selectedCredMode === "custom" ? domainField.text.trim() : "",
+            keyFile: selectedCredMode === "custom" ? keyField.text.trim() : "",
             extraArgs: extraArgsField.text.trim(),
             useTls: useTlsCheck.checked,
             ignoreCert: ignoreCertCheck.checked,
@@ -115,9 +143,9 @@ Dialog {
     onOpened: nameField.forceActiveFocus()
 
     contentItem: Flickable {
-        implicitWidth: 540
-        implicitHeight: Math.min(520, formLayout.implicitHeight + 16)
-        contentHeight: formLayout.implicitHeight + 16
+        implicitWidth: 560
+        implicitHeight: Math.min(540, formLayout.implicitHeight + 18)
+        contentHeight: formLayout.implicitHeight + 18
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -146,7 +174,7 @@ Dialog {
                 ComboBox {
                     id: protoBox
                     objectName: "dialogProtocolBox"
-                    Layout.preferredWidth: 130
+                    Layout.preferredWidth: 132
                     Material.roundedScale: theme.radius
                     textRole: "text"
                     valueRole: "value"
@@ -185,72 +213,150 @@ Dialog {
                 }
             }
 
-            RowLayout {
+            TextField {
+                id: groupField
+                objectName: "dialogGroupField"
                 Layout.fillWidth: true
-                spacing: 12
+                placeholderText: qsTr("Group (use / for nested folders, e.g. Cloud / Production)")
+                onAccepted: dlg.submit()
+            }
 
-                TextField {
-                    id: groupField
-                    objectName: "dialogGroupField"
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Group (e.g. Cloud / Production)")
-                    onAccepted: dlg.submit()
-                }
+            // Centralized credential binding.
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: credBoxCol.implicitHeight + 20
+                radius: Math.min(6, theme.radius)
+                color: theme.colors.lighter_background || theme.background
+                border.width: 1
+                border.color: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
 
-                TextField {
-                    id: userField
-                    objectName: "dialogUserField"
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Username")
-                    onAccepted: dlg.submit()
+                ColumnLayout {
+                    id: credBoxCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        IconGlyph {
+                            name: "key"
+size: 14
+                            color: theme.accent
+                        }
+
+                        Label {
+                            text: qsTr("Credential")
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        ComboBox {
+                            id: credModeBox
+                            Layout.preferredWidth: 230
+                            Layout.preferredHeight: 36
+                            font.pixelSize: 12
+                            Material.roundedScale: theme.radius
+                            textRole: "text"
+                            valueRole: "value"
+                            model: [
+                                { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
+                                { text: qsTr("Linked credential"), value: "linked" },
+                                { text: qsTr("Custom override"), value: "custom" },
+                                { text: qsTr("Prompt on connect"), value: "none" }
+                            ]
+                            onActivated: {
+                                dlg.selectedCredMode = currentValue
+                                dlg.syncCredBox()
+                            }
+                        }
+                    }
+
+                    ComboBox {
+                        id: linkedCredBox
+                        Layout.fillWidth: true
+                        visible: dlg.selectedCredMode === "linked" && backend.allCredentials.length > 0
+                        Material.roundedScale: theme.radius
+                        textRole: "label"
+                        valueRole: "id"
+                        model: {
+                            const items = []
+                            for (let i = 0; i < backend.allCredentials.length; ++i) {
+                                const c = backend.allCredentials[i]
+                                items.push({ id: c.id, label: c.name + "  —  " + c.summary })
+                            }
+                            return items
+                        }
+                        onActivated: dlg.selectedCredId = currentValue
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: dlg.selectedCredMode === "linked" && backend.allCredentials.length === 0
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 11
+                        color: theme.colors.orange || theme.foreground
+                        text: qsTr("No credentials in this workspace yet. Add one in the Credentials view.")
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: dlg.selectedCredMode === "custom"
+                        spacing: 12
+
+                        TextField {
+                            id: userField
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Username")
+                            onAccepted: dlg.submit()
+                        }
+
+                        TextField {
+                            id: domainField
+                            Layout.fillWidth: true
+                            visible: dlg.currentProtocol === "rdp"
+                            placeholderText: qsTr("Domain (optional)")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+
+                    TextField {
+                        id: keyField
+                        Layout.fillWidth: true
+                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol === "ssh"
+                        placeholderText: qsTr("SSH identity file (optional)")
+                        onAccepted: dlg.submit()
+                    }
+
+                    TextField {
+                        id: passwordField
+                        Layout.fillWidth: true
+                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol === "rdp"
+                        echoMode: TextInput.Password
+                        placeholderText: dlg.hadKeyringPassword
+                            ? qsTr("Replace keyring password (leave blank to keep)")
+                            : qsTr("Password (stored in system keyring)")
+                        onAccepted: dlg.submit()
+                    }
+
+                    CheckBox {
+                        visible: dlg.selectedCredMode === "custom" && dlg.currentProtocol === "rdp" && dlg.hadKeyringPassword
+                        text: qsTr("Remove saved keyring password")
+                        checked: dlg.clearPasswordChecked
+                        onToggled: dlg.clearPasswordChecked = checked
+                    }
                 }
             }
 
             TextField {
-                id: domainField
+                id: extraArgsField
                 Layout.fillWidth: true
-                visible: dlg.currentProtocol === "rdp"
-                placeholderText: qsTr("Domain (optional)")
-                onAccepted: dlg.submit()
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
                 visible: dlg.currentProtocol === "ssh"
-
-                TextField {
-                    id: keyField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("SSH identity file (optional)")
-                    onAccepted: dlg.submit()
-                }
-
-                TextField {
-                    id: extraArgsField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Extra SSH args (e.g. -J bastion)")
-                    onAccepted: dlg.submit()
-                }
-            }
-
-            TextField {
-                id: passwordField
-                Layout.fillWidth: true
-                visible: dlg.currentProtocol === "rdp"
-                echoMode: TextInput.Password
-                placeholderText: dlg.hadKeyringPassword
-                    ? qsTr("Replace keyring password (leave blank to keep)")
-                    : qsTr("Password (stored in system keyring)")
+                placeholderText: qsTr("Extra SSH args (e.g. -J bastion)")
                 onAccepted: dlg.submit()
-            }
-
-            CheckBox {
-                id: clearPwdCheck
-                visible: dlg.currentProtocol === "rdp" && dlg.hadKeyringPassword
-                text: qsTr("Remove saved keyring password")
-                checked: dlg.clearPasswordChecked
-                onToggled: dlg.clearPasswordChecked = checked
             }
 
             Flow {
@@ -325,7 +431,8 @@ Dialog {
             onClicked: dlg.submit()
             contentItem: Label {
                 text: saveBtn.text
-                font: saveBtn.font
+                font.pixelSize: 13
+                font.bold: true
                 color: theme.accentForeground
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter

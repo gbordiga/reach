@@ -70,31 +70,20 @@ void registerPortalFilterTypes() {
     Q_UNUSED(registered);
 }
 
-PortalFileFilter connectionFilter() {
-    return {
-        QCoreApplication::translate("PortalFilePicker", "Connections"),
-        {
-            {0, QStringLiteral("*.rtsz")},
-            {0, QStringLiteral("*.json")},
-        },
-    };
-}
-
-PortalFileFilters importFilters() {
-    return {
-        connectionFilter(),
-        {QCoreApplication::translate("PortalFilePicker", "Royal TS XML"), {{0, QStringLiteral("*.rtsz")}}},
-        {QCoreApplication::translate("PortalFilePicker", "JSON"), {{0, QStringLiteral("*.json")}}},
-        {QCoreApplication::translate("PortalFilePicker", "All files"), {{0, QStringLiteral("*")}}},
-    };
-}
-
 PortalFileFilter jsonFilter() {
-    return {QCoreApplication::translate("PortalFilePicker", "JSON"), {{0, QStringLiteral("*.json")}}};
+    return {QCoreApplication::translate("PortalFilePicker", "Reach Workspace JSON"), {{0, QStringLiteral("*.json")}}};
 }
 
-PortalFileFilters exportFilters() {
-    return {jsonFilter()};
+PortalFileFilter sshConfigFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "OpenSSH Config"), {{0, QStringLiteral("config")}, {0, QStringLiteral("*.conf")}, {0, QStringLiteral("*")}}};
+}
+
+PortalFileFilter rtszFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "Royal TS XML"), {{0, QStringLiteral("*.rtsz")}}};
+}
+
+PortalFileFilter allFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "All files"), {{0, QStringLiteral("*")}}};
 }
 
 QString portalToken() {
@@ -107,7 +96,12 @@ QByteArray portalPathBytes(const QString &path) {
     return bytes;
 }
 
-QString openFolder() {
+QString openFolder(const QString &formatHint) {
+    if (formatHint == QStringLiteral("ssh")) {
+        const QString sshDir = QDir::home().filePath(QStringLiteral(".ssh"));
+        if (QDir(sshDir).exists())
+            return sshDir;
+    }
     const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     return QDir(docs).exists() ? docs : QDir::homePath();
 }
@@ -121,19 +115,36 @@ PortalFilePicker::~PortalFilePicker() {
     closePendingRequest();
 }
 
-void PortalFilePicker::openImport() {
+void PortalFilePicker::openImport(const QString &formatHint) {
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Import"));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("multiple"), false);
-    options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder()));
-    options.insert(QStringLiteral("filters"), QVariant::fromValue(importFilters()));
-    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(connectionFilter()));
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder(formatHint)));
 
-    requestFile(QStringLiteral("OpenFile"), tr("Import Connections"), options, Action::Import);
+    PortalFileFilters filters;
+    PortalFileFilter active;
+    QString title = tr("Import Workspace");
+
+    if (formatHint == QStringLiteral("rtsz")) {
+        active = rtszFilter();
+        filters = {active, allFilter()};
+        title = tr("Import Royal TS XML");
+    } else if (formatHint == QStringLiteral("ssh")) {
+        active = sshConfigFilter();
+        filters = {active, allFilter()};
+        title = tr("Import OpenSSH Config");
+    } else {
+        active = jsonFilter();
+        filters = {active, rtszFilter(), sshConfigFilter(), allFilter()};
+    }
+
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(filters));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(active));
+    requestFile(QStringLiteral("OpenFile"), title, options, Action::Import, formatHint);
 }
 
-void PortalFilePicker::saveExport(const QUrl &suggestedUrl) {
+void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &format) {
     const QFileInfo target(suggestedUrl.toLocalFile());
 
     QVariantMap options;
@@ -141,10 +152,13 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl) {
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
     options.insert(QStringLiteral("current_name"), target.fileName());
-    options.insert(QStringLiteral("filters"), QVariant::fromValue(exportFilters()));
-    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(jsonFilter()));
 
-    requestFile(QStringLiteral("SaveFile"), tr("Export Connections"), options, Action::Export);
+    const PortalFileFilter active = (format == QStringLiteral("ssh")) ? sshConfigFilter() : jsonFilter();
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{active, allFilter()}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(active));
+
+    const QString title = (format == QStringLiteral("ssh")) ? tr("Export OpenSSH Config") : tr("Export Workspace");
+    requestFile(QStringLiteral("SaveFile"), title, options, Action::Export, format);
 }
 
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
@@ -158,17 +172,13 @@ bool PortalFilePicker::connectToRequestPath(const QString &path) {
 void PortalFilePicker::closePendingRequest() {
     if (m_pendingPath.isEmpty())
         return;
-    // Send directly rather than through QDBusInterface, whose constructor
-    // blocks on synchronous Introspect and could stall shutdown if the portal hung.
     QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.portal.Desktop"), m_pendingPath,
         QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close")));
 }
 
 void PortalFilePicker::requestFile(const QString &method, const QString &title,
-                                   QVariantMap options, Action action) {
-    // A request whose Response never arrives must not wedge every later dialog
-    // behind it: close the stuck one best-effort and replace it.
+                                   QVariantMap options, Action action, const QString &format) {
     if (m_pendingAction != Action::None) {
         closePendingRequest();
         clearPending();
@@ -184,7 +194,6 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
         return;
     }
 
-    // Subscribe to Response before making the call so a fast reply cannot slip past.
     const QString token = portalToken();
     options.insert(QStringLiteral("handle_token"), token);
     QString sender = bus.baseService().mid(1);
@@ -193,6 +202,7 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
         QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token);
 
     m_pendingAction = action;
+    m_pendingFormat = format;
     if (!connectToRequestPath(predictedPath)) {
         clearPending();
         emit failed(tr("Could not listen for the portal file picker response."));
@@ -235,6 +245,7 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
 
 void PortalFilePicker::handleResponse(uint response, const QVariantMap &results) {
     const Action action = m_pendingAction;
+    const QString format = m_pendingFormat;
     clearPending();
 
     if (response != 0)
@@ -246,9 +257,9 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
 
     const QUrl url(uris.first());
     if (action == Action::Import)
-        emit importSelected(url);
+        emit importSelected(url, format);
     else if (action == Action::Export)
-        emit exportSelected(url);
+        emit exportSelected(url, format);
 }
 
 void PortalFilePicker::clearPending() {
@@ -265,4 +276,5 @@ void PortalFilePicker::clearPending() {
 
     m_pendingPath.clear();
     m_pendingAction = Action::None;
+    m_pendingFormat.clear();
 }

@@ -2,29 +2,27 @@
 
 ![Reach remote access launcher](docs/screenshot.png)
 
-A minimal, keyboard-first remote access launcher built natively for [Omarchy](https://omarchy.org) with C++17 and Qt 6 Quick — inspired by Royal TS, without Electron or bloated vaults.
+A minimal, keyboard-first remote access launcher built natively for [Omarchy](https://omarchy.org) with C++17 and Qt 6 Quick — inspired by Royal TS and Termius, without Electron or bloated vaults.
 
-Reach manages SSH, RDP, VNC, Web consoles, and VMware/hypervisor links in one sharp window that follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language live (`en`, `it`, `da`, plus RTL mirroring).
+Reach organizes **Workspaces** of SSH, RDP, VNC, Web consoles, and VMware/hypervisor hosts with **centralized, inheritable credentials** stored cleanly in your OS keyring, in one sharp window that follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language live (`en`, `it`, `da`, plus RTL mirroring).
+
+![Reach centralized credentials](docs/credentials.png)
 
 ## Features
 
-- **Five protocols, native launchers:** launches SSH in your terminal, RDP via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`), VNC via TigerVNC/gvncviewer/Remmina, and Web / VMware consoles as Chromium web apps (`omarchy-launch-webapp`).
-- **Safe by default:** connections live in `~/.config/reach/connections.json` with **zero passwords on disk**. Optional RDP passwords are stored in the system keyring via `secret-tool` (`org.freedesktop.secrets`) and piped to FreeRDP over an anonymous stdin pipe (`/from-stdin:force`) — never passed on argv or through temp files.
-- **Royal TS `.rtsz` XML importer:** imports folders and SSH/RDP/Web/VMware entries from unencrypted `.rtsz` XML documents while automatically skipping `RoyalCredential` objects, inline passwords, hardcoded `AutoFillMapping` values, and secrets embedded in object names.
-- **On-demand TCP reachability checks:** probes selected or visible hosts asynchronously with latency readouts (`ms`). No background polling.
+- **Multi-workspace organization:** keep clients, sites, or environments separated in standalone, color-tagged workspaces under `~/.config/reach/workspaces/<slug>.json`.
+- **Open standard file format (`reach.workspace/v2`):** git-friendly JSON validated by [`schemas/reach-workspace.schema.json`](schemas/reach-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` migrates automatically.
+- **Centralized credentials & inheritance:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace and resolve them per host via `inherit` (group hierarchy → workspace default), `linked`, `custom`, or `none`. Secrets stay strictly in your OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
+- **Open interoperability + optional Royal TS import:** import/export Reach Workspace JSON and standard OpenSSH `~/.ssh/config` blocks. Unencrypted Royal TS `.rtsz` XML import is available as an optional migration option and automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
+- **Five protocols, native launchers:**
+  - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so auth or host errors stay readable
+  - **RDP** via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`) with `/cert:tofu`, `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, and keyring passwords piped over an anonymous stdin pipe (`/from-stdin:force`)
+  - **VNC** via `vncviewer` / `xtigervncviewer` / `gvncviewer` / `remmina`
+  - **Web** and **VMware** (`/ui/`) via `omarchy-launch-webapp` (fallback browser / `xdg-open`)
+- **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges. No background polling.
+- **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`6`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
 - **Native desktop dialogs:** Import/Export use `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
-- **Full keyboard workflow & undo/redo:** instant search, single-key navigation, protocol filters (`1`–`6`), favorites, copy target/SSH command, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
-- **Headless CLI:** JSON-capable commands (`list`, `add`, `remove`, `import`, `export`, `check`) that run with no display server.
-
-## Protocol launchers
-
-| Protocol | Launcher order | Notes |
-| --- | --- | --- |
-| `ssh` | `omarchy-launch-tui` → `xdg-terminal-exec` → `foot` | Runs `ssh` with optional port, `-i` key file, and extra args |
-| `rdp` | `sdl-freerdp3` → `xfreerdp3` → `wlfreerdp3` → `xfreerdp` | `/cert:tofu` default (toggleable), `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, stdin password |
-| `vnc` | `vncviewer` → `xtigervncviewer` → `gvncviewer` → `remmina` | Reports a clear error if no VNC viewer is installed |
-| `web` | `omarchy-launch-webapp` → `omarchy-launch-browser` → `xdg-open` | Defaults bare hosts to `https://` |
-| `vmware` | `omarchy-launch-webapp` → `omarchy-launch-browser` → `xdg-open` | Opens `https://<host>[:port]/ui/` |
+- **Headless CLI:** JSON-capable workspace, credential, import/export, and reachability commands with no display required.
 
 ## Keyboard shortcuts
 
@@ -32,36 +30,40 @@ Reach manages SSH, RDP, VNC, Web consoles, and VMware/hypervisor links in one sh
 | --- | --- |
 | `Return` / `Space` | Connect to selected host |
 | `↑` / `↓` or `J` / `K` | Move selection |
+| `V` | Switch between **Hosts** and **Credentials** views |
 | `/` or `Ctrl+F` | Focus search |
-| `N` or `Ctrl+N` | New connection |
-| `E` or `Ctrl+E` | Edit selected connection |
-| `I` or `Ctrl+I` | Import `.rtsz` or `.json` |
+| `N` or `Ctrl+N` | New host or credential |
+| `E` or `Ctrl+E` | Edit selected item |
+| `I` or `Ctrl+I` | Open Import chooser (JSON, OpenSSH config, optional `.rtsz`) |
+| `Ctrl+Shift+E` | Open Export chooser (JSON or OpenSSH config) |
 | `P` / `Shift+P` | Check selected / visible hosts |
 | `F` | Toggle favorite |
 | `C` | Copy target URL or `ssh` command |
-| `D` | Duplicate connection |
-| `Delete` | Delete connection (with confirmation) |
+| `D` | Duplicate selected item |
+| `Delete` | Delete selected item (with usage warning for credentials) |
 | `1` – `6` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`, `VMware`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `?` or `F1` | Show or hide keyboard shortcuts |
-| `Escape` | Close dialog or clear search |
+| `Escape` | Close popup/dialog or clear search |
 | `Q` or `Ctrl+Q` | Quit |
 
-Single-key shortcuts pause automatically while typing in the search box or any dialog.
+Single-key shortcuts pause automatically while typing in any search field or dialog.
 
 ## Headless CLI
 
 ```bash
-reach list [--protocol ssh|rdp|vnc|web|vmware] [--group <name>] [--search <text>] [--json]
-reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--json]
-reach remove <id> [--json]
-reach import <file.rtsz|.json> [--json]
-reach export <file.json> [--json]
-reach check [<id>] [--timeout <ms>] [--json]
+reach workspaces list|create|remove [--color <c>] [--json]
+reach credentials list|add|remove [--workspace <name>] [--json]
+reach list [--workspace <name>] [--protocol ssh|rdp|vnc|web|vmware] [--group <path>] [--search <text>] [--json]
+reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--json]
+reach remove <id> [--workspace <name>] [--json]
+reach import <file> [--format auto|json|ssh|rtsz] [--workspace <name>] [--json]
+reach export <file> [--format json|ssh] [--workspace <name>] [--json]
+reach check [<id>] [--timeout <ms>] [--workspace <name>] [--json]
 reach --help | --version
 ```
 
-All commands accept `--config <file>` to target an alternate JSON store.
+All commands also accept `--config <file>` to operate on a single workspace file directly.
 
 ## Build, test, and install
 
@@ -78,11 +80,11 @@ All commands accept `--config <file>` to target an alternate JSON store.
 cmake --install build --prefix ~/.local
 ```
 
-Run `reach --demo` to preview the interface with sample entries without touching your config.
+Run `reach --demo` to explore sample workspaces, groups, and credentials without touching your config.
 
 ## Notes on packaging & CI
 
-`.github/workflows/test.yml` uses the shared Omarchy app workflow, which pulls dependencies from `omacom/omarchy-pkgs`. Until a package recipe is submitted there, run `./bin/test` locally to execute the full test suite (unit tests, `.rtsz` secret-stripping tests, command builder tests, TCP probe tests, CLI tests, catalog checks, and offscreen QML window tests).
+`.github/workflows/test.yml` uses the shared Omarchy app workflow, which pulls dependencies from `omacom/omarchy-pkgs`. Until a package recipe is submitted there, run `./bin/test` locally to execute the full suite.
 
 ## License
 

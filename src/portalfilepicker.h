@@ -14,8 +14,8 @@ public:
     explicit PortalFilePicker(QObject *parent = nullptr);
     ~PortalFilePicker() override;
 
-    void openImport() override;
-    void saveExport(const QUrl &suggestedUrl) override;
+    void openImport(const QString &formatHint = QStringLiteral("auto")) override;
+    void saveExport(const QUrl &suggestedUrl, const QString &format = QStringLiteral("json")) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
@@ -28,13 +28,14 @@ private:
     };
 
     void requestFile(const QString &method, const QString &title,
-                     QVariantMap options, Action action);
+                     QVariantMap options, Action action, const QString &format);
     bool connectToRequestPath(const QString &path);
     void clearPending();
     void closePendingRequest();
 
     QString m_pendingPath;
     Action m_pendingAction = Action::None;
+    QString m_pendingFormat;
     int m_pendingGeneration = 0;
     QDBusPendingCallWatcher *m_pendingWatcher = nullptr;
 };

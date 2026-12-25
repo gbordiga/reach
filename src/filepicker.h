@@ -12,11 +12,13 @@ public:
     explicit FilePicker(QObject *parent = nullptr) : QObject(parent) {}
     virtual ~FilePicker() = default;
 
-    virtual void openImport() = 0;
-    virtual void saveExport(const QUrl &suggestedUrl) = 0;
+    // formatHint is "auto", "json", "ssh", or "rtsz".
+    virtual void openImport(const QString &formatHint = QStringLiteral("auto")) = 0;
+    // format is "json" or "ssh".
+    virtual void saveExport(const QUrl &suggestedUrl, const QString &format = QStringLiteral("json")) = 0;
 
 signals:
-    void importSelected(const QUrl &url);
-    void exportSelected(const QUrl &url);
+    void importSelected(const QUrl &url, const QString &format);
+    void exportSelected(const QUrl &url, const QString &format);
     void failed(const QString &message);
 };

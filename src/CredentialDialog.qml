@@ -1,0 +1,223 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+Dialog {
+    id: dlg
+    objectName: "credentialDialog"
+    anchors.centerIn: Overlay.overlay
+    modal: true
+    padding: 22
+    Material.roundedScale: theme.radius
+    background: Rectangle {
+        color: theme.background
+        border.color: theme.colors.selection || theme.foreground
+        border.width: 1
+        radius: theme.radius
+    }
+
+    property bool editing: false
+    property string editId: ""
+    property bool hadKeyringPassword: false
+    property bool clearSecretChecked: false
+
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property string currentKind: kindBox.currentValue || "password"
+
+    title: editing ? qsTr("Edit credential") : qsTr("New credential")
+
+    function openNew() {
+        editing = false
+        editId = ""
+        hadKeyringPassword = false
+        clearSecretChecked = false
+        nameField.text = ""
+        kindBox.currentIndex = 0
+        userField.text = ""
+        domainField.text = ""
+        keyField.text = ""
+        secretField.text = ""
+        notesField.text = ""
+        open()
+    }
+
+    function openEdit(cred) {
+        editing = true
+        editId = cred.id || ""
+        hadKeyringPassword = !!cred.hasKeyringPassword
+        clearSecretChecked = false
+        nameField.text = cred.name || ""
+        const kinds = ["password", "ssh-key", "user"]
+        const idx = kinds.indexOf(cred.kind || "password")
+        kindBox.currentIndex = idx >= 0 ? idx : 0
+        userField.text = cred.username || ""
+        domainField.text = cred.domain || ""
+        keyField.text = cred.keyFile || ""
+        secretField.text = ""
+        notesField.text = cred.notes || ""
+        open()
+    }
+
+    function submit() {
+        const name = nameField.text.trim()
+        if (name === "") {
+            nameField.forceActiveFocus()
+            return
+        }
+        const payload = {
+            name: name,
+            kind: currentKind,
+            username: userField.text.trim(),
+            domain: domainField.text.trim(),
+            keyFile: keyField.text.trim(),
+            notes: notesField.text
+        }
+        if (editing)
+            backend.updateCredential(editId, payload, secretField.text, clearSecretChecked)
+        else
+            backend.addCredential(payload, secretField.text)
+        secretField.text = ""
+        close()
+    }
+
+    onOpened: nameField.forceActiveFocus()
+
+    contentItem: Flickable {
+        implicitWidth: 480
+        implicitHeight: Math.min(460, credForm.implicitHeight + 16)
+        contentHeight: credForm.implicitHeight + 16
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        LayoutMirroring.enabled: dlg.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            id: credForm
+            y: 12
+            width: parent.width
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                TextField {
+                    id: nameField
+                    objectName: "credNameField"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Credential name")
+                    onAccepted: dlg.submit()
+                }
+
+                ComboBox {
+                    id: kindBox
+                    Layout.preferredWidth: 144
+                    Material.roundedScale: theme.radius
+                    textRole: "text"
+                    valueRole: "value"
+                    model: [
+                        { text: qsTr("Password"), value: "password" },
+                        { text: qsTr("SSH key"), value: "ssh-key" },
+                        { text: qsTr("Username"), value: "user" }
+                    ]
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                TextField {
+                    id: userField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Username")
+                    onAccepted: dlg.submit()
+                }
+
+                TextField {
+                    id: domainField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Domain (optional)")
+                    onAccepted: dlg.submit()
+                }
+            }
+
+            TextField {
+                id: keyField
+                Layout.fillWidth: true
+                visible: dlg.currentKind === "ssh-key"
+                placeholderText: qsTr("SSH identity file (e.g. ~/.ssh/id_ed25519)")
+                onAccepted: dlg.submit()
+            }
+
+            TextField {
+                id: secretField
+                Layout.fillWidth: true
+                visible: dlg.currentKind === "password"
+                echoMode: TextInput.Password
+                placeholderText: dlg.hadKeyringPassword
+                    ? qsTr("Replace keyring password (leave blank to keep)")
+                    : qsTr("Password (stored in system keyring)")
+                onAccepted: dlg.submit()
+            }
+
+            CheckBox {
+                visible: dlg.currentKind === "password" && dlg.hadKeyringPassword
+                text: qsTr("Remove saved keyring password")
+                checked: dlg.clearSecretChecked
+                onToggled: dlg.clearSecretChecked = checked
+            }
+
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 11
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.65)
+                text: qsTr("Secrets are never written to the workspace JSON file. They live in your OS keyring via secret-tool.")
+            }
+
+            TextArea {
+                id: notesField
+                Layout.fillWidth: true
+                Layout.preferredHeight: 68
+                placeholderText: qsTr("Notes")
+                wrapMode: TextEdit.Wrap
+            }
+        }
+    }
+
+    footer: RowLayout {
+        spacing: 8
+        LayoutMirroring.enabled: dlg.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        Item { Layout.fillWidth: true }
+
+        Button {
+            text: qsTr("Cancel")
+            flat: true
+            Material.roundedScale: theme.radius
+            onClicked: dlg.close()
+        }
+
+        Button {
+            id: saveCredBtn
+            objectName: "credSaveButton"
+            text: dlg.editing ? qsTr("Save") : qsTr("Add")
+            highlighted: true
+            Material.roundedScale: theme.radius
+            onClicked: dlg.submit()
+            contentItem: Label {
+                text: saveCredBtn.text
+                font.pixelSize: 13
+                font.bold: true
+                color: theme.accentForeground
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+    }
+}

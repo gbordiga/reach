@@ -5,10 +5,10 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1120
-    height: 700
-    minimumWidth: 760
-    minimumHeight: 480
+    width: 1180
+    height: 730
+    minimumWidth: 820
+    minimumHeight: 520
     visible: true
     title: "Reach"
     color: theme.background
@@ -23,16 +23,46 @@ ApplicationWindow {
     readonly property color sidebarColor: theme.colors.dark_background || theme.background
     readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
     readonly property color dangerColor: theme.colors.red || "#e0265c"
     readonly property color okColor: theme.colors.green || "#587539"
     readonly property color warnColor: theme.colors.orange || "#b15c00"
 
-    readonly property bool typing: searchField.activeFocus || connectionDialog.opened || deleteDialog.opened
+    readonly property bool isCredView: backend.viewMode === "credentials"
+    readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus
+        || connectionDialog.opened || credentialDialog.opened || workspaceDialog.opened
+        || deleteDialog.opened || groupCredDialog.opened || importExportPopup.opened
+        || workspacePopup.opened || help.opened
+
     readonly property var selected: backend.selectedConnection
     readonly property bool hasSelection: !!selected && !!selected.id
+    readonly property var selectedCred: backend.selectedCredential
+    readonly property bool hasCredSelection: !!selectedCred && !!selectedCred.id
+    readonly property bool isSpecificGroup: !backend.groupFilter.startsWith("__")
+
+    function wsColorHex(name) {
+        switch (name) {
+        case "green": return theme.colors.green || "#587539"
+        case "orange": return theme.colors.orange || "#b15c00"
+        case "red": return theme.colors.red || "#e0265c"
+        case "cyan": return theme.colors.cyan || "#007197"
+        case "magenta": return theme.colors.magenta || "#9854f1"
+        default: return theme.colors.blue || "#2a74d8"
+        }
+    }
+
+    function protoColor(proto) {
+        switch (proto) {
+        case "ssh": return theme.colors.green || theme.accent
+        case "rdp": return theme.colors.blue || theme.accent
+        case "vnc": return theme.colors.orange || theme.accent
+        case "web": return theme.colors.cyan || theme.accent
+        case "vmware": return theme.colors.magenta || theme.accent
+        default: return theme.accent
+        }
+    }
 
     function formatLastConnected(iso) {
-        // Read translator.language so changing the desktop language updates dates live.
         const _lang = translator.language
         if (!iso || iso === "")
             return qsTr("Never")
@@ -46,7 +76,7 @@ ApplicationWindow {
         if (state === "online") return win.okColor
         if (state === "offline") return win.dangerColor
         if (state === "checking") return theme.accent
-        return Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.45)
+        return Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.42)
     }
 
     function probeLabel(conn) {
@@ -64,58 +94,134 @@ ApplicationWindow {
         return qsTr("Not checked")
     }
 
+    function credSourceLabel(resolved) {
+        if (!resolved || !resolved.sourceKind || resolved.sourceKind === "none")
+            return qsTr("Prompt on connect")
+        if (resolved.sourceKind === "missing")
+            return qsTr("Missing credential reference")
+        if (resolved.sourceKind === "custom")
+            return qsTr("Custom override")
+        if (resolved.sourceKind === "linked")
+            return qsTr("Linked · %1").arg(resolved.credentialName || "")
+        if (resolved.sourceKind === "group")
+            return qsTr("Inherited from %1").arg(resolved.sourceLabel || "")
+        if (resolved.sourceKind === "workspace")
+            return qsTr("Workspace default · %1").arg(resolved.sourceLabel || "")
+        return qsTr("Prompt on connect")
+    }
+
     function activeViewTitle() {
         if (backend.groupFilter === "__favorites__") return qsTr("Favorites")
         if (backend.groupFilter === "__recent__") return qsTr("Recent")
-        if (backend.groupFilter === "__all__") return qsTr("All connections")
+        if (backend.groupFilter === "__all__") return qsTr("All hosts")
         return backend.groupFilter
     }
 
-    // Shortcuts: single-key bindings pause while typing in a field or dialog.
+    function currentGroupDefaultCredName() {
+        for (let i = 0; i < backend.groups.length; ++i) {
+            if (backend.groups[i].path === backend.groupFilter)
+                return backend.groups[i].defaultCredentialName || ""
+        }
+        return ""
+    }
+
+    function currentGroupDefaultCredId() {
+        for (let i = 0; i < backend.groups.length; ++i) {
+            if (backend.groups[i].path === backend.groupFilter)
+                return backend.groups[i].defaultCredentialId || ""
+        }
+        return ""
+    }
+
+    // Shortcuts.
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: connectionDialog.openNew(backend.groupFilter) }
-    Shortcut { sequence: "Ctrl+N"; onActivated: connectionDialog.openNew(backend.groupFilter) }
-    Shortcut { sequence: "E"; enabled: !win.typing && win.hasSelection; onActivated: connectionDialog.openEdit(win.selected) }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.hasSelection; onActivated: connectionDialog.openEdit(win.selected) }
-    Shortcut { sequence: "I"; enabled: !win.typing; onActivated: backend.openImportPicker() }
-    Shortcut { sequence: "Ctrl+I"; onActivated: backend.openImportPicker() }
-    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: searchField.forceActiveFocus() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: searchField.forceActiveFocus() }
+    Shortcut {
+        sequence: "V"
+        enabled: !win.typing
+        onActivated: backend.setViewMode(win.isCredView ? "hosts" : "credentials")
+    }
+    Shortcut {
+        sequence: "N"
+        enabled: !win.typing
+        onActivated: win.isCredView ? credentialDialog.openNew() : connectionDialog.openNew(backend.groupFilter)
+    }
+    Shortcut {
+        sequence: "Ctrl+N"
+        onActivated: win.isCredView ? credentialDialog.openNew() : connectionDialog.openNew(backend.groupFilter)
+    }
+    Shortcut {
+        sequence: "E"
+        enabled: !win.typing && (win.isCredView ? win.hasCredSelection : win.hasSelection)
+        onActivated: win.isCredView ? credentialDialog.openEdit(win.selectedCred) : connectionDialog.openEdit(win.selected)
+    }
+    Shortcut {
+        sequence: "Ctrl+E"
+        enabled: win.isCredView ? win.hasCredSelection : win.hasSelection
+        onActivated: win.isCredView ? credentialDialog.openEdit(win.selectedCred) : connectionDialog.openEdit(win.selected)
+    }
+    Shortcut { sequence: "I"; enabled: !win.typing; onActivated: importExportPopup.openImport() }
+    Shortcut { sequence: "Ctrl+I"; onActivated: importExportPopup.openImport() }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: importExportPopup.openExport() }
+    Shortcut {
+        sequence: "/"
+        enabled: !win.typing
+        onActivated: win.isCredView ? credSearchField.forceActiveFocus() : searchField.forceActiveFocus()
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: win.isCredView ? credSearchField.forceActiveFocus() : searchField.forceActiveFocus()
+    }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
     Shortcut { sequence: "K"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
     Shortcut { sequence: "J"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
-    Shortcut { sequence: "Return"; enabled: !win.typing && win.hasSelection; onActivated: backend.connectSelected() }
-    Shortcut { sequence: "Space"; enabled: !win.typing && win.hasSelection; onActivated: backend.connectSelected() }
-    Shortcut { sequence: "P"; enabled: !win.typing && win.hasSelection; onActivated: backend.probeSelected() }
-    Shortcut { sequence: "Shift+P"; enabled: !win.typing && backend.filteredCount > 0; onActivated: backend.probeVisible() }
-    Shortcut { sequence: "F"; enabled: !win.typing && win.hasSelection; onActivated: backend.toggleFavorite(win.selected.id) }
-    Shortcut { sequence: "C"; enabled: !win.typing && win.hasSelection; onActivated: backend.copyTarget(win.selected.id) }
-    Shortcut { sequence: "D"; enabled: !win.typing && win.hasSelection; onActivated: backend.duplicateConnection(win.selected.id) }
-    Shortcut { sequence: "Delete"; enabled: !win.typing && win.hasSelection; onActivated: deleteDialog.openFor(win.selected) }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: !searchField.activeFocus; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: !searchField.activeFocus; onActivated: backend.redo() }
-    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: backend.setProtocolFilter("all") }
-    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: backend.setProtocolFilter("ssh") }
-    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: backend.setProtocolFilter("rdp") }
-    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: backend.setProtocolFilter("vnc") }
-    Shortcut { sequence: "5"; enabled: !win.typing; onActivated: backend.setProtocolFilter("web") }
-    Shortcut { sequence: "6"; enabled: !win.typing; onActivated: backend.setProtocolFilter("vmware") }
+    Shortcut { sequence: "Return"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
+    Shortcut { sequence: "Space"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
+    Shortcut { sequence: "P"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.probeSelected() }
+    Shortcut { sequence: "Shift+P"; enabled: !win.typing && !win.isCredView && backend.filteredCount > 0; onActivated: backend.probeVisible() }
+    Shortcut { sequence: "F"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.toggleFavorite(win.selected.id) }
+    Shortcut { sequence: "C"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.copyTarget(win.selected.id) }
+    Shortcut {
+        sequence: "D"
+        enabled: !win.typing && (win.isCredView ? win.hasCredSelection : win.hasSelection)
+        onActivated: win.isCredView ? backend.duplicateCredential(win.selectedCred.id) : backend.duplicateConnection(win.selected.id)
+    }
+    Shortcut {
+        sequence: "Delete"
+        enabled: !win.typing && (win.isCredView ? win.hasCredSelection : win.hasSelection)
+        onActivated: win.isCredView ? deleteDialog.openForCredential(win.selectedCred) : deleteDialog.openForHost(win.selected)
+    }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !searchField.activeFocus && !credSearchField.activeFocus; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !searchField.activeFocus && !credSearchField.activeFocus; onActivated: backend.redo() }
+    Shortcut { sequence: "1"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("all") }
+    Shortcut { sequence: "2"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("ssh") }
+    Shortcut { sequence: "3"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("rdp") }
+    Shortcut { sequence: "4"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("vnc") }
+    Shortcut { sequence: "5"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("web") }
+    Shortcut { sequence: "6"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("vmware") }
     Shortcut {
         sequence: "Escape"
         onActivated: {
             if (help.opened) {
                 help.close()
+            } else if (importExportPopup.opened) {
+                importExportPopup.close()
+            } else if (workspacePopup.opened) {
+                workspacePopup.close()
             } else if (searchField.activeFocus) {
-                if (searchField.text !== "")
-                    searchField.text = ""
+                if (searchField.text !== "") searchField.text = ""
                 searchField.focus = false
-            } else if (backend.searchQuery !== "") {
+            } else if (credSearchField.activeFocus) {
+                if (credSearchField.text !== "") credSearchField.text = ""
+                credSearchField.focus = false
+            } else if (!win.isCredView && backend.searchQuery !== "") {
                 backend.setSearchQuery("")
+            } else if (win.isCredView && backend.credentialSearchQuery !== "") {
+                backend.setCredentialSearchQuery("")
             }
         }
     }
@@ -134,9 +240,9 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                // Left navigation rail: smart views and folder groups.
+                // === LEFT NAVIGATION RAIL ===
                 Rectangle {
-                    Layout.preferredWidth: 224
+                    Layout.preferredWidth: 244
                     Layout.fillHeight: true
                     color: win.sidebarColor
 
@@ -145,158 +251,353 @@ ApplicationWindow {
                         anchors.margins: 12
                         spacing: 10
 
-                        // App wordmark header.
-                        RowLayout {
+                        // Workspace Switcher header.
+                        Rectangle {
+                            id: wsSwitcher
+                            objectName: "workspaceSwitcher"
                             Layout.fillWidth: true
-                            Layout.leftMargin: 4
-                            Layout.rightMargin: 4
-                            spacing: 10
+                            Layout.preferredHeight: 46
+                            radius: Math.min(6, theme.radius)
+                            color: wsMouse.containsMouse ? theme.colors.selection : win.panelColor
+                            border.width: 1
+                            border.color: win.borderColor
 
-                            Image {
-                                Layout.preferredWidth: 22
-                                Layout.preferredHeight: 22
-                                source: "qrc:/reach.svg"
-                                sourceSize.width: 44
-                                sourceSize.height: 44
-                                fillMode: Image.PreserveAspectFit
-                            }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 10
 
-                            Label {
-                                text: "Reach"
-                                font.pixelSize: 16
-                                font.bold: true
-                                Layout.fillWidth: true
-                            }
-
-                            Label {
-                                text: {
-                                    const _lang = translator.language
-                                    return backend.totalCount.toLocaleString(Qt.locale(), 'f', 0)
+                                Rectangle {
+                                    Layout.preferredWidth: 10
+                                    Layout.preferredHeight: 10
+                                    radius: 5
+                                    color: win.wsColorHex(backend.activeWorkspace.color || "blue")
                                 }
-                                font.pixelSize: 11
-                                color: win.mutedColor
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: backend.activeWorkspace.name || "Reach"
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Workspace · %Ln hosts", "", backend.totalCount)
+                                        font.pixelSize: 10
+                                        color: win.mutedColor
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                IconGlyph {
+                                    name: "chevron-down"
+size: 14
+                                    color: win.mutedColor
+                                }
+                            }
+
+                            MouseArea {
+                                id: wsMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: workspacePopup.opened ? workspacePopup.close() : workspacePopup.open()
                             }
                         }
 
-                        // Primary sections.
+                        // Segmented mode toggle: Hosts | Credentials.
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: Math.min(6, theme.radius)
+                            color: win.subtleBg
+                            border.width: 1
+                            border.color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.55)
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                spacing: 3
+
+                                Rectangle {
+                                    objectName: "hostsTab"
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: Math.min(4, theme.radius)
+                                    color: !win.isCredView ? theme.background : "transparent"
+
+                                    RowLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        IconGlyph {
+                                            name: "server"
+size: 13
+                                            color: !win.isCredView ? theme.accent : win.mutedColor
+                                        }
+                                        Label {
+                                            text: qsTr("Hosts")
+                                            font.pixelSize: 12
+                                            font.bold: !win.isCredView
+                                            color: !win.isCredView ? theme.foreground : win.mutedColor
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: backend.setViewMode("hosts")
+                                    }
+                                }
+
+                                Rectangle {
+                                    objectName: "credentialsTab"
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: Math.min(4, theme.radius)
+                                    color: win.isCredView ? theme.background : "transparent"
+
+                                    RowLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        IconGlyph {
+                                            name: "key"
+size: 13
+                                            color: win.isCredView ? theme.accent : win.mutedColor
+                                        }
+                                        Label {
+                                            text: qsTr("Credentials")
+                                            font.pixelSize: 12
+                                            font.bold: win.isCredView
+                                            color: win.isCredView ? theme.foreground : win.mutedColor
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: backend.setViewMode("credentials")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Hosts sidebar content.
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 2
+                            Layout.fillHeight: true
+                            visible: !win.isCredView
+                            spacing: 6
 
-                            Repeater {
-                                model: [
-                                    { key: "__all__", label: qsTr("All connections"), count: backend.totalCount },
-                                    { key: "__favorites__", label: qsTr("Favorites"), count: backend.favoriteCount },
-                                    { key: "__recent__", label: qsTr("Recent"), count: backend.recentCount }
-                                ]
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Repeater {
+                                    model: [
+                                        { key: "__all__", icon: "grid", label: qsTr("All hosts"), count: backend.totalCount },
+                                        { key: "__favorites__", icon: "star", label: qsTr("Favorites"), count: backend.favoriteCount },
+                                        { key: "__recent__", icon: "clock", label: qsTr("Recent"), count: backend.recentCount }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool active: backend.groupFilter === modelData.key
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 33
+                                        radius: Math.min(4, theme.radius)
+                                        color: active ? theme.colors.selection : "transparent"
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 8
+
+                                            IconGlyph {
+                                                name: active && modelData.icon === "star" ? "star-filled" : modelData.icon
+size: 14
+                                                color: active ? theme.accent : win.mutedColor
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.label
+                                                font.pixelSize: 12
+                                                font.bold: active
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: {
+                                                    const _lang = translator.language
+                                                    return modelData.count.toLocaleString(Qt.locale(), 'f', 0)
+                                                }
+                                                font.pixelSize: 11
+                                                color: active ? theme.foreground : win.mutedColor
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: backend.setGroupFilter(modelData.key)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
+                            }
+
+                            Label {
+                                Layout.leftMargin: 8
+                                text: qsTr("GROUPS")
+                                font.pixelSize: 10
+                                font.bold: true
+                                font.letterSpacing: 0.9
+                                color: win.mutedColor
+                            }
+
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 1
+                                model: backend.groupTree
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
                                 delegate: Rectangle {
                                     required property var modelData
-                                    readonly property bool active: backend.groupFilter === modelData.key
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 34
+                                    readonly property bool active: backend.groupFilter === modelData.path
+                                    width: ListView.view.width
+                                    height: 31
                                     radius: Math.min(4, theme.radius)
                                     color: active ? theme.colors.selection : "transparent"
 
                                     RowLayout {
                                         anchors.fill: parent
-                                        anchors.leftMargin: 10
-                                        anchors.rightMargin: 10
-                                        spacing: 8
+                                        anchors.leftMargin: 6 + modelData.depth * 14
+                                        anchors.rightMargin: 8
+                                        spacing: 5
+
+                                        Item {
+                                            Layout.preferredWidth: 16
+                                            Layout.preferredHeight: 16
+                                            IconGlyph {
+                                                anchors.centerIn: parent
+                                                visible: modelData.hasChildren
+                                                name: modelData.expanded ? "chevron-down" : "chevron-right"
+size: 12
+                                                color: win.mutedColor
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                enabled: modelData.hasChildren
+                                                onClicked: backend.toggleGroupExpanded(modelData.path)
+                                            }
+                                        }
+
+                                        IconGlyph {
+                                            name: "folder"
+size: 13
+                                            color: active ? theme.accent : win.mutedColor
+                                        }
 
                                         Label {
                                             Layout.fillWidth: true
                                             text: modelData.label
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.bold: active
                                             elide: Text.ElideRight
                                         }
+
+                                        IconGlyph {
+                                            visible: modelData.defaultCredentialId !== ""
+                                            name: "key"
+size: 11
+                                            color: theme.accent
+                                        }
+
                                         Label {
                                             text: {
                                                 const _lang = translator.language
                                                 return modelData.count.toLocaleString(Qt.locale(), 'f', 0)
                                             }
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                             color: active ? theme.foreground : win.mutedColor
                                         }
                                     }
 
                                     MouseArea {
                                         anchors.fill: parent
-                                        onClicked: backend.setGroupFilter(modelData.key)
+                                        anchors.leftMargin: modelData.hasChildren ? 24 + modelData.depth * 14 : 0
+                                        onClicked: backend.setGroupFilter(modelData.path)
                                     }
+                                }
+
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.top: parent.top
+                                    anchors.topMargin: 16
+                                    visible: backend.groupTree.length === 0
+                                    text: qsTr("No groups yet")
+                                    font.pixelSize: 12
+                                    color: win.mutedColor
                                 }
                             }
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 1
-                            color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
-                        }
-
-                        Label {
-                            Layout.leftMargin: 10
-                            text: qsTr("GROUPS")
-                            font.pixelSize: 10
-                            font.bold: true
-                            font.letterSpacing: 0.9
-                            color: win.mutedColor
-                        }
-
-                        ListView {
+                        // Credentials sidebar summary.
+                        ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            clip: true
-                            spacing: 2
-                            model: backend.groups
-                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            visible: win.isCredView
+                            spacing: 10
 
-                            delegate: Rectangle {
-                                required property var modelData
-                                readonly property bool active: backend.groupFilter === modelData.name
-                                width: ListView.view.width
-                                height: 32
-                                radius: Math.min(4, theme.radius)
-                                color: active ? theme.colors.selection : "transparent"
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: credTipCol.implicitHeight + 20
+                                radius: Math.min(6, theme.radius)
+                                color: win.panelColor
+                                border.width: 1
+                                border.color: win.borderColor
 
-                                RowLayout {
+                                ColumnLayout {
+                                    id: credTipCol
                                     anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
+                                    anchors.margins: 10
                                     spacing: 6
 
+                                    RowLayout {
+                                        spacing: 6
+                                        IconGlyph {
+                                            name: "lock"
+size: 13
+                                            color: theme.accent
+                                        }
+                                        Label {
+                                            text: qsTr("Centralized vault")
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                        }
+                                    }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: modelData.name
-                                        font.pixelSize: 12
-                                        font.bold: active
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        text: {
-                                            const _lang = translator.language
-                                            return modelData.count.toLocaleString(Qt.locale(), 'f', 0)
-                                        }
+                                        wrapMode: Text.Wrap
                                         font.pixelSize: 11
-                                        color: active ? theme.foreground : win.mutedColor
+                                        color: win.mutedColor
+                                        text: qsTr("Define reusable identities once and assign them to groups or hosts. Secrets live exclusively in your OS keyring.")
                                     }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: backend.setGroupFilter(modelData.name)
                                 }
                             }
 
                             Label {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.top: parent.top
-                                anchors.topMargin: 16
-                                visible: backend.groups.length === 0
-                                text: qsTr("No groups yet")
-                                font.pixelSize: 12
+                                Layout.leftMargin: 6
+                                text: qsTr("%Ln credentials", "", backend.credentialCount)
+                                font.pixelSize: 11
                                 color: win.mutedColor
                             }
+
+                            Item { Layout.fillHeight: true }
                         }
 
                         Rectangle {
@@ -308,661 +609,1354 @@ ApplicationWindow {
                         // Compact bottom actions.
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 4
+                            spacing: 2
 
                             Button {
                                 objectName: "newButton"
                                 Layout.fillWidth: true
-                                text: qsTr("New")
+                                implicitHeight: 32
+                                leftPadding: 6
+                                rightPadding: 6
                                 flat: true
-                                font.pixelSize: 12
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
-                                onClicked: connectionDialog.openNew(backend.groupFilter)
+                                onClicked: win.isCredView ? credentialDialog.openNew() : connectionDialog.openNew(backend.groupFilter)
+                                contentItem: RowLayout {
+                                    spacing: 5
+                                    IconGlyph { name: "plus"; size: 13; color: theme.foreground }
+                                    Label { text: qsTr("New"); font.pixelSize: 12; color: theme.foreground }
+                                }
                             }
                             Button {
-                                Layout.fillWidth: true
-                                text: qsTr("Import")
+                                implicitWidth: 34
+                                implicitHeight: 32
+                                padding: 0
                                 flat: true
-                                font.pixelSize: 12
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
-                                onClicked: backend.openImportPicker()
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Import")
+                                onClicked: importExportPopup.openImport()
+                                contentItem: Item {
+                                    IconGlyph { anchors.centerIn: parent; name: "download"; size: 14; color: theme.foreground }
+                                }
                             }
                             Button {
-                                Layout.preferredWidth: 36
-                                text: "?"
+                                implicitWidth: 34
+                                implicitHeight: 32
+                                padding: 0
                                 flat: true
-                                font.pixelSize: 12
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Export")
+                                onClicked: importExportPopup.openExport()
+                                contentItem: Item {
+                                    IconGlyph { anchors.centerIn: parent; name: "upload"; size: 14; color: theme.foreground }
+                                }
+                            }
+                            Button {
+                                implicitWidth: 34
+                                implicitHeight: 32
+                                padding: 0
+                                flat: true
+                                Material.roundedScale: theme.radius
+                                focusPolicy: Qt.NoFocus
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Keyboard shortcuts")
                                 onClicked: help.opened ? help.close() : help.open()
+                                contentItem: Item {
+                                    IconGlyph { anchors.centerIn: parent; name: "help"; size: 14; color: theme.foreground }
+                                }
                             }
                         }
                     }
                 }
 
-                // Hairline divider.
-                Rectangle {
-                    Layout.preferredWidth: 1
-                    Layout.fillHeight: true
-                    color: win.borderColor
-                }
+                // Divider.
+                Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: win.borderColor }
 
-                // Center connection list pane.
-                Rectangle {
+                // === CENTER PANE (STACKED: HOSTS / CREDENTIALS) ===
+                StackLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumWidth: 320
-                    color: theme.background
+                    Layout.minimumWidth: 340
+                    currentIndex: win.isCredView ? 1 : 0
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 16
-                        spacing: 12
+                    // Page 0: Hosts list.
+                    Item {
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 16
+                            spacing: 12
 
-                        // Search bar.
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            TextField {
-                                id: searchField
-                                objectName: "searchField"
+                            // Search bar with icon.
+                            Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 40
-                                font.pixelSize: 13
-                                topPadding: 8
-                                bottomPadding: 8
-                                placeholderText: qsTr("Search hosts, users, or groups (/)")
-                                text: backend.searchQuery
-                                onTextChanged: backend.setSearchQuery(text)
-                                onAccepted: {
-                                    searchField.focus = false
-                                    if (win.hasSelection)
-                                        backend.connectSelected()
+                                radius: Math.min(6, theme.radius)
+                                color: win.panelColor
+                                border.width: searchField.activeFocus ? 1.5 : 1
+                                border.color: searchField.activeFocus ? theme.accent : win.borderColor
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    IconGlyph {
+                                        name: "search"
+size: 15
+                                        color: searchField.activeFocus ? theme.accent : win.mutedColor
+                                    }
+
+                                    TextInput {
+                                        id: searchField
+                                        objectName: "searchField"
+                                        Layout.fillWidth: true
+                                        color: theme.foreground
+                                        font.pixelSize: 13
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        clip: true
+                                        text: backend.searchQuery
+                                        onTextChanged: backend.setSearchQuery(text)
+                                        onAccepted: {
+                                            searchField.focus = false
+                                            if (win.hasSelection)
+                                                backend.connectSelected()
+                                        }
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: searchField.text === ""
+                                            text: qsTr("Search hosts, users, groups, or credentials…")
+                                            font.pixelSize: 13
+                                            color: win.mutedColor
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: searchField.text === "" && !searchField.activeFocus
+                                        implicitWidth: 22
+                                        implicitHeight: 20
+                                        radius: 3
+                                        color: win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: "/"
+                                            font.pixelSize: 11
+                                            color: win.mutedColor
+                                        }
+                                    }
+
+                                    Button {
+                                        visible: searchField.text !== ""
+                                        flat: true
+                                        implicitWidth: 26
+                                        implicitHeight: 26
+                                        padding: 0
+                                        Material.roundedScale: theme.radius
+                                        focusPolicy: Qt.NoFocus
+                                        onClicked: backend.setSearchQuery("")
+                                        contentItem: Item {
+                                            IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: win.mutedColor }
+                                        }
+                                    }
                                 }
                             }
 
-                            Button {
-                                text: qsTr("Clear")
-                                visible: backend.searchQuery !== ""
-                                flat: true
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                onClicked: backend.setSearchQuery("")
+                            // Protocol filter chips.
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { key: "all", label: qsTr("All"), dot: "" },
+                                        { key: "ssh", label: "SSH", dot: "ssh" },
+                                        { key: "rdp", label: "RDP", dot: "rdp" },
+                                        { key: "vnc", label: "VNC", dot: "vnc" },
+                                        { key: "web", label: "Web", dot: "web" },
+                                        { key: "vmware", label: "VMware", dot: "vmware" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool active: backend.protocolFilter === modelData.key
+                                        implicitWidth: chipRow.implicitWidth + 18
+                                        implicitHeight: 26
+                                        radius: Math.min(4, theme.radius)
+                                        color: active ? theme.accent : win.panelColor
+                                        border.width: active ? 0 : 1
+                                        border.color: win.borderColor
+
+                                        RowLayout {
+                                            id: chipRow
+                                            anchors.centerIn: parent
+                                            spacing: 5
+                                            Rectangle {
+                                                visible: modelData.dot !== "" && !active
+                                                Layout.preferredWidth: 6
+                                                Layout.preferredHeight: 6
+                                                radius: 3
+                                                color: win.protoColor(modelData.dot)
+                                            }
+                                            Label {
+                                                text: modelData.label
+                                                font.pixelSize: 11
+                                                font.bold: active
+                                                color: active ? theme.accentForeground : theme.foreground
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: backend.setProtocolFilter(modelData.key)
+                                        }
+                                    }
+                                }
                             }
-                        }
 
-                        // Protocol filter chips.
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: 6
+                            // Header + group default credential control.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
 
-                            Repeater {
-                                model: [
-                                    { key: "all", label: qsTr("All") },
-                                    { key: "ssh", label: "SSH" },
-                                    { key: "rdp", label: "RDP" },
-                                    { key: "vnc", label: "VNC" },
-                                    { key: "web", label: "Web" },
-                                    { key: "vmware", label: "VMware" }
-                                ]
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool active: backend.protocolFilter === modelData.key
-                                    implicitWidth: chipLabel.implicitWidth + 20
-                                    implicitHeight: 26
+                                Label {
+                                    text: win.activeViewTitle()
+                                    font.pixelSize: 15
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 260
+                                }
+
+                                Rectangle {
+                                    visible: win.isSpecificGroup
+                                    implicitWidth: grpCredRow.implicitWidth + 14
+                                    implicitHeight: 24
                                     radius: Math.min(4, theme.radius)
-                                    color: active ? theme.accent : win.panelColor
-                                    border.width: active ? 0 : 1
+                                    color: grpCredMouse.containsMouse ? theme.colors.selection : win.subtleBg
+                                    border.width: 1
                                     border.color: win.borderColor
 
-                                    Label {
-                                        id: chipLabel
+                                    RowLayout {
+                                        id: grpCredRow
                                         anchors.centerIn: parent
-                                        text: modelData.label
-                                        font.pixelSize: 11
-                                        font.bold: active
-                                        color: active ? theme.accentForeground : theme.foreground
+                                        spacing: 5
+                                        IconGlyph { name: "key"; size: 11; color: win.currentGroupDefaultCredName() !== "" ? theme.accent : win.mutedColor }
+                                        Label {
+                                            text: win.currentGroupDefaultCredName() !== ""
+                                                ? win.currentGroupDefaultCredName()
+                                                : qsTr("Set default credential")
+                                            font.pixelSize: 10
+                                            color: theme.foreground
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: grpCredMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: groupCredDialog.openFor(backend.groupFilter, win.currentGroupDefaultCredId())
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Label {
+                                    text: qsTr("%Ln hosts", "", backend.filteredCount)
+                                    font.pixelSize: 11
+                                    color: win.mutedColor
+                                }
+
+                                Button {
+                                    flat: true
+                                    implicitHeight: 30
+                                    leftPadding: 8
+                                    rightPadding: 8
+                                    enabled: backend.filteredCount > 0 && !backend.probing
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    onClicked: backend.probeVisible()
+                                    contentItem: RowLayout {
+                                        spacing: 5
+                                        IconGlyph { name: "activity"; size: 13; color: backend.probing ? theme.accent : theme.foreground }
+                                        Label { text: backend.probing ? qsTr("Checking…") : qsTr("Check"); font.pixelSize: 11; color: theme.foreground }
+                                    }
+                                }
+
+                                ComboBox {
+                                    Layout.preferredWidth: 108
+                                    Layout.preferredHeight: 32
+                                    font.pixelSize: 11
+                                    topPadding: 4
+                                    bottomPadding: 4
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: [
+                                        { text: qsTr("Name"), value: "name" },
+                                        { text: qsTr("Recent"), value: "recent" },
+                                        { text: qsTr("Protocol"), value: "protocol" },
+                                        { text: qsTr("Group"), value: "group" }
+                                    ]
+                                    onActivated: backend.setSortMode(currentValue)
+                                }
+                            }
+
+                            // Host rows.
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                ListView {
+                                    id: listView
+                                    objectName: "connectionsList"
+                                    anchors.fill: parent
+                                    clip: true
+                                    spacing: 4
+                                    model: backend.connections
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool selectedRow: modelData.id === backend.selectedId
+                                        readonly property var res: modelData.resolvedCredential || {}
+                                        width: ListView.view.width
+                                        height: 62
+                                        radius: Math.min(6, theme.radius)
+                                        color: selectedRow
+                                            ? theme.colors.selection
+                                            : (rowMouse.containsMouse ? win.panelColor : "transparent")
+                                        border.width: 1
+                                        border.color: selectedRow ? theme.accent : (rowMouse.containsMouse ? win.borderColor : "transparent")
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 12
+                                            anchors.rightMargin: 12
+                                            spacing: 11
+
+                                            // Status indicator dot.
+                                            Rectangle {
+                                                Layout.preferredWidth: 14
+                                                Layout.preferredHeight: 14
+                                                radius: 7
+                                                color: modelData.probeState === "online"
+                                                    ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.2)
+                                                    : (modelData.probeState === "offline"
+                                                       ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.18)
+                                                       : "transparent")
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: 7
+                                                    height: 7
+                                                    radius: 3.5
+                                                    color: win.probeColor(modelData.probeState)
+                                                }
+                                            }
+
+                                            ProtocolBadge {
+                                                protocol: modelData.protocol
+                                                compact: true
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 3
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Label {
+                                                        text: modelData.name
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                        Layout.maximumWidth: 260
+                                                    }
+
+                                                    IconGlyph {
+                                                        visible: res.sourceKind === "missing"
+                                                        name: "alert"
+size: 12
+                                                        color: win.dangerColor
+                                                    }
+
+                                                    IconGlyph {
+                                                        visible: res.sourceKind !== "none" && res.sourceKind !== "missing"
+                                                        name: res.hasKeyringPassword ? "lock" : "key"
+size: 11
+                                                        color: win.mutedColor
+                                                    }
+
+                                                    Item { Layout.fillWidth: true }
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.displayTarget
+                                                        font.pixelSize: 11
+                                                        color: win.mutedColor
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Label {
+                                                        visible: modelData.group !== "" && backend.groupFilter !== modelData.group
+                                                        text: modelData.group
+                                                        font.pixelSize: 10
+                                                        color: win.mutedColor
+                                                        elide: Text.ElideLeft
+                                                        Layout.maximumWidth: 130
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                visible: modelData.probeState === "online" || modelData.probeState === "offline"
+                                                implicitWidth: latLbl.implicitWidth + 10
+                                                implicitHeight: 20
+                                                radius: Math.min(4, theme.radius)
+                                                color: modelData.probeState === "online"
+                                                    ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.14)
+                                                    : Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.14)
+
+                                                Label {
+                                                    id: latLbl
+                                                    anchors.centerIn: parent
+                                                    font.pixelSize: 10
+                                                    font.bold: true
+                                                    color: modelData.probeState === "online" ? win.okColor : win.dangerColor
+                                                    text: {
+                                                        const _lang = translator.language
+                                                        return modelData.probeState === "online"
+                                                            ? qsTr("%1 ms").arg(modelData.latencyMs.toLocaleString(Qt.locale(), 'f', 0))
+                                                            : qsTr("offline")
+                                                    }
+                                                }
+                                            }
+
+                                            Item {
+                                                Layout.preferredWidth: 22
+                                                Layout.preferredHeight: 22
+                                                IconGlyph {
+                                                    anchors.centerIn: parent
+                                                    name: modelData.favorite ? "star-filled" : "star"
+size: 14
+                                                    color: modelData.favorite ? theme.accent : Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.45)
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: backend.toggleFavorite(modelData.id)
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: rowMouse
+                                            anchors.fill: parent
+                                            anchors.rightMargin: 36
+                                            hoverEnabled: true
+                                            onClicked: backend.setSelectedId(modelData.id)
+                                            onDoubleClicked: backend.connectById(modelData.id)
+                                        }
+                                    }
+                                }
+
+                                // Empty state.
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    visible: backend.filteredCount === 0
+                                    spacing: 12
+                                    width: Math.min(360, parent.width - 32)
+
+                                    IconGlyph {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        name: "server"
+size: 30
+                                        color: win.mutedColor
+                                        strokeWidth: 1.5
                                     }
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: backend.setProtocolFilter(modelData.key)
+                                    Label {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: backend.totalCount === 0
+                                            ? qsTr("No hosts in this workspace")
+                                            : qsTr("No matching hosts")
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.Wrap
+                                        color: win.mutedColor
+                                        font.pixelSize: 12
+                                        text: backend.totalCount === 0
+                                            ? qsTr("Add your first host or import a Reach JSON workspace, OpenSSH config, or optional Royal TS XML file.")
+                                            : qsTr("Try clearing your search or protocol filter.")
+                                    }
+
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        spacing: 8
+
+                                        Button {
+                                            id: emptyNewBtn
+                                            visible: backend.totalCount === 0
+                                            text: qsTr("New host")
+                                            highlighted: true
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: connectionDialog.openNew(backend.groupFilter)
+                                            contentItem: Label {
+                                                text: emptyNewBtn.text
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                color: theme.accentForeground
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                        Button {
+                                            visible: backend.totalCount === 0
+                                            text: qsTr("Import…")
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: importExportPopup.openImport()
+                                        }
+                                        Button {
+                                            visible: backend.totalCount > 0
+                                            text: qsTr("Reset filters")
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: backend.clearFilters()
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        // List header and toolbar.
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
+                    // Page 1: Centralized Credentials list.
+                    Item {
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 16
+                            spacing: 12
 
-                            Label {
+                            Rectangle {
                                 Layout.fillWidth: true
-                                text: win.activeViewTitle()
-                                font.pixelSize: 15
-                                font.bold: true
-                                elide: Text.ElideRight
+                                Layout.preferredHeight: 40
+                                radius: Math.min(6, theme.radius)
+                                color: win.panelColor
+                                border.width: credSearchField.activeFocus ? 1.5 : 1
+                                border.color: credSearchField.activeFocus ? theme.accent : win.borderColor
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    IconGlyph {
+                                        name: "search"
+size: 15
+                                        color: credSearchField.activeFocus ? theme.accent : win.mutedColor
+                                    }
+                                    TextInput {
+                                        id: credSearchField
+                                        Layout.fillWidth: true
+                                        color: theme.foreground
+                                        font.pixelSize: 13
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        clip: true
+                                        text: backend.credentialSearchQuery
+                                        onTextChanged: backend.setCredentialSearchQuery(text)
+
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: credSearchField.text === ""
+                                            text: qsTr("Search credentials…")
+                                            font.pixelSize: 13
+                                            color: win.mutedColor
+                                        }
+                                    }
+                                }
                             }
 
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Credentials")
+                                    font.pixelSize: 15
+                                    font.bold: true
+                                }
+                                Label {
+                                    text: qsTr("%Ln credentials", "", backend.credentials.length)
+                                    font.pixelSize: 11
+                                    color: win.mutedColor
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                ListView {
+                                    id: credListView
+                                    objectName: "credentialsList"
+                                    anchors.fill: parent
+                                    clip: true
+                                    spacing: 4
+                                    model: backend.credentials
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool selectedRow: modelData.id === backend.selectedCredentialId
+                                        width: ListView.view.width
+                                        height: 62
+                                        radius: Math.min(6, theme.radius)
+                                        color: selectedRow
+                                            ? theme.colors.selection
+                                            : (cRowMouse.containsMouse ? win.panelColor : "transparent")
+                                        border.width: 1
+                                        border.color: selectedRow ? theme.accent : (cRowMouse.containsMouse ? win.borderColor : "transparent")
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 12
+                                            anchors.rightMargin: 12
+                                            spacing: 12
+
+                                            ProtocolBadge {
+                                                protocol: modelData.kind
+                                                compact: true
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 3
+
+                                                RowLayout {
+                                                    spacing: 6
+                                                    Label {
+                                                        text: modelData.name
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    IconGlyph {
+                                                        visible: !!modelData.hasKeyringPassword
+                                                        name: "lock"
+size: 11
+                                                        color: theme.accent
+                                                    }
+                                                    Label {
+                                                        visible: !!modelData.isWorkspaceDefault
+                                                        text: qsTr("Default")
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                        color: theme.accent
+                                                    }
+                                                }
+
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.summary
+                                                    font.pixelSize: 11
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                implicitWidth: useLbl.implicitWidth + 12
+                                                implicitHeight: 20
+                                                radius: Math.min(4, theme.radius)
+                                                color: win.subtleBg
+                                                Label {
+                                                    id: useLbl
+                                                    anchors.centerIn: parent
+                                                    font.pixelSize: 10
+                                                    color: win.mutedColor
+                                                    text: qsTr("%Ln hosts", "", modelData.resolvedHostCount)
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: cRowMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: backend.setSelectedCredentialId(modelData.id)
+                                            onDoubleClicked: credentialDialog.openEdit(modelData)
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    visible: backend.credentials.length === 0
+                                    spacing: 12
+                                    width: Math.min(340, parent.width - 32)
+
+                                    IconGlyph {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        name: "key"
+size: 28
+                                        color: win.mutedColor
+                                        strokeWidth: 1.5
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: qsTr("No credentials yet")
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.Wrap
+                                        color: win.mutedColor
+                                        font.pixelSize: 12
+                                        text: qsTr("Create reusable SSH keys or keyring-backed accounts and share them across hosts and groups.")
+                                    }
+                                    Button {
+                                        id: emptyCredBtn
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: qsTr("New credential")
+                                        highlighted: true
+                                        Material.roundedScale: theme.radius
+                                        focusPolicy: Qt.NoFocus
+                                        onClicked: credentialDialog.openNew()
+                                        contentItem: Label {
+                                            text: emptyCredBtn.text
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                            color: theme.accentForeground
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Divider.
+                Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: win.borderColor }
+
+                // === RIGHT INSPECTOR PANE ===
+                Rectangle {
+                    Layout.preferredWidth: 336
+                    Layout.fillHeight: true
+                    color: win.panelColor
+
+                    StackLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        currentIndex: win.isCredView ? 1 : 0
+
+                        // Inspector 0: Host detail.
+                        Item {
                             Label {
-                                text: qsTr("%Ln hosts", "", backend.filteredCount)
-                                font.pixelSize: 11
+                                anchors.centerIn: parent
+                                visible: !win.hasSelection
+                                text: qsTr("Select a host")
                                 color: win.mutedColor
                             }
 
-                            Button {
-                                text: backend.probing ? qsTr("Checking…") : qsTr("Check")
-                                flat: true
-                                font.pixelSize: 11
-                                enabled: backend.filteredCount > 0 && !backend.probing
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                onClicked: backend.probeVisible()
-                            }
-
-                            ComboBox {
-                                Layout.preferredWidth: 112
-                                Layout.preferredHeight: 34
-                                font.pixelSize: 12
-                                topPadding: 4
-                                bottomPadding: 4
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                textRole: "text"
-                                valueRole: "value"
-                                model: [
-                                    { text: qsTr("Name"), value: "name" },
-                                    { text: qsTr("Recent"), value: "recent" },
-                                    { text: qsTr("Protocol"), value: "protocol" },
-                                    { text: qsTr("Group"), value: "group" }
-                                ]
-                                onActivated: backend.setSortMode(currentValue)
-                            }
-                        }
-
-                        // Connections list.
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            ListView {
-                                id: listView
-                                objectName: "connectionsList"
+                            Flickable {
                                 anchors.fill: parent
+                                visible: win.hasSelection
+                                contentHeight: detailCol.implicitHeight
                                 clip: true
-                                spacing: 4
-                                model: backend.connections
-                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                boundsBehavior: Flickable.StopAtBounds
 
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool selectedRow: modelData.id === backend.selectedId
-                                    width: ListView.view.width
-                                    height: 58
-                                    radius: Math.min(4, theme.radius)
-                                    color: selectedRow
-                                        ? theme.colors.selection
-                                        : (rowMouse.containsMouse ? win.panelColor : "transparent")
-                                    border.width: selectedRow ? 1 : 0
-                                    border.color: selectedRow ? theme.accent : "transparent"
+                                ColumnLayout {
+                                    id: detailCol
+                                    width: parent.width
+                                    spacing: 14
 
                                     RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 12
-                                        anchors.rightMargin: 12
-                                        spacing: 12
+                                        Layout.fillWidth: true
+                                        spacing: 8
 
-                                        // Reachability indicator dot.
-                                        Rectangle {
-                                            Layout.preferredWidth: 8
-                                            Layout.preferredHeight: 8
-                                            radius: 4
-                                            color: win.probeColor(modelData.probeState)
+                                        ProtocolBadge { protocol: win.selected.protocol || "ssh" }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.selected.group || qsTr("Ungrouped")
+                                            font.pixelSize: 11
+                                            color: win.mutedColor
+                                            elide: Text.ElideRight
                                         }
 
-                                        ProtocolBadge {
-                                            protocol: modelData.protocol
-                                            compact: true
+                                        Button {
+                                            flat: true
+                                            implicitWidth: 30
+                                            implicitHeight: 30
+                                            padding: 0
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: backend.toggleFavorite(win.selected.id)
+                                            contentItem: Item {
+                                                IconGlyph {
+                                                    anchors.centerIn: parent
+                                                    name: win.selected.favorite ? "star-filled" : "star"
+size: 15
+                                                    color: win.selected.favorite ? theme.accent : win.mutedColor
+                                                }
+                                            }
                                         }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Label {
+                                            objectName: "detailName"
+                                            Layout.fillWidth: true
+                                            text: win.selected.name || ""
+                                            font.pixelSize: 22
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.selected.displayTarget || ""
+                                            font.pixelSize: 12
+                                            color: win.mutedColor
+                                            wrapMode: Text.WrapAnywhere
+                                        }
+                                    }
+
+                                    Button {
+                                        id: connectBtn
+                                        objectName: "connectButton"
+                                        Layout.fillWidth: true
+                                        implicitHeight: 42
+                                        highlighted: true
+                                        Material.roundedScale: theme.radius
+                                        focusPolicy: Qt.NoFocus
+                                        onClicked: backend.connectSelected()
+                                        contentItem: RowLayout {
+                                            spacing: 8
+                                            Item { Layout.fillWidth: true }
+                                            IconGlyph { name: "play"; size: 13; color: theme.accentForeground }
+                                            Label {
+                                                text: qsTr("Connect")
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                color: theme.accentForeground
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
+                                    }
+
+                                    // Clean single-row action strip.
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        Button {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            flat: true
+                                            leftPadding: 6
+                                            rightPadding: 6
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: connectionDialog.openEdit(win.selected)
+                                            contentItem: RowLayout {
+                                                spacing: 5
+                                                Item { Layout.fillWidth: true }
+                                                IconGlyph { name: "edit"; size: 13; color: theme.foreground }
+                                                Label { text: qsTr("Edit"); font.pixelSize: 12; color: theme.foreground }
+                                                Item { Layout.fillWidth: true }
+                                            }
+                                        }
+                                        Button {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            flat: true
+                                            leftPadding: 6
+                                            rightPadding: 6
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: backend.probeSelected()
+                                            contentItem: RowLayout {
+                                                spacing: 5
+                                                Item { Layout.fillWidth: true }
+                                                IconGlyph { name: "activity"; size: 13; color: theme.foreground }
+                                                Label { text: qsTr("Check"); font.pixelSize: 12; color: theme.foreground }
+                                                Item { Layout.fillWidth: true }
+                                            }
+                                        }
+                                        Button {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            flat: true
+                                            leftPadding: 6
+                                            rightPadding: 6
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: backend.copyTarget(win.selected.id)
+                                            contentItem: RowLayout {
+                                                spacing: 5
+                                                Item { Layout.fillWidth: true }
+                                                IconGlyph { name: "copy"; size: 13; color: theme.foreground }
+                                                Label { text: qsTr("Copy"); font.pixelSize: 12; color: theme.foreground }
+                                                Item { Layout.fillWidth: true }
+                                            }
+                                        }
+                                        Button {
+                                            id: moreBtn
+                                            implicitWidth: 32
+                                            implicitHeight: 32
+                                            padding: 0
+                                            flat: true
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: hostMoreMenu.open()
+                                            contentItem: Item {
+                                                IconGlyph { anchors.centerIn: parent; name: "more"; size: 14; color: theme.foreground }
+                                            }
+                                            Menu {
+                                                id: hostMoreMenu
+                                                y: moreBtn.height
+                                                background: Rectangle {
+                                                    color: theme.background
+                                                    border.color: win.borderColor
+                                                    radius: theme.radius
+                                                }
+                                                MenuItem {
+                                                    text: qsTr("Duplicate")
+                                                    onTriggered: backend.duplicateConnection(win.selected.id)
+                                                }
+                                                MenuItem {
+                                                    text: qsTr("Delete")
+                                                    onTriggered: deleteDialog.openForHost(win.selected)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Security warning card.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: warnRow.implicitHeight + 16
+                                        radius: Math.min(6, theme.radius)
+                                        visible: !!win.selected.ignoreCert
+                                            || (win.selected.protocol === "web" && (win.selected.displayTarget || "").startsWith("http://"))
+                                        color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.12)
+                                        border.width: 1
+                                        border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.4)
+
+                                        RowLayout {
+                                            id: warnRow
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            spacing: 8
+                                            IconGlyph { name: "alert"; size: 14; color: win.warnColor }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.Wrap
+                                                font.pixelSize: 11
+                                                color: win.warnColor
+                                                text: win.selected.ignoreCert
+                                                    ? qsTr("Certificate verification is disabled.")
+                                                    : qsTr("Unencrypted HTTP connection.")
+                                            }
+                                        }
+                                    }
+
+                                    // Credential Resolution card.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: credCard.implicitHeight + 20
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
 
                                         ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 2
+                                            id: credCard
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            spacing: 6
+
+                                            readonly property var res: win.selected.resolvedCredential || {}
 
                                             RowLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 6
-
+                                                IconGlyph {
+                                                    name: credCard.res.sourceKind === "missing" ? "alert" : (credCard.res.hasKeyringPassword ? "lock" : "key")
+size: 13
+                                                    color: credCard.res.sourceKind === "missing" ? win.dangerColor : theme.accent
+                                                }
                                                 Label {
                                                     Layout.fillWidth: true
-                                                    text: modelData.name
-                                                    font.pixelSize: 13
+                                                    text: qsTr("CREDENTIAL")
+                                                    font.pixelSize: 10
                                                     font.bold: true
-                                                    elide: Text.ElideRight
+                                                    font.letterSpacing: 0.8
+                                                    color: win.mutedColor
+                                                }
+                                                Label {
+                                                    visible: !!credCard.res.credentialId && credCard.res.sourceKind !== "missing"
+                                                    text: qsTr("Open")
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                    color: theme.accent
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        onClicked: backend.jumpToCredential(credCard.res.credentialId)
+                                                    }
                                                 }
                                             }
 
                                             Label {
                                                 Layout.fillWidth: true
-                                                text: modelData.displayTarget
+                                                text: win.credSourceLabel(credCard.res)
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                                wrapMode: Text.Wrap
+                                                color: credCard.res.sourceKind === "missing" ? win.dangerColor : theme.foreground
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: !!(credCard.res.username || credCard.res.keyFile)
                                                 font.pixelSize: 11
                                                 color: win.mutedColor
-                                                elide: Text.ElideRight
+                                                wrapMode: Text.WrapAnywhere
+                                                text: {
+                                                    const parts = []
+                                                    if (credCard.res.domain && credCard.res.username)
+                                                        parts.push(credCard.res.domain + "\\" + credCard.res.username)
+                                                    else if (credCard.res.username)
+                                                        parts.push(credCard.res.username)
+                                                    if (credCard.res.keyFile)
+                                                        parts.push(credCard.res.keyFile)
+                                                    if (credCard.res.hasKeyringPassword)
+                                                        parts.push(qsTr("keyring password"))
+                                                    return parts.join(" · ")
+                                                }
                                             }
-                                        }
 
-                                        Label {
-                                            visible: modelData.probeState === "online" && modelData.latencyMs >= 0
-                                            text: {
-                                                const _lang = translator.language
-                                                return qsTr("%1 ms").arg(modelData.latencyMs.toLocaleString(Qt.locale(), 'f', 0))
-                                            }
-                                            font.pixelSize: 11
-                                            color: win.okColor
-                                        }
-
-                                        Label {
-                                            text: modelData.favorite ? "★" : "☆"
-                                            font.pixelSize: 14
-                                            color: modelData.favorite ? theme.accent : Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.5)
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                anchors.margins: -6
-                                                onClicked: backend.toggleFavorite(modelData.id)
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: win.selected.protocol === "ssh" && !(credCard.res.username)
+                                                font.pixelSize: 11
+                                                color: win.warnColor
+                                                wrapMode: Text.Wrap
+                                                text: qsTr("No username configured — SSH will use your local login.")
                                             }
                                         }
                                     }
 
-                                    MouseArea {
-                                        id: rowMouse
-                                        anchors.fill: parent
-                                        anchors.rightMargin: 28
-                                        hoverEnabled: true
-                                        onClicked: backend.setSelectedId(modelData.id)
-                                        onDoubleClicked: backend.connectById(modelData.id)
+                                    // Connection details card.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: metaGrid.implicitHeight + 22
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
+
+                                        GridLayout {
+                                            id: metaGrid
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            columns: 2
+                                            columnSpacing: 12
+                                            rowSpacing: 8
+
+                                            Label { text: qsTr("Status"); font.pixelSize: 11; color: win.mutedColor }
+                                            RowLayout {
+                                                spacing: 6
+                                                Rectangle {
+                                                    Layout.preferredWidth: 7
+                                                    Layout.preferredHeight: 7
+                                                    radius: 3.5
+                                                    color: win.probeColor(win.selected.probeState || "unknown")
+                                                }
+                                                Label { text: win.probeLabel(win.selected); font.pixelSize: 12 }
+                                            }
+
+                                            Label { text: qsTr("Host"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { Layout.fillWidth: true; text: win.selected.host || ""; font.pixelSize: 12; wrapMode: Text.WrapAnywhere }
+
+                                            Label { text: qsTr("Port"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { text: String(win.selected.port || ""); font.pixelSize: 12 }
+
+                                            Label { text: qsTr("Last used"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { Layout.fillWidth: true; font.pixelSize: 12; text: win.formatLastConnected(win.selected.lastConnected); wrapMode: Text.Wrap }
+                                        }
                                     }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        visible: !!(win.selected.notes)
+                                        spacing: 4
+                                        Label {
+                                            text: qsTr("NOTES")
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            font.letterSpacing: 0.8
+                                            color: win.mutedColor
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.selected.notes || ""
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    Item { Layout.fillHeight: true }
                                 }
                             }
+                        }
 
-                            // Empty state.
-                            ColumnLayout {
+                        // Inspector 1: Credential detail.
+                        Item {
+                            Label {
                                 anchors.centerIn: parent
-                                visible: backend.filteredCount === 0
-                                spacing: 12
-                                width: Math.min(360, parent.width - 32)
+                                visible: !win.hasCredSelection
+                                text: qsTr("Select a credential")
+                                color: win.mutedColor
+                            }
 
-                                Label {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: backend.totalCount === 0
-                                        ? qsTr("No connections yet")
-                                        : qsTr("No matching connections")
-                                    font.pixelSize: 16
-                                    font.bold: true
-                                }
+                            Flickable {
+                                anchors.fill: parent
+                                visible: win.hasCredSelection
+                                contentHeight: credDetailCol.implicitHeight
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
 
-                                Label {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.Wrap
-                                    color: win.mutedColor
-                                    font.pixelSize: 12
-                                    text: backend.totalCount === 0
-                                        ? qsTr("Add a host manually or import a Royal TS .rtsz XML file (secrets are skipped automatically).")
-                                        : qsTr("Try clearing your search or protocol filter.")
-                                }
+                                ColumnLayout {
+                                    id: credDetailCol
+                                    width: parent.width
+                                    spacing: 14
 
-                                RowLayout {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    spacing: 8
+                                    readonly property var usage: win.selectedCred.usage || {}
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        ProtocolBadge { protocol: win.selectedCred.kind || "password" }
+                                        Label {
+                                            visible: !!win.selectedCred.isWorkspaceDefault
+                                            text: qsTr("Workspace default")
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: theme.accent
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.selectedCred.name || ""
+                                            font.pixelSize: 22
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.selectedCred.summary || ""
+                                            font.pixelSize: 12
+                                            color: win.mutedColor
+                                            wrapMode: Text.WrapAnywhere
+                                        }
+                                    }
 
                                     Button {
-                                        id: emptyNewBtn
-                                        visible: backend.totalCount === 0
-                                        text: qsTr("New connection")
+                                        id: editCredBtn
+                                        Layout.fillWidth: true
+                                        implicitHeight: 40
                                         highlighted: true
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
-                                        onClicked: connectionDialog.openNew(backend.groupFilter)
+                                        onClicked: credentialDialog.openEdit(win.selectedCred)
                                         contentItem: Label {
-                                            text: emptyNewBtn.text
-                                            font: emptyNewBtn.font
+                                            text: qsTr("Edit credential")
+                                            font.pixelSize: 13
+                                            font.bold: true
                                             color: theme.accentForeground
                                             horizontalAlignment: Text.AlignHCenter
                                             verticalAlignment: Text.AlignVCenter
                                         }
                                     }
 
-                                    Button {
-                                        visible: backend.totalCount === 0
-                                        text: qsTr("Import .rtsz")
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.openImportPicker()
-                                    }
-
-                                    Button {
-                                        visible: backend.totalCount > 0
-                                        text: qsTr("Reset filters")
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.clearFilters()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Hairline divider.
-                Rectangle {
-                    Layout.preferredWidth: 1
-                    Layout.fillHeight: true
-                    color: win.borderColor
-                }
-
-                // Right detail inspector pane.
-                Rectangle {
-                    Layout.preferredWidth: 320
-                    Layout.fillHeight: true
-                    color: win.panelColor
-
-                    Item {
-                        anchors.fill: parent
-                        anchors.margins: 20
-
-                        Label {
-                            anchors.centerIn: parent
-                            visible: !win.hasSelection
-                            text: qsTr("Select a connection")
-                            color: win.mutedColor
-                        }
-
-                        Flickable {
-                            anchors.fill: parent
-                            visible: win.hasSelection
-                            contentHeight: detailCol.implicitHeight
-                            clip: true
-                            boundsBehavior: Flickable.StopAtBounds
-
-                            ColumnLayout {
-                                id: detailCol
-                                width: parent.width
-                                spacing: 14
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-
-                                    ProtocolBadge {
-                                        protocol: win.selected.protocol || "ssh"
-                                    }
-
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: win.selected.group || qsTr("Ungrouped")
-                                        font.pixelSize: 11
-                                        color: win.mutedColor
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Button {
-                                        text: win.selected.favorite ? "★" : "☆"
-                                        flat: true
-                                        Layout.preferredWidth: 34
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.toggleFavorite(win.selected.id)
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 4
-
-                                    Label {
-                                        objectName: "detailName"
-                                        Layout.fillWidth: true
-                                        text: win.selected.name || ""
-                                        font.pixelSize: 22
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                    }
-
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: win.selected.displayTarget || ""
-                                        font.pixelSize: 12
-                                        color: win.mutedColor
-                                        wrapMode: Text.WrapAnywhere
-                                    }
-                                }
-
-                                Button {
-                                    id: connectBtn
-                                    objectName: "connectButton"
-                                    Layout.fillWidth: true
-                                    text: qsTr("Connect")
-                                    highlighted: true
-                                    Material.roundedScale: theme.radius
-                                    focusPolicy: Qt.NoFocus
-                                    onClicked: backend.connectSelected()
-                                    contentItem: Label {
-                                        text: connectBtn.text
-                                        font.pixelSize: 13
-                                        font.bold: true
-                                        color: theme.accentForeground
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                }
-
-                                // Quick actions.
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 4
-
-                                    Button {
-                                        text: qsTr("Edit")
-                                        flat: true
-                                        implicitHeight: 30
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        font.pixelSize: 12
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: connectionDialog.openEdit(win.selected)
-                                    }
-                                    Button {
-                                        text: qsTr("Check")
-                                        flat: true
-                                        implicitHeight: 30
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        font.pixelSize: 12
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.probeSelected()
-                                    }
-                                    Button {
-                                        text: qsTr("Copy")
-                                        flat: true
-                                        implicitHeight: 30
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        font.pixelSize: 12
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.copyTarget(win.selected.id)
-                                    }
-                                    Button {
-                                        text: qsTr("Duplicate")
-                                        flat: true
-                                        implicitHeight: 30
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        font.pixelSize: 12
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: backend.duplicateConnection(win.selected.id)
-                                    }
-                                    Button {
-                                        text: qsTr("Delete")
-                                        flat: true
-                                        implicitHeight: 30
-                                        leftPadding: 10
-                                        rightPadding: 10
-                                        font.pixelSize: 12
-                                        Material.roundedScale: theme.radius
-                                        focusPolicy: Qt.NoFocus
-                                        onClicked: deleteDialog.openFor(win.selected)
-                                    }
-                                }
-
-                                // Security warning banners.
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    implicitHeight: warnLabel.implicitHeight + 16
-                                    radius: Math.min(4, theme.radius)
-                                    visible: !!win.selected.ignoreCert
-                                        || (win.selected.protocol === "web" && (win.selected.displayTarget || "").startsWith("http://"))
-                                    color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.14)
-                                    border.width: 1
-                                    border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.45)
-
-                                    Label {
-                                        id: warnLabel
-                                        anchors.fill: parent
-                                        anchors.margins: 8
-                                        wrapMode: Text.Wrap
-                                        font.pixelSize: 11
-                                        color: win.warnColor
-                                        text: win.selected.ignoreCert
-                                            ? qsTr("Certificate verification is disabled for this host.")
-                                            : qsTr("Unencrypted HTTP connection.")
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 1
-                                    color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
-                                }
-
-                                // Details grid.
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    columns: 2
-                                    columnSpacing: 12
-                                    rowSpacing: 8
-
-                                    Label { text: qsTr("Status"); font.pixelSize: 11; color: win.mutedColor }
                                     RowLayout {
+                                        Layout.fillWidth: true
                                         spacing: 6
-                                        Rectangle {
-                                            Layout.preferredWidth: 8
-                                            Layout.preferredHeight: 8
-                                            radius: 4
-                                            color: win.probeColor(win.selected.probeState || "unknown")
+                                        Button {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            flat: true
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: backend.duplicateCredential(win.selectedCred.id)
+                                            contentItem: Label { text: qsTr("Duplicate"); font.pixelSize: 12; color: theme.foreground; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                        }
+                                        Button {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            flat: true
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: deleteDialog.openForCredential(win.selectedCred)
+                                            contentItem: Label { text: qsTr("Delete"); font.pixelSize: 12; color: win.dangerColor; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: credMeta.implicitHeight + 22
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
+
+                                        GridLayout {
+                                            id: credMeta
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            columns: 2
+                                            columnSpacing: 12
+                                            rowSpacing: 8
+
+                                            Label { visible: !!(win.selectedCred.username); text: qsTr("Username"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.username); Layout.fillWidth: true; text: win.selectedCred.username || ""; font.pixelSize: 12 }
+
+                                            Label { visible: !!(win.selectedCred.domain); text: qsTr("Domain"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.domain); Layout.fillWidth: true; text: win.selectedCred.domain || ""; font.pixelSize: 12 }
+
+                                            Label { visible: !!(win.selectedCred.keyFile); text: qsTr("SSH key"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { visible: !!(win.selectedCred.keyFile); Layout.fillWidth: true; text: win.selectedCred.keyFile || ""; font.pixelSize: 12; wrapMode: Text.WrapAnywhere }
+
+                                            Label { text: qsTr("Secret"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                font.pixelSize: 12
+                                                text: win.selectedCred.hasKeyringPassword
+                                                    ? qsTr("Stored in OS keyring")
+                                                    : qsTr("Not stored")
+                                            }
+                                        }
+                                    }
+
+                                    // Used by section.
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Label {
+                                            text: qsTr("USED BY")
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            font.letterSpacing: 0.8
+                                            color: win.mutedColor
+                                        }
+
+                                        Label {
+                                            visible: (!credDetailCol.usage.hosts || credDetailCol.usage.hosts.length === 0)
+                                                && (!credDetailCol.usage.groups || credDetailCol.usage.groups.length === 0)
+                                                && !credDetailCol.usage.isWorkspaceDefault
+                                            text: qsTr("Not assigned to any host or group yet.")
+                                            font.pixelSize: 12
+                                            color: win.mutedColor
+                                            wrapMode: Text.Wrap
+                                        }
+
+                                        Repeater {
+                                            model: credDetailCol.usage.groups || []
+                                            delegate: Rectangle {
+                                                required property string modelData
+                                                Layout.fillWidth: true
+                                                implicitHeight: 30
+                                                radius: Math.min(4, theme.radius)
+                                                color: win.subtleBg
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 10
+                                                    spacing: 6
+                                                    IconGlyph { name: "folder"; size: 12; color: theme.accent }
+                                                    Label { Layout.fillWidth: true; text: modelData; font.pixelSize: 12; elide: Text.ElideRight }
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: backend.setGroupFilter(modelData)
+                                                }
+                                            }
+                                        }
+
+                                        Repeater {
+                                            model: credDetailCol.usage.hosts || []
+                                            delegate: Rectangle {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                implicitHeight: 32
+                                                radius: Math.min(4, theme.radius)
+                                                color: win.subtleBg
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 10
+                                                    anchors.rightMargin: 10
+                                                    spacing: 8
+                                                    ProtocolBadge { protocol: modelData.protocol; compact: true }
+                                                    Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; elide: Text.ElideRight }
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: backend.jumpToHost(modelData.id)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        visible: !!(win.selectedCred.notes)
+                                        spacing: 4
+                                        Label {
+                                            text: qsTr("NOTES")
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            font.letterSpacing: 0.8
+                                            color: win.mutedColor
                                         }
                                         Label {
-                                            text: win.probeLabel(win.selected)
+                                            Layout.fillWidth: true
+                                            text: win.selectedCred.notes || ""
                                             font.pixelSize: 12
+                                            wrapMode: Text.Wrap
                                         }
                                     }
-
-                                    Label { text: qsTr("Host"); font.pixelSize: 11; color: win.mutedColor }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: win.selected.host || ""
-                                        font.pixelSize: 12
-                                        wrapMode: Text.WrapAnywhere
-                                    }
-
-                                    Label { text: qsTr("Port"); font.pixelSize: 11; color: win.mutedColor }
-                                    Label {
-                                        text: String(win.selected.port || "")
-                                        font.pixelSize: 12
-                                    }
-
-                                    Label {
-                                        visible: !!(win.selected.username)
-                                        text: qsTr("Username")
-                                        font.pixelSize: 11
-                                        color: win.mutedColor
-                                    }
-                                    Label {
-                                        visible: !!(win.selected.username)
-                                        Layout.fillWidth: true
-                                        text: win.selected.username || ""
-                                        font.pixelSize: 12
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Label {
-                                        visible: !!(win.selected.domain)
-                                        text: qsTr("Domain")
-                                        font.pixelSize: 11
-                                        color: win.mutedColor
-                                    }
-                                    Label {
-                                        visible: !!(win.selected.domain)
-                                        Layout.fillWidth: true
-                                        text: win.selected.domain || ""
-                                        font.pixelSize: 12
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Label { text: qsTr("Auth"); font.pixelSize: 11; color: win.mutedColor }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                        text: win.selected.hasKeyringPassword
-                                            ? qsTr("System keyring")
-                                            : (win.selected.keyFile ? qsTr("SSH key") : qsTr("Prompt on connect"))
-                                    }
-
-                                    Label { text: qsTr("Last used"); font.pixelSize: 11; color: win.mutedColor }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        font.pixelSize: 12
-                                        text: win.formatLastConnected(win.selected.lastConnected)
-                                        wrapMode: Text.Wrap
-                                    }
                                 }
-
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 1
-                                    visible: !!(win.selected.notes)
-                                    color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: !!(win.selected.notes)
-                                    spacing: 4
-
-                                    Label {
-                                        text: qsTr("Notes")
-                                        font.pixelSize: 11
-                                        color: win.mutedColor
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: win.selected.notes || ""
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-
-                                Item { Layout.fillHeight: true }
                             }
                         }
                     }
@@ -975,13 +1969,7 @@ ApplicationWindow {
                 Layout.preferredHeight: 30
                 color: win.sidebarColor
 
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 1
-                    color: win.borderColor
-                }
+                Rectangle { anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: win.borderColor }
 
                 RowLayout {
                     anchors.fill: parent
@@ -999,7 +1987,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: qsTr("? Shortcuts · / Search · N New · Return Connect")
+                        text: qsTr("V Credentials · / Search · N New · ↵ Connect · ? Shortcuts")
                         font.pixelSize: 11
                         color: win.mutedColor
                     }
@@ -1008,9 +1996,215 @@ ApplicationWindow {
         }
     }
 
-    ConnectionDialog {
-        id: connectionDialog
+    // Workspace Switcher popup.
+    Popup {
+        id: workspacePopup
+        objectName: "workspacePopup"
+        x: 12
+        y: 62
+        width: 268
+        modal: true
+        focus: true
+        padding: 10
+        background: Rectangle {
+            color: theme.background
+            border.color: win.borderColor
+            border.width: 1
+            radius: Math.min(6, theme.radius)
+        }
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 4
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.leftMargin: 8
+                Layout.topMargin: 2
+                text: qsTr("WORKSPACES")
+                font.pixelSize: 10
+                font.bold: true
+                font.letterSpacing: 0.9
+                color: win.mutedColor
+            }
+
+            Repeater {
+                model: backend.workspaces
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    implicitHeight: 40
+                    radius: Math.min(4, theme.radius)
+                    color: modelData.isActive ? theme.colors.selection : (wpMouse.containsMouse ? win.subtleBg : "transparent")
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 10
+
+                        Rectangle {
+                            Layout.preferredWidth: 9
+                            Layout.preferredHeight: 9
+                            radius: 4.5
+                            color: win.wsColorHex(modelData.color)
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; font.bold: modelData.isActive; elide: Text.ElideRight }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("%1 hosts · %2 creds").arg(modelData.hostCount).arg(modelData.credentialCount)
+                                font.pixelSize: 10
+                                color: win.mutedColor
+                            }
+                        }
+                        IconGlyph {
+                            visible: !!modelData.isActive
+                            name: "check"
+size: 13
+                            color: theme.accent
+                        }
+                    }
+
+                    MouseArea {
+                        id: wpMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            backend.switchWorkspace(modelData.id)
+                            workspacePopup.close()
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.borderColor }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
+                    workspaceDialog.openNew()
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "plus"; size: 13; color: theme.accent }
+                    Label { Layout.fillWidth: true; text: qsTr("New workspace"); font.pixelSize: 12; color: theme.foreground }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
+                    workspaceDialog.openEdit(backend.activeWorkspace)
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "edit"; size: 13; color: theme.foreground }
+                    Label { Layout.fillWidth: true; text: qsTr("Edit active workspace"); font.pixelSize: 12; color: theme.foreground }
+                }
+            }
+        }
     }
+
+    // Group default credential dialog.
+    Dialog {
+        id: groupCredDialog
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        padding: 20
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: win.borderColor
+            border.width: 1
+            radius: theme.radius
+        }
+        title: qsTr("Group default credential")
+
+        property string groupPath: ""
+        property string chosenCredId: ""
+
+        function openFor(path, currentCredId) {
+            groupPath = path
+            chosenCredId = currentCredId || ""
+            let idx = 0
+            for (let i = 0; i < backend.allCredentials.length; ++i) {
+                if (backend.allCredentials[i].id === chosenCredId) {
+                    idx = i + 1
+                    break
+                }
+            }
+            gcBox.currentIndex = idx
+            open()
+        }
+
+        contentItem: ColumnLayout {
+            implicitWidth: 380
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: win.mutedColor
+                text: qsTr("Hosts in \"%1\" using Inherit mode will resolve this credential automatically.").arg(groupCredDialog.groupPath)
+            }
+
+            ComboBox {
+                id: gcBox
+                Layout.fillWidth: true
+                Material.roundedScale: theme.radius
+                textRole: "label"
+                valueRole: "id"
+                model: {
+                    const items = [{ id: "", label: qsTr("None (inherit from parent / workspace)") }]
+                    for (let i = 0; i < backend.allCredentials.length; ++i) {
+                        const c = backend.allCredentials[i]
+                        items.push({ id: c.id, label: c.name + " (" + c.summary + ")" })
+                    }
+                    return items
+                }
+                onActivated: groupCredDialog.chosenCredId = currentValue
+            }
+        }
+
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Item { Layout.fillWidth: true }
+            Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; onClicked: groupCredDialog.close() }
+            Button {
+                id: gcSaveBtn
+                text: qsTr("Save")
+                highlighted: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    backend.setGroupDefaultCredential(groupCredDialog.groupPath, groupCredDialog.chosenCredId)
+                    groupCredDialog.close()
+                }
+                contentItem: Label { text: gcSaveBtn.text; font.pixelSize: 13; font.bold: true; color: theme.accentForeground; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            }
+        }
+    }
+
+    ConnectionDialog { id: connectionDialog }
+    CredentialDialog { id: credentialDialog }
+    WorkspaceDialog { id: workspaceDialog }
+    ImportExportDialog { id: importExportPopup }
 
     Dialog {
         id: deleteDialog
@@ -1024,19 +2218,31 @@ ApplicationWindow {
             border.width: 1
             radius: theme.radius
         }
-        title: qsTr("Delete connection")
+        title: isCredential ? qsTr("Delete credential") : qsTr("Delete host")
 
+        property bool isCredential: false
         property string targetId: ""
         property string targetName: ""
+        property int usageCount: 0
 
-        function openFor(conn) {
+        function openForHost(conn) {
+            isCredential = false
             targetId = conn.id || ""
             targetName = conn.name || ""
+            usageCount = 0
+            open()
+        }
+
+        function openForCredential(cred) {
+            isCredential = true
+            targetId = cred.id || ""
+            targetName = cred.name || ""
+            usageCount = cred.usageCount || 0
             open()
         }
 
         contentItem: Item {
-            implicitWidth: 340
+            implicitWidth: 360
             implicitHeight: deleteMsg.implicitHeight
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
@@ -1045,7 +2251,11 @@ ApplicationWindow {
                 id: deleteMsg
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: qsTr("Remove \"%1\" from Reach? You can undo with Ctrl+Z.").arg(deleteDialog.targetName)
+                text: deleteDialog.isCredential
+                    ? (deleteDialog.usageCount > 0
+                       ? qsTr("Remove \"%1\"? %2 hosts or groups currently reference it.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
+                       : qsTr("Remove credential \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
+                    : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName)
             }
         }
 
@@ -1055,24 +2265,23 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
 
             Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Cancel")
-                flat: true
-                Material.roundedScale: theme.radius
-                onClicked: deleteDialog.close()
-            }
+            Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; onClicked: deleteDialog.close() }
             Button {
                 id: confirmDeleteBtn
                 text: qsTr("Delete")
                 highlighted: true
                 Material.roundedScale: theme.radius
                 onClicked: {
-                    backend.deleteConnection(deleteDialog.targetId)
+                    if (deleteDialog.isCredential)
+                        backend.deleteCredential(deleteDialog.targetId)
+                    else
+                        backend.deleteConnection(deleteDialog.targetId)
                     deleteDialog.close()
                 }
                 contentItem: Label {
                     text: confirmDeleteBtn.text
-                    font: confirmDeleteBtn.font
+                    font.pixelSize: 13
+                    font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -1081,7 +2290,5 @@ ApplicationWindow {
         }
     }
 
-    ShortcutOverlay {
-        id: help
-    }
+    ShortcutOverlay { id: help }
 }

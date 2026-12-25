@@ -29,24 +29,24 @@ Popup {
             font.bold: true
         }
 
-        GridLayout {
-            columns: 2
-            columnSpacing: 28
-            rowSpacing: 7
+        ColumnLayout {
+            spacing: 7
 
             Repeater {
                 model: [
                     { keys: "Return / Space", action: qsTr("Connect to selected host") },
                     { keys: "↑ / ↓  or  J / K", action: qsTr("Move selection") },
-                    { keys: "/  or  Ctrl+F", action: qsTr("Search connections") },
-                    { keys: "N  or  Ctrl+N", action: qsTr("New connection") },
-                    { keys: "E  or  Ctrl+E", action: qsTr("Edit selected connection") },
-                    { keys: "I  or  Ctrl+I", action: qsTr("Import .rtsz or .json") },
+                    { keys: "V", action: qsTr("Switch Hosts / Credentials") },
+                    { keys: "/  or  Ctrl+F", action: qsTr("Search current view") },
+                    { keys: "N  or  Ctrl+N", action: qsTr("New host or credential") },
+                    { keys: "E  or  Ctrl+E", action: qsTr("Edit selected item") },
+                    { keys: "I  or  Ctrl+I", action: qsTr("Import (JSON, SSH config, .rtsz)") },
+                    { keys: "Ctrl+Shift+E", action: qsTr("Export (JSON or SSH config)") },
                     { keys: "P / Shift+P", action: qsTr("Check selected / visible hosts") },
                     { keys: "F", action: qsTr("Toggle favorite") },
                     { keys: "C", action: qsTr("Copy target or SSH command") },
-                    { keys: "D", action: qsTr("Duplicate connection") },
-                    { keys: "Delete", action: qsTr("Delete connection") },
+                    { keys: "D", action: qsTr("Duplicate selected item") },
+                    { keys: "Delete", action: qsTr("Delete selected item") },
                     { keys: "1 – 6", action: qsTr("Filter by protocol") },
                     { keys: "Ctrl+Z / Ctrl+Shift+Z", action: qsTr("Undo / Redo") },
                     { keys: "?  or  F1", action: qsTr("Show or hide the shortcuts") },
@@ -55,12 +55,11 @@ Popup {
                 ]
                 delegate: RowLayout {
                     required property var modelData
-                    Layout.columnSpan: 2
                     Layout.fillWidth: true
                     spacing: 20
 
                     Label {
-                        Layout.preferredWidth: 160
+                        Layout.preferredWidth: 168
                         text: modelData.keys
                         color: theme.accent
                         font.bold: true

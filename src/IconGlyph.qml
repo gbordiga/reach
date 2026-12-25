@@ -1,0 +1,105 @@
+import QtQuick
+
+// Minimal Lucide-inspired 24x24 stroke icons rendered via Qt's SVG engine so they
+// stay razor sharp at any DPI and tint live with the active Omarchy theme.
+Item {
+    id: icon
+    property string name: ""
+    property color color: theme.foreground
+    property real strokeWidth: 2.0
+    property int size: 16
+
+    implicitWidth: size
+    implicitHeight: size
+
+    readonly property string body: {
+        switch (name) {
+        case "layers":
+            return "<polygon points='12 2 2 7 12 12 22 7 12 2'/><polyline points='2 17 12 22 22 17'/><polyline points='2 12 12 17 22 12'/>"
+        case "grid":
+            return "<rect x='3' y='3' width='7' height='7' rx='1'/><rect x='14' y='3' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/><rect x='3' y='14' width='7' height='7' rx='1'/>"
+        case "star":
+            return "<polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/>"
+        case "star-filled":
+            return "<polygon fill='COLOR' points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/>"
+        case "clock":
+            return "<circle cx='12' cy='12' r='9'/><polyline points='12 7 12 12 15 15'/>"
+        case "key":
+            return "<circle cx='7.5' cy='15.5' r='4.5'/><path d='m21 2-9.6 9.6'/><path d='m15.5 7.5 3 3L21 8l-3-3'/>"
+        case "lock":
+            return "<rect x='4' y='11' width='16' height='10' rx='2'/><path d='M8 11V7a4 4 0 0 1 8 0v4'/>"
+        case "folder":
+            return "<path d='M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'/>"
+        case "chevron-right":
+            return "<polyline points='9 18 15 12 9 6'/>"
+        case "chevron-down":
+            return "<polyline points='6 9 12 15 18 9'/>"
+        case "plus":
+            return "<line x1='12' y1='5' x2='12' y2='19'/><line x1='5' y1='12' x2='19' y2='12'/>"
+        case "search":
+            return "<circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.65' y2='16.65'/>"
+        case "play":
+            return "<polygon fill='COLOR' points='6 4 20 12 6 20 6 4'/>"
+        case "edit":
+            return "<path d='M12 20h9'/><path d='M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'/>"
+        case "activity":
+            return "<polyline points='22 12 18 12 15 21 9 3 6 12 2 12'/>"
+        case "copy":
+            return "<rect x='9' y='9' width='11' height='11' rx='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/>"
+        case "duplicate":
+            return "<rect x='8' y='8' width='12' height='12' rx='2'/><path d='M4 16V5a1 1 0 0 1 1-1h11'/>"
+        case "trash":
+            return "<polyline points='3 6 5 6 21 6'/><path d='M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6'/><path d='M10 11v6'/><path d='M14 11v6'/><path d='M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2'/>"
+        case "download":
+            return "<path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='7 10 12 15 17 10'/><line x1='12' y1='15' x2='12' y2='3'/>"
+        case "upload":
+            return "<path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='17 8 12 3 7 8'/><line x1='12' y1='3' x2='12' y2='15'/>"
+        case "alert":
+            return "<path d='M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'/><line x1='12' y1='9' x2='12' y2='13'/><line x1='12' y1='17' x2='12.01' y2='17'/>"
+        case "check":
+            return "<polyline points='20 6 9 17 4 12'/>"
+        case "x":
+            return "<line x1='18' y1='6' x2='6' y2='18'/><line x1='6' y1='6' x2='18' y2='18'/>"
+        case "help":
+            return "<circle cx='12' cy='12' r='9'/><path d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/><line x1='12' y1='17' x2='12.01' y2='17'/>"
+        case "server":
+            return "<rect x='2' y='3' width='20' height='7' rx='2'/><rect x='2' y='14' width='20' height='7' rx='2'/><line x1='6' y1='6.5' x2='6.01' y2='6.5'/><line x1='6' y1='17.5' x2='6.01' y2='17.5'/>"
+        case "more":
+            return "<circle cx='12' cy='12' r='1.2' fill='COLOR'/><circle cx='19' cy='12' r='1.2' fill='COLOR'/><circle cx='5' cy='12' r='1.2' fill='COLOR'/>"
+        case "user":
+            return "<circle cx='12' cy='8' r='4'/><path d='M4 20a8 8 0 0 1 16 0'/>"
+        case "link":
+            return "<path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/><path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/>"
+        case "file":
+            return "<path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/><polyline points='14 2 14 8 20 8'/>"
+        default:
+            return ""
+        }
+    }
+
+    Image {
+        anchors.fill: parent
+        sourceSize.width: Math.max(16, icon.size * 2)
+        sourceSize.height: Math.max(16, icon.size * 2)
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        source: {
+            if (icon.body === "")
+                return ""
+            // SVG rejects Qt's 8-digit #AARRGGBB format; emit #RRGGBB plus opacity.
+            const c = icon.color
+            function hex2(v) {
+                const n = Math.max(0, Math.min(255, Math.round(v * 255)))
+                return (n < 16 ? "0" : "") + n.toString(16)
+            }
+            const rgb = "#" + hex2(c.r) + hex2(c.g) + hex2(c.b)
+            const op = c.a < 0.999 ? c.a.toFixed(2) : "1"
+            const shapes = icon.body.replace(/COLOR/g, rgb)
+            const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='"
+                + rgb + "' stroke-opacity='" + op + "' fill-opacity='" + op
+                + "' stroke-width='" + icon.strokeWidth + "' stroke-linecap='round' stroke-linejoin='round'>"
+                + shapes + "</svg>"
+            return "data:image/svg+xml;utf8," + encodeURIComponent(svg)
+        }
+    }
+}

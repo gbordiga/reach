@@ -1,8 +1,12 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="IconGlyph.qml">IconGlyph.qml</file>
         <file alias="ProtocolBadge.qml">ProtocolBadge.qml</file>
         <file alias="ConnectionDialog.qml">ConnectionDialog.qml</file>
+        <file alias="CredentialDialog.qml">CredentialDialog.qml</file>
+        <file alias="WorkspaceDialog.qml">WorkspaceDialog.qml</file>
+        <file alias="ImportExportDialog.qml">ImportExportDialog.qml</file>
         <file alias="ShortcutOverlay.qml">ShortcutOverlay.qml</file>
         <file alias="reach.svg">../share/reach.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

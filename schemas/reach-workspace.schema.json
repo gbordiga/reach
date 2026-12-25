@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/gbordiga/reach/master/schemas/reach-workspace.schema.json",
+  "title": "Reach Workspace",
+  "description": "Portable, secret-free remote access workspace format (hosts, groups, and centralized credential references).",
+  "type": "object",
+  "required": ["schema", "workspace", "credentials", "groups", "hosts"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "reach.workspace/v2" },
+    "workspace": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "color": {
+          "type": "string",
+          "enum": ["blue", "green", "orange", "red", "cyan", "magenta"]
+        },
+        "defaultCredentialId": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    },
+    "credentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": ["password", "ssh-key", "user"]
+          },
+          "username": { "type": "string" },
+          "domain": { "type": "string" },
+          "keyFile": { "type": "string" },
+          "hasKeyringPassword": { "type": "boolean" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "defaultCredentialId": { "type": "string" }
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "protocol", "host"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "protocol": {
+            "type": "string",
+            "enum": ["ssh", "rdp", "vnc", "web", "vmware"]
+          },
+          "group": { "type": "string" },
+          "host": { "type": "string", "minLength": 1 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "credentialMode": {
+            "type": "string",
+            "enum": ["inherit", "linked", "custom", "none"]
+          },
+          "credentialId": { "type": "string" },
+          "username": { "type": "string" },
+          "domain": { "type": "string" },
+          "keyFile": { "type": "string" },
+          "extraArgs": { "type": "string" },
+          "useTls": { "type": "boolean" },
+          "ignoreCert": { "type": "boolean" },
+          "fullscreen": { "type": "boolean" },
+          "audio": { "type": "boolean" },
+          "dynamicRes": { "type": "boolean" },
+          "favorite": { "type": "boolean" },
+          "hasKeyringPassword": { "type": "boolean" },
+          "notes": { "type": "string" },
+          "lastConnected": { "type": "string" }
+        }
+      }
+    }
+  }
+}
