@@ -493,7 +493,7 @@ Host app-internal
 
         auto [verCode, verOut] = run({"--version"});
         QCOMPARE(verCode, 0);
-        QVERIFY(verOut.contains("0.2.0"));
+        QVERIFY(verOut.contains("0.2.1"));
 
         auto [credCode, credOut] = run({"credentials", "add", "--config", cfg, "--name", "Ops Key",
                                         "--kind", "ssh-key", "--user", "ops", "--key", "~/.ssh/id_ed25519", "--json"});

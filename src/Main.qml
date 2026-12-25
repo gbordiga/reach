@@ -2014,7 +2014,7 @@ size: 13
         }
 
         ColumnLayout {
-            width: parent.width
+            width: workspacePopup.availableWidth
             spacing: 4
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
@@ -2064,7 +2064,7 @@ size: 13
                         IconGlyph {
                             visible: !!modelData.isActive
                             name: "check"
-size: 13
+                            size: 13
                             color: theme.accent
                         }
                     }
@@ -2112,6 +2112,23 @@ size: 13
                     spacing: 8
                     IconGlyph { name: "edit"; size: 13; color: theme.foreground }
                     Label { Layout.fillWidth: true; text: qsTr("Edit active workspace"); font.pixelSize: 12; color: theme.foreground }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                visible: backend.workspaces.length > 1
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
+                    deleteDialog.openForWorkspace(backend.activeWorkspace)
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
+                    Label { Layout.fillWidth: true; text: qsTr("Delete active workspace"); font.pixelSize: 12; color: win.dangerColor }
                 }
             }
         }
@@ -2218,15 +2235,17 @@ size: 13
             border.width: 1
             radius: theme.radius
         }
-        title: isCredential ? qsTr("Delete credential") : qsTr("Delete host")
+        title: deleteKind === "workspace"
+            ? qsTr("Delete workspace")
+            : (deleteKind === "credential" ? qsTr("Delete credential") : qsTr("Delete host"))
 
-        property bool isCredential: false
+        property string deleteKind: "host"
         property string targetId: ""
         property string targetName: ""
         property int usageCount: 0
 
         function openForHost(conn) {
-            isCredential = false
+            deleteKind = "host"
             targetId = conn.id || ""
             targetName = conn.name || ""
             usageCount = 0
@@ -2234,10 +2253,18 @@ size: 13
         }
 
         function openForCredential(cred) {
-            isCredential = true
+            deleteKind = "credential"
             targetId = cred.id || ""
             targetName = cred.name || ""
             usageCount = cred.usageCount || 0
+            open()
+        }
+
+        function openForWorkspace(ws) {
+            deleteKind = "workspace"
+            targetId = ws.id || ""
+            targetName = ws.name || ""
+            usageCount = ws.hostCount || 0
             open()
         }
 
@@ -2251,11 +2278,13 @@ size: 13
                 id: deleteMsg
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: deleteDialog.isCredential
-                    ? (deleteDialog.usageCount > 0
-                       ? qsTr("Remove \"%1\"? %2 hosts or groups currently reference it.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
-                       : qsTr("Remove credential \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
-                    : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName)
+                text: deleteDialog.deleteKind === "workspace"
+                    ? qsTr("Permanently delete workspace \"%1\" and its %2 host entries? This cannot be undone.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
+                    : (deleteDialog.deleteKind === "credential"
+                       ? (deleteDialog.usageCount > 0
+                          ? qsTr("Remove \"%1\"? %2 hosts or groups currently reference it.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
+                          : qsTr("Remove credential \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
+                       : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
             }
         }
 
@@ -2272,7 +2301,9 @@ size: 13
                 highlighted: true
                 Material.roundedScale: theme.radius
                 onClicked: {
-                    if (deleteDialog.isCredential)
+                    if (deleteDialog.deleteKind === "workspace")
+                        backend.deleteWorkspace(deleteDialog.targetId)
+                    else if (deleteDialog.deleteKind === "credential")
                         backend.deleteCredential(deleteDialog.targetId)
                     else
                         backend.deleteConnection(deleteDialog.targetId)
