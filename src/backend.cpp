@@ -104,8 +104,10 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         });
     }
 
-    if (m_translator)
+    if (m_translator) {
         connect(m_translator, &Translator::changed, this, &Backend::refreshStatusText);
+        connect(m_translator, &Translator::changed, this, &Backend::rebuildView);
+    }
 
     rebuildWorkspacesList();
     rebuildCredentialsView();
@@ -253,6 +255,27 @@ void Backend::loadDemoData() {
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    emit columnWidthsChanged();
+}
+
+int Backend::sidebarWidth() const {
+    return currentWorkspace().meta.sidebarWidth;
+}
+
+int Backend::inspectorWidth() const {
+    return currentWorkspace().meta.inspectorWidth;
+}
+
+void Backend::setColumnWidths(int sidebarWidth, int inspectorWidth) {
+    WorkspaceMeta &meta = currentWorkspace().meta;
+    const int sw = WorkspaceMeta::clampSidebarWidth(sidebarWidth);
+    const int iw = WorkspaceMeta::clampInspectorWidth(inspectorWidth);
+    if (meta.sidebarWidth == sw && meta.inspectorWidth == iw)
+        return;
+    meta.sidebarWidth = sw;
+    meta.inspectorWidth = iw;
+    save();
+    emit columnWidthsChanged();
 }
 
 QVariantMap Backend::activeWorkspace() const {
@@ -514,13 +537,28 @@ void Backend::rebuildView() {
             if (a.lastConnected != b.lastConnected)
                 return a.lastConnected > b.lastConnected;
         } else if (m_sortMode == QStringLiteral("protocol")) {
-            if (a.protocol != b.protocol)
-                return a.protocol < b.protocol;
+            static const QStringList order = Connection::protocols();
+            const qsizetype ia = order.indexOf(a.protocol);
+            const qsizetype ib = order.indexOf(b.protocol);
+            if (ia != ib)
+                return ia < ib;
         } else if (m_sortMode == QStringLiteral("group")) {
-            if (a.group != b.group)
-                return a.group.compare(b.group, Qt::CaseInsensitive) < 0;
+            if (a.group.isEmpty() != b.group.isEmpty())
+                return !a.group.isEmpty();
+            if (a.group != b.group) {
+                const QStringList pa = a.group.split(QStringLiteral(" / "));
+                const QStringList pb = b.group.split(QStringLiteral(" / "));
+                const qsizetype n = qMin(pa.size(), pb.size());
+                for (qsizetype i = 0; i < n; ++i) {
+                    const int cmp = pa[i].compare(pb[i], Qt::CaseInsensitive);
+                    if (cmp != 0)
+                        return cmp < 0;
+                }
+                if (pa.size() != pb.size())
+                    return pa.size() < pb.size();
+            }
         }
-        if (a.favorite != b.favorite && m_sortMode == QStringLiteral("name"))
+        if (a.favorite != b.favorite && (m_sortMode == QStringLiteral("name") || m_sortMode == QStringLiteral("group") || m_sortMode == QStringLiteral("protocol")))
             return a.favorite && !b.favorite;
         const int cmp = a.name.compare(b.name, Qt::CaseInsensitive);
         return cmp != 0 ? cmp < 0 : a.id < b.id;
@@ -533,6 +571,68 @@ void Backend::rebuildView() {
         m_filteredHosts.append(hostToUiMap(c));
         if (c.id == m_selectedId)
             selectedVisible = true;
+    }
+
+    // Build flat or accordion-grouped rows for the list view.
+    m_hostRows.clear();
+    const bool groupByProto = (m_sortMode == QStringLiteral("protocol"));
+    const bool groupByFolder = (m_sortMode == QStringLiteral("group"));
+    if (!groupByProto && !groupByFolder) {
+        for (const QVariant &v : m_filteredHosts) {
+            QVariantMap m = v.toMap();
+            m.insert(QStringLiteral("rowType"), QStringLiteral("host"));
+            m_hostRows.append(m);
+        }
+    } else {
+        auto protoLabel = [](const QString &p) -> QString {
+            if (p == QStringLiteral("ssh")) return QStringLiteral("SSH");
+            if (p == QStringLiteral("rdp")) return QStringLiteral("RDP");
+            if (p == QStringLiteral("vnc")) return QStringLiteral("VNC");
+            if (p == QStringLiteral("web")) return QStringLiteral("Web");
+            if (p == QStringLiteral("vmware")) return QStringLiteral("VMware");
+            return p.toUpper();
+        };
+
+        QHash<QString, int> counts;
+        QHash<QString, int> onlineCounts;
+        for (int i = 0; i < filtered.size(); ++i) {
+            const Connection &c = filtered[i];
+            const QString key = groupByProto
+                ? (QStringLiteral("proto:") + c.protocol)
+                : (QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
+            counts[key] = counts.value(key) + 1;
+            if (m_probes.value(c.id).state == ProbeState::Online)
+                onlineCounts[key] = onlineCounts.value(key) + 1;
+        }
+
+        QString lastKey;
+        for (int i = 0; i < filtered.size(); ++i) {
+            const Connection &c = filtered[i];
+            const QString key = groupByProto
+                ? (QStringLiteral("proto:") + c.protocol)
+                : (QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
+            const bool expanded = !m_collapsedSections.contains(key);
+
+            if (key != lastKey) {
+                lastKey = key;
+                m_hostRows.append(QVariantMap{
+                    {QStringLiteral("rowType"), QStringLiteral("section")},
+                    {QStringLiteral("sectionKey"), key},
+                    {QStringLiteral("sectionKind"), groupByProto ? QStringLiteral("protocol") : QStringLiteral("group")},
+                    {QStringLiteral("label"), groupByProto ? protoLabel(c.protocol) : (c.group.isEmpty() ? tr("Ungrouped") : c.group)},
+                    {QStringLiteral("protocol"), groupByProto ? c.protocol : QString()},
+                    {QStringLiteral("groupPath"), groupByFolder ? c.group : QString()},
+                    {QStringLiteral("count"), counts.value(key)},
+                    {QStringLiteral("onlineCount"), onlineCounts.value(key)},
+                    {QStringLiteral("expanded"), expanded},
+                });
+            }
+            if (expanded) {
+                QVariantMap m = m_filteredHosts[i].toMap();
+                m.insert(QStringLiteral("rowType"), QStringLiteral("host"));
+                m_hostRows.append(m);
+            }
+        }
     }
 
     const QString prevSelected = m_selectedId;
@@ -580,6 +680,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
     m_searchQuery.clear();
     m_selectedId.clear();
     m_selectedCredentialId.clear();
+    m_collapsedSections.clear();
     save();
     saveState();
     emit historyChanged();
@@ -587,6 +688,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    emit columnWidthsChanged();
     setStatus(StatusKind::WorkspaceCreated, false, {trimmed});
     return ws.meta.id;
 }
@@ -648,6 +750,7 @@ bool Backend::deleteWorkspace(const QString &id) {
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    emit columnWidthsChanged();
     setStatus(StatusKind::WorkspaceDeleted, false, {removed.meta.name});
     return true;
 }
@@ -671,12 +774,14 @@ void Backend::switchWorkspace(const QString &id) {
     m_selectedId.clear();
     m_selectedCredentialId.clear();
     m_collapsedGroups.clear();
+    m_collapsedSections.clear();
     saveState();
     emit historyChanged();
     emit filterChanged();
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    emit columnWidthsChanged();
     setStatus(StatusKind::WorkspaceSwitched, false, {currentWorkspace().meta.name});
 }
 
@@ -720,17 +825,20 @@ void Backend::selectRelative(int delta) {
         return;
     }
 
-    if (m_filteredHosts.isEmpty())
-        return;
-    int current = 0;
-    for (int i = 0; i < m_filteredHosts.size(); ++i) {
-        if (m_filteredHosts[i].toMap().value(QStringLiteral("id")).toString() == m_selectedId) {
-            current = i;
-            break;
-        }
+    QStringList visibleIds;
+    visibleIds.reserve(m_hostRows.size());
+    for (const QVariant &row : m_hostRows) {
+        const QVariantMap m = row.toMap();
+        if (m.value(QStringLiteral("rowType")).toString() == QStringLiteral("host"))
+            visibleIds.append(m.value(QStringLiteral("id")).toString());
     }
-    const int next = qBound(0, current + delta, static_cast<int>(m_filteredHosts.size()) - 1);
-    setSelectedId(m_filteredHosts[next].toMap().value(QStringLiteral("id")).toString());
+    if (visibleIds.isEmpty())
+        return;
+    qsizetype current = visibleIds.indexOf(m_selectedId);
+    if (current < 0)
+        current = 0;
+    const qsizetype next = qBound(qsizetype(0), current + delta, visibleIds.size() - 1);
+    setSelectedId(visibleIds.at(next));
 }
 
 void Backend::setSearchQuery(const QString &query) {
@@ -773,6 +881,14 @@ void Backend::toggleGroupExpanded(const QString &groupPath) {
         m_collapsedGroups.remove(groupPath);
     else
         m_collapsedGroups.insert(groupPath);
+    rebuildView();
+}
+
+void Backend::toggleSectionExpanded(const QString &sectionKey) {
+    if (m_collapsedSections.contains(sectionKey))
+        m_collapsedSections.remove(sectionKey);
+    else
+        m_collapsedSections.insert(sectionKey);
     rebuildView();
 }
 
@@ -1333,11 +1449,16 @@ void Backend::jumpToCredential(const QString &id) {
 }
 
 void Backend::jumpToHost(const QString &id) {
-    if (id.isEmpty() || hostIndexById(id) < 0)
+    const int idx = hostIndexById(id);
+    if (idx < 0)
         return;
+    const Connection &c = currentWorkspace().hosts[idx];
+    m_collapsedSections.remove(QStringLiteral("proto:") + c.protocol);
+    m_collapsedSections.remove(QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
     setGroupFilter(QStringLiteral("__all__"));
     setProtocolFilter(QStringLiteral("all"));
     setSearchQuery(QString());
+    rebuildView();
     setSelectedId(id);
     setViewMode(QStringLiteral("hosts"));
 }

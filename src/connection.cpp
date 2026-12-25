@@ -581,14 +581,29 @@ QString WorkspaceMeta::sanitizeSlug(const QString &name) {
     return slug.isEmpty() ? QStringLiteral("workspace") : slug;
 }
 
+int WorkspaceMeta::clampSidebarWidth(int w) {
+    return w > 0 ? qBound(176, w, 380) : 0;
+}
+
+int WorkspaceMeta::clampInspectorWidth(int w) {
+    return w > 0 ? qBound(228, w, 520) : 0;
+}
+
 QJsonObject WorkspaceMeta::toJson() const {
-    return {
+    QJsonObject obj{
         {QStringLiteral("id"), id.isEmpty() ? Connection::newId() : id},
         {QStringLiteral("name"), name.isEmpty() ? QStringLiteral("Default") : name},
         {QStringLiteral("color"), colors().contains(color) ? color : QStringLiteral("blue")},
         {QStringLiteral("defaultCredentialId"), defaultCredentialId},
         {QStringLiteral("notes"), notes},
     };
+    const int sw = clampSidebarWidth(sidebarWidth);
+    const int iw = clampInspectorWidth(inspectorWidth);
+    if (sw > 0)
+        obj.insert(QStringLiteral("sidebarWidth"), sw);
+    if (iw > 0)
+        obj.insert(QStringLiteral("inspectorWidth"), iw);
+    return obj;
 }
 
 WorkspaceMeta WorkspaceMeta::fromJson(const QJsonObject &obj) {
@@ -603,6 +618,8 @@ WorkspaceMeta WorkspaceMeta::fromJson(const QJsonObject &obj) {
     m.color = colors().contains(col) ? col : QStringLiteral("blue");
     m.defaultCredentialId = obj.value(QStringLiteral("defaultCredentialId")).toString().trimmed();
     m.notes = obj.value(QStringLiteral("notes")).toString();
+    m.sidebarWidth = clampSidebarWidth(obj.value(QStringLiteral("sidebarWidth")).toInt(0));
+    m.inspectorWidth = clampInspectorWidth(obj.value(QStringLiteral("inspectorWidth")).toInt(0));
     return m;
 }
 
@@ -613,6 +630,8 @@ QVariantMap WorkspaceMeta::toVariantMap() const {
         {QStringLiteral("color"), color},
         {QStringLiteral("defaultCredentialId"), defaultCredentialId},
         {QStringLiteral("notes"), notes},
+        {QStringLiteral("sidebarWidth"), clampSidebarWidth(sidebarWidth)},
+        {QStringLiteral("inspectorWidth"), clampInspectorWidth(inspectorWidth)},
     };
 }
 

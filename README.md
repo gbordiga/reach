@@ -19,7 +19,8 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, Web consoles, and VMware/hyperv
   - **RDP** via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`) with `/cert:tofu`, `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, and keyring passwords piped over an anonymous stdin pipe (`/from-stdin:force`)
   - **VNC** via `vncviewer` / `xtigervncviewer` / `gvncviewer` / `remmina`
   - **Web** and **VMware** (`/ui/`) via `omarchy-launch-webapp` (fallback browser / `xdg-open`)
-- **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges. No background polling.
+- **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
+- **Responsive layout with accordion grouping:** sort by `Group` or `Protocol` to fold/unfold collapsible sections cleanly, resize either side column via draggable dividers (saved per workspace; double-click to reset), and shrink down smoothly to compact split widths.
 - **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`6`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
 - **Native desktop dialogs:** Import/Export use `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
 - **Headless CLI:** JSON-capable workspace, credential, import/export, and reachability commands with no display required.

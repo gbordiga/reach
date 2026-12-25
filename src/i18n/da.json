@@ -237,7 +237,6 @@
   "Select a credential": "Vælg en legitimation",
   "Select a host": "Vælg en vært",
   "Select folder": "Vælg mappe",
-  "Set default credential": "Angiv standardlegitimation",
   "Show or hide the shortcuts": "Vis eller skjul genvejene",
   "Show password": "Vis adgangskode",
   "Status": "Status",
@@ -276,6 +275,5 @@
     "other": "Arbejdsområde · %Ln værter"
   },
   "keyring password": "nøgleringsadgangskode",
-  "offline": "offline",
   "secret-tool is not installed (install libsecret).": "secret-tool er ikke installeret (installér libsecret)."
 }

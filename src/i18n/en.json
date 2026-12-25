@@ -237,7 +237,6 @@
   "Select a credential": "Select a credential",
   "Select a host": "Select a host",
   "Select folder": "Select folder",
-  "Set default credential": "Set default credential",
   "Show or hide the shortcuts": "Show or hide the shortcuts",
   "Show password": "Show password",
   "Status": "Status",
@@ -276,6 +275,5 @@
     "other": "Workspace · %Ln hosts"
   },
   "keyring password": "keyring password",
-  "offline": "offline",
   "secret-tool is not installed (install libsecret).": "secret-tool is not installed (install libsecret)."
 }

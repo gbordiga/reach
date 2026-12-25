@@ -135,24 +135,32 @@ Dialog {
 
                     Rectangle {
                         visible: dlg.probeState === "online" || dlg.probeState === "offline"
-                        implicitWidth: latText.implicitWidth + 10
+                        implicitWidth: dlg.probeState === "online" ? (latText.implicitWidth + 10) : 24
                         implicitHeight: 20
                         radius: Math.min(4, theme.radius)
                         color: dlg.probeState === "online"
                             ? Qt.rgba((theme.colors.green || "#587539").r, (theme.colors.green || "#587539").g, (theme.colors.green || "#587539").b, 0.16)
                             : Qt.rgba(dlg.dangerColor.r, dlg.dangerColor.g, dlg.dangerColor.b, 0.16)
+                        border.width: dlg.probeState === "offline" ? 1 : 0
+                        border.color: Qt.rgba(dlg.dangerColor.r, dlg.dangerColor.g, dlg.dangerColor.b, 0.32)
                         Label {
                             id: latText
+                            visible: dlg.probeState === "online"
                             anchors.centerIn: parent
                             font.pixelSize: 10
                             font.bold: true
-                            color: dlg.probeState === "online" ? (theme.colors.green || "#587539") : dlg.dangerColor
+                            color: theme.colors.green || "#587539"
                             text: {
                                 const _lang = translator.language
-                                return dlg.probeState === "online"
-                                    ? qsTr("%1 ms").arg(dlg.latencyMs.toLocaleString(Qt.locale(), 'f', 0))
-                                    : qsTr("offline")
+                                return qsTr("%1 ms").arg(dlg.latencyMs.toLocaleString(Qt.locale(), 'f', 0))
                             }
+                        }
+                        IconGlyph {
+                            visible: dlg.probeState === "offline"
+                            anchors.centerIn: parent
+                            name: "wifi-off"
+                            size: 12
+                            color: dlg.dangerColor
                         }
                     }
                 }

@@ -27,6 +27,7 @@ class Backend : public QObject {
 
     // Hosts view.
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
+    Q_PROPERTY(QVariantList hostRows READ hostRows NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantList groupTree READ groupTree NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantMap selectedConnection READ selectedConnection NOTIFY selectionChanged)
@@ -56,6 +57,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap availableTools READ availableTools CONSTANT)
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY columnWidthsChanged)
+    Q_PROPERTY(int inspectorWidth READ inspectorWidth NOTIFY columnWidthsChanged)
 
 public:
     explicit Backend(const QString &configPath = {}, FilePicker *picker = nullptr,
@@ -75,6 +78,7 @@ public:
     QString viewMode() const { return m_viewMode; }
 
     QVariantList connections() const { return m_filteredHosts; }
+    QVariantList hostRows() const { return m_hostRows; }
     QVariantList groupTree() const { return m_groupTree; }
     QVariantList groups() const { return m_groups; }
     QVariantMap selectedConnection() const;
@@ -102,6 +106,8 @@ public:
     QString statusMessage() const { return m_statusMessage; }
     bool statusIsError() const { return m_statusIsError; }
     QVariantMap availableTools() const;
+    int sidebarWidth() const;
+    int inspectorWidth() const;
 
     // Workspace actions.
     Q_INVOKABLE QString createWorkspace(const QString &name, const QString &color = QStringLiteral("blue"),
@@ -110,6 +116,7 @@ public:
                                      const QString &defaultCredentialId, const QString &notes = {});
     Q_INVOKABLE bool deleteWorkspace(const QString &id);
     Q_INVOKABLE void switchWorkspace(const QString &id);
+    Q_INVOKABLE void setColumnWidths(int sidebarWidth, int inspectorWidth);
 
     // Navigation & filters.
     Q_INVOKABLE void setViewMode(const QString &mode);
@@ -121,6 +128,7 @@ public:
     Q_INVOKABLE void setProtocolFilter(const QString &protocol);
     Q_INVOKABLE void setGroupFilter(const QString &group);
     Q_INVOKABLE void toggleGroupExpanded(const QString &groupPath);
+    Q_INVOKABLE void toggleSectionExpanded(const QString &sectionKey);
     Q_INVOKABLE void setGroupDefaultCredential(const QString &groupPath, const QString &credentialId);
     Q_INVOKABLE QString createGroup(const QString &parentPath, const QString &name,
                                     const QString &defaultCredentialId = {});
@@ -172,6 +180,7 @@ public:
 
 signals:
     void workspacesChanged();
+    void columnWidthsChanged();
     void viewModeChanged();
     void connectionsChanged();
     void selectionChanged();
@@ -285,9 +294,11 @@ private:
     QString m_viewMode = QStringLiteral("hosts"); // hosts | credentials
 
     QVariantList m_filteredHosts;
+    QVariantList m_hostRows;
     QVariantList m_groupTree;
     QVariantList m_groups;
     QSet<QString> m_collapsedGroups;
+    QSet<QString> m_collapsedSections;
     QVariantList m_allCredentials;
     QVariantList m_filteredCredentials;
 

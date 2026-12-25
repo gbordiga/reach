@@ -749,6 +749,119 @@ Host app-internal
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
     }
 
+    void accordionGroupingByGroupAndProtocol() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.path() + "/ws.json", nullptr, nullptr, &translator);
+        backend.loadDemoData();
+
+        // Name mode renders flat host rows without section headers.
+        backend.setSortMode("name");
+        const QVariantList flatRows = backend.hostRows();
+        QCOMPARE(flatRows.size(), backend.filteredCount());
+        for (const QVariant &v : flatRows)
+            QCOMPARE(v.toMap().value("rowType").toString(), QString("host"));
+
+        // Add an ungrouped host so we also verify the localized "Ungrouped" section sits last.
+        const QString extraId = backend.addConnection({
+            {"name", "edge-temp"},
+            {"protocol", "ssh"},
+            {"host", "10.9.9.9"}
+        });
+        QVERIFY(!extraId.isEmpty());
+
+        // Group mode generates collapsible folder accordion sections.
+        backend.setSortMode("group");
+        const QVariantList groupRows = backend.hostRows();
+        QVERIFY(groupRows.size() > backend.filteredCount());
+        QVariantMap firstSection;
+        QString collapsedHostId;
+        int sectionCount = 0;
+        QString lastSectionKey;
+        for (int i = 0; i < groupRows.size(); ++i) {
+            const QVariantMap row = groupRows[i].toMap();
+            if (row.value("rowType").toString() == "section") {
+                ++sectionCount;
+                QCOMPARE(row.value("sectionKind").toString(), QString("group"));
+                QCOMPARE(row.value("expanded").toBool(), true);
+                lastSectionKey = row.value("sectionKey").toString();
+                if (firstSection.isEmpty() && i + 1 < groupRows.size()) {
+                    firstSection = row;
+                    collapsedHostId = groupRows[i + 1].toMap().value("id").toString();
+                }
+            }
+        }
+        QVERIFY(sectionCount >= 3);
+        QCOMPARE(lastSectionKey, QString("group:__ungrouped__"));
+        QVERIFY(!collapsedHostId.isEmpty());
+
+        const int countBefore = backend.hostRows().size();
+        const int hiddenInFirst = firstSection.value("count").toInt();
+        const QString firstKey = firstSection.value("sectionKey").toString();
+        backend.toggleSectionExpanded(firstKey);
+        QCOMPARE(backend.hostRows().size(), countBefore - hiddenInFirst);
+        for (const QVariant &v : backend.hostRows()) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "host")
+                QVERIFY(row.value("id").toString() != collapsedHostId);
+        }
+
+        // selectRelative skips collapsed sections, and jumpToHost auto-expands target section.
+        backend.selectRelative(1);
+        QVERIFY(backend.selectedId() != collapsedHostId);
+        backend.jumpToHost(collapsedHostId);
+        QCOMPARE(backend.selectedId(), collapsedHostId);
+        QCOMPARE(backend.hostRows().size(), countBefore);
+
+        // Protocol mode generates protocol accordion sections in canonical order.
+        backend.setSortMode("protocol");
+        const QVariantList protoRows = backend.hostRows();
+        QStringList protoOrder;
+        for (const QVariant &v : protoRows) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "section") {
+                QCOMPARE(row.value("sectionKind").toString(), QString("protocol"));
+                protoOrder << row.value("protocol").toString();
+            }
+        }
+        QCOMPARE(protoOrder, (QStringList{"ssh", "rdp", "vnc", "web", "vmware"}));
+
+        // Side column widths persist independently per workspace across switches and reloads.
+        QTemporaryDir persistDir;
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", persistDir.path().toUtf8());
+        {
+            Backend persistent(QString(), nullptr, nullptr, &translator);
+            const QString ws1 = persistent.activeWorkspaceId();
+            persistent.setColumnWidths(310, 415);
+            QCOMPARE(persistent.sidebarWidth(), 310);
+            QCOMPARE(persistent.inspectorWidth(), 415);
+            const QString ws2 = persistent.createWorkspace("Remote Ops", "green");
+            QVERIFY(!ws2.isEmpty());
+            QCOMPARE(persistent.sidebarWidth(), 0);
+            QCOMPARE(persistent.inspectorWidth(), 0);
+            persistent.setColumnWidths(200, 260);
+            persistent.switchWorkspace(ws1);
+            QCOMPARE(persistent.sidebarWidth(), 310);
+            QCOMPARE(persistent.inspectorWidth(), 415);
+            persistent.switchWorkspace(ws2);
+            QCOMPARE(persistent.sidebarWidth(), 200);
+            QCOMPARE(persistent.inspectorWidth(), 260);
+
+            Backend reloaded(QString(), nullptr, nullptr, &translator);
+            QCOMPARE(reloaded.activeWorkspaceId(), ws2);
+            QCOMPARE(reloaded.sidebarWidth(), 200);
+            QCOMPARE(reloaded.inspectorWidth(), 260);
+            reloaded.switchWorkspace(ws1);
+            QCOMPARE(reloaded.sidebarWidth(), 310);
+            QCOMPARE(reloaded.inspectorWidth(), 415);
+        }
+        if (oldXdg.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldXdg);
+    }
+
     void englishCatalogListsEveryString() {
         const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
         QStringList problems;
@@ -1081,6 +1194,85 @@ Host app-internal
         maybeSave("dialog-unreachable");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
+
+        // Accordion sorting modes (Group and Protocol) render section headers and toggle cleanly.
+        backend.setSortMode("group");
+        auto *connList = item(window->contentItem(), "connectionsList");
+        QVERIFY(connList);
+        QString firstGroupKey;
+        for (const QVariant &v : backend.hostRows()) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "section") {
+                firstGroupKey = row.value("sectionKey").toString();
+                break;
+            }
+        }
+        QVERIFY(!firstGroupKey.isEmpty());
+        auto *secHeader = item(window->contentItem(), "sectionHeader_" + firstGroupKey);
+        QVERIFY(secHeader);
+        maybeSave("accordion-group");
+        const int rowsExpanded = backend.hostRows().size();
+        const QPoint secPt = secHeader->mapToScene(QPointF(secHeader->width() / 2.0, secHeader->height() / 2.0)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, secPt);
+        QTRY_VERIFY(backend.hostRows().size() < rowsExpanded);
+        QTRY_VERIFY((secHeader = item(window->contentItem(), "sectionHeader_" + firstGroupKey)) != nullptr);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          secHeader->mapToScene(QPointF(secHeader->width() / 2.0, secHeader->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.hostRows().size(), rowsExpanded);
+
+        backend.setSortMode("protocol");
+        QTRY_VERIFY(item(window->contentItem(), "sectionHeader_proto:ssh") != nullptr);
+        auto *offlinePill = item(window->contentItem(), "statusPill_h4");
+        QVERIFY(offlinePill);
+        QVERIFY(offlinePill->isVisible());
+        QVERIFY(offlinePill->width() <= 30.0);
+        maybeSave("accordion-protocol");
+
+        // Dragging side column dividers resizes panes and double-click resets to auto.
+        auto *sbPane = item(window->contentItem(), "sidebarPane");
+        auto *sbDiv = item(window->contentItem(), "sidebarDivider");
+        QVERIFY(sbPane && sbDiv);
+        const qreal sbStartW = sbPane->width();
+        const QPoint sbPt = sbDiv->mapToScene(QPointF(0.5, sbDiv->height() / 2.0)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, sbPt);
+        QTest::mouseMove(window, sbPt + QPoint(44, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, sbPt + QPoint(44, 0));
+        QTRY_VERIFY(backend.sidebarWidth() > static_cast<int>(sbStartW) + 20);
+        QTRY_COMPARE(qRound(sbPane->width()), backend.sidebarWidth());
+
+        auto *insPane = item(window->contentItem(), "inspectorPane");
+        auto *insDiv = item(window->contentItem(), "inspectorDivider");
+        QVERIFY(insPane && insDiv);
+        const qreal insStartW = insPane->width();
+        const QPoint insPt = insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, insPt);
+        QTest::mouseMove(window, insPt - QPoint(50, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, insPt - QPoint(50, 0));
+        QTRY_VERIFY(backend.inspectorWidth() > static_cast<int>(insStartW) + 20);
+        QTRY_COMPARE(qRound(insPane->width()), backend.inspectorWidth());
+
+        // Double-click resets custom widths back to responsive default (0).
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           sbDiv->mapToScene(QPointF(0.5, sbDiv->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.sidebarWidth(), 0);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.inspectorWidth(), 0);
+
+        // Responsive narrow window shrinks smoothly down to 640x480 without clipping the center pane.
+        backend.setSortMode("group");
+        window->resize(640, 480);
+        QTRY_COMPARE(window->width(), 640);
+        QTRY_VERIFY(connList->width() >= 200.0);
+        maybeSave("narrow-640x480");
+
+        window->resize(820, 520);
+        QTRY_COMPARE(window->width(), 820);
+        QTRY_VERIFY(connList->width() >= 260.0);
+        maybeSave("narrow-820x520");
+
+        window->resize(1180, 730);
+        backend.setSortMode("name");
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

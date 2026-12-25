@@ -19,7 +19,9 @@
           "enum": ["blue", "green", "orange", "red", "cyan", "magenta"]
         },
         "defaultCredentialId": { "type": "string" },
-        "notes": { "type": "string" }
+        "notes": { "type": "string" },
+        "sidebarWidth": { "type": "integer", "minimum": 176, "maximum": 380 },
+        "inspectorWidth": { "type": "integer", "minimum": 228, "maximum": 520 }
       }
     },
     "credentials": {

@@ -241,7 +241,6 @@
   "Select a credential": "Seleziona una credenziale",
   "Select a host": "Seleziona un host",
   "Select folder": "Seleziona cartella",
-  "Set default credential": "Imposta credenziale predefinita",
   "Show or hide the shortcuts": "Mostra o nascondi le scorciatoie",
   "Show password": "Mostra password",
   "Status": "Stato",
@@ -281,6 +280,5 @@
     "other": "Workspace · %Ln host"
   },
   "keyring password": "password nel portachiavi",
-  "offline": "offline",
   "secret-tool is not installed (install libsecret).": "secret-tool non è installato (installa libsecret)."
 }

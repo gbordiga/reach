@@ -88,9 +88,13 @@ struct WorkspaceMeta {
     QString color = QStringLiteral("blue"); // blue | green | orange | red | cyan | magenta
     QString defaultCredentialId;
     QString notes;
+    int sidebarWidth = 0;   // 0 = responsive default
+    int inspectorWidth = 0; // 0 = responsive default
 
     static QStringList colors();
     static QString sanitizeSlug(const QString &name);
+    static int clampSidebarWidth(int w);
+    static int clampInspectorWidth(int w);
     QJsonObject toJson() const;
     static WorkspaceMeta fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;

@@ -7,8 +7,8 @@ ApplicationWindow {
     id: win
     width: 1180
     height: 730
-    minimumWidth: 860
-    minimumHeight: 520
+    minimumWidth: 640
+    minimumHeight: 480
     visible: true
     title: "Reach"
     color: theme.background
@@ -30,6 +30,20 @@ ApplicationWindow {
 
     readonly property bool isCredView: backend.viewMode === "credentials"
     readonly property bool compactWidth: win.width < 1040
+    readonly property bool ultraCompact: win.width < 840
+    readonly property int minCenterPaneWidth: 220
+    readonly property int rawSidebarWidth: sidebarDivider.dragging
+        ? sidebarDivider.previewWidth
+        : (backend.sidebarWidth > 0 ? backend.sidebarWidth : (win.ultraCompact ? 176 : (win.compactWidth ? 204 : 244)))
+    readonly property int rawInspectorWidth: inspectorDivider.dragging
+        ? inspectorDivider.previewWidth
+        : (backend.inspectorWidth > 0 ? backend.inspectorWidth : (win.ultraCompact ? 228 : (win.compactWidth ? 276 : 336)))
+    readonly property int effectiveSidebarWidth: Math.max(176, Math.min(rawSidebarWidth, Math.max(176, win.width - minCenterPaneWidth - Math.min(rawInspectorWidth, Math.max(228, win.width - minCenterPaneWidth - 178)) - 2)))
+    readonly property int effectiveInspectorWidth: Math.max(228, Math.min(rawInspectorWidth, Math.max(228, win.width - minCenterPaneWidth - effectiveSidebarWidth - 2)))
+    readonly property bool compactSidebar: sidebarPane.width < 200
+    readonly property bool ultraCompactCenter: centerStack.width < 340
+    readonly property bool compactCenter: centerStack.width < 480
+    readonly property bool compactInspector: inspectorPane.width < 260
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
         || rdpLoginDialog.opened || unreachableDialog.opened
@@ -147,9 +161,9 @@ ApplicationWindow {
                 credSearchField.text = backend.credentialSearchQuery
         }
         function onSelectionChanged() {
-            const items = backend.connections
+            const items = backend.hostRows
             for (let i = 0; i < items.length; ++i) {
-                if (items[i].id === backend.selectedId) {
+                if (items[i].rowType === "host" && items[i].id === backend.selectedId) {
                     listView.positionViewAtIndex(i, ListView.Contain)
                     break
                 }
@@ -313,13 +327,15 @@ ApplicationWindow {
 
                 // === LEFT NAVIGATION RAIL ===
                 Rectangle {
-                    Layout.preferredWidth: win.compactWidth ? 204 : 244
+                    id: sidebarPane
+                    objectName: "sidebarPane"
+                    Layout.preferredWidth: win.effectiveSidebarWidth
                     Layout.fillHeight: true
                     color: win.sidebarColor
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 12
+                        anchors.margins: win.compactSidebar ? 8 : 12
                         spacing: 10
 
                         // Workspace Switcher header.
@@ -870,21 +886,81 @@ size: 13
                     }
                 }
 
-                // Divider.
-                Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: win.borderColor }
+                // Resizable divider: Sidebar | Center.
+                Rectangle {
+                    id: sidebarDivider
+                    objectName: "sidebarDivider"
+                    property bool dragging: false
+                    property real dragStartX: 0
+                    property int dragStartWidth: 244
+                    property int previewWidth: 244
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    z: 10
+                    color: (dragging || sidebarSplitMouse.containsMouse) ? theme.accent : win.borderColor
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 3
+                        height: parent.height
+                        color: theme.accent
+                        opacity: sidebarDivider.dragging ? 0.85 : (sidebarSplitMouse.containsMouse ? 0.45 : 0)
+                    }
+
+                    MouseArea {
+                        id: sidebarSplitMouse
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 9
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton
+                        cursorShape: Qt.SplitHCursor
+                        onPressed: function(mouse) {
+                            sidebarDivider.dragStartX = mapToItem(rootItem, mouse.x, 0).x
+                            sidebarDivider.dragStartWidth = sidebarPane.width
+                            sidebarDivider.previewWidth = sidebarPane.width
+                            sidebarDivider.dragging = true
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!sidebarDivider.dragging)
+                                return
+                            const dx = mapToItem(rootItem, mouse.x, 0).x - sidebarDivider.dragStartX
+                            const sign = win.rightToLeft ? -1 : 1
+                            const maxW = Math.min(380, Math.max(176, win.width - win.minCenterPaneWidth - inspectorPane.width - 2))
+                            sidebarDivider.previewWidth = Math.max(176, Math.min(maxW, Math.round(sidebarDivider.dragStartWidth + sign * dx)))
+                        }
+                        onReleased: {
+                            if (!sidebarDivider.dragging)
+                                return
+                            const finalW = sidebarDivider.previewWidth
+                            sidebarDivider.dragging = false
+                            backend.setColumnWidths(finalW, backend.inspectorWidth)
+                        }
+                        onCanceled: sidebarDivider.dragging = false
+                        onDoubleClicked: {
+                            sidebarDivider.dragging = false
+                            backend.setColumnWidths(0, backend.inspectorWidth)
+                        }
+                    }
+                }
 
                 // === CENTER PANE (STACKED: HOSTS / CREDENTIALS) ===
                 StackLayout {
+                    id: centerStack
+                    objectName: "centerPane"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumWidth: 340
+                    Layout.minimumWidth: win.minCenterPaneWidth
+                    clip: true
                     currentIndex: win.isCredView ? 1 : 0
 
                     // Page 0: Hosts list.
                     Item {
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 16
+                            anchors.margins: win.ultraCompactCenter ? 10 : 16
                             spacing: 12
 
                             // Search bar with icon.
@@ -1020,78 +1096,56 @@ size: 15
                                 }
                             }
 
-                            // Header + group default credential control.
+                            // Header + group actions menu.
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: win.ultraCompactCenter ? 6 : 8
 
-                                Label {
-                                    text: win.activeViewTitle()
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 260
-                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 24
+                                    spacing: win.ultraCompactCenter ? 4 : 6
 
-                                Rectangle {
-                                    visible: win.isSpecificGroup
-                                    implicitWidth: grpCredRow.implicitWidth + 14
-                                    implicitHeight: 24
-                                    radius: Math.min(4, theme.radius)
-                                    color: grpCredMouse.containsMouse ? theme.colors.selection : win.subtleBg
-                                    border.width: 1
-                                    border.color: win.borderColor
+                                    Label {
+                                        text: win.activeViewTitle()
+                                        font.pixelSize: win.ultraCompactCenter ? 14 : 15
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 24
+                                        Layout.maximumWidth: Math.ceil(implicitWidth) + 2
+                                    }
 
-                                    RowLayout {
-                                        id: grpCredRow
-                                        anchors.centerIn: parent
-                                        spacing: 5
-                                        IconGlyph { name: "key"; size: 11; color: win.currentGroupDefaultCredName() !== "" ? theme.accent : win.mutedColor }
-                                        Label {
-                                            text: win.currentGroupDefaultCredName() !== ""
-                                                ? win.currentGroupDefaultCredName()
-                                                : qsTr("Set default credential")
-                                            font.pixelSize: 10
+                                    Rectangle {
+                                        id: grpActionsPill
+                                        visible: win.isSpecificGroup
+                                        implicitWidth: 26
+                                        implicitHeight: 24
+                                        radius: Math.min(4, theme.radius)
+                                        color: grpActMouse.containsMouse ? theme.colors.selection : win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
+
+                                        IconGlyph {
+                                            anchors.centerIn: parent
+                                            name: "more"
+                                            size: 12
                                             color: theme.foreground
                                         }
+                                        MouseArea {
+                                            id: grpActMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: groupContextMenu.openFor(backend.groupFilter, backend.filteredCount, grpActionsPill, 0, grpActionsPill.height + 4)
+                                        }
                                     }
-                                    MouseArea {
-                                        cursorShape: Qt.PointingHandCursor
-                                        id: grpCredMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: groupCredDialog.openFor(backend.groupFilter, win.currentGroupDefaultCredId())
-                                    }
+
+                                    Item { Layout.fillWidth: true }
                                 }
-
-                                Rectangle {
-                                    id: grpActionsPill
-                                    visible: win.isSpecificGroup
-                                    implicitWidth: 26
-                                    implicitHeight: 24
-                                    radius: Math.min(4, theme.radius)
-                                    color: grpActMouse.containsMouse ? theme.colors.selection : win.subtleBg
-                                    border.width: 1
-                                    border.color: win.borderColor
-
-                                    IconGlyph {
-                                        anchors.centerIn: parent
-                                        name: "more"
-                                        size: 12
-                                        color: theme.foreground
-                                    }
-                                    MouseArea {
-                                        id: grpActMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: groupContextMenu.openFor(backend.groupFilter, backend.filteredCount, grpActionsPill, 0, grpActionsPill.height + 4)
-                                    }
-                                }
-
-                                Item { Layout.fillWidth: true }
 
                                 Label {
+                                    visible: !win.ultraCompactCenter
                                     text: qsTr("%Ln hosts", "", backend.filteredCount)
                                     font.pixelSize: 11
                                     color: win.mutedColor
@@ -1100,26 +1154,36 @@ size: 15
                                 Button {
                                     flat: true
                                     Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: checkBtnRow.implicitWidth + (win.ultraCompactCenter ? 12 : 16)
                                     implicitHeight: 32
                                     topInset: 0
                                     bottomInset: 0
                                     verticalPadding: 0
-                                    leftPadding: 8
-                                    rightPadding: 8
+                                    leftPadding: win.ultraCompactCenter ? 6 : 8
+                                    rightPadding: win.ultraCompactCenter ? 6 : 8
                                     enabled: backend.filteredCount > 0 && !backend.probing
                                     Material.roundedScale: theme.radius
                                     focusPolicy: Qt.NoFocus
+                                    ToolTip.visible: win.ultraCompactCenter && hovered
+                                    ToolTip.text: backend.probing ? qsTr("Checking…") : qsTr("Check")
                                     onClicked: backend.probeVisible()
                                     contentItem: RowLayout {
+                                        id: checkBtnRow
                                         spacing: 5
                                         IconGlyph { name: "activity"; size: 13; color: backend.probing ? theme.accent : theme.foreground }
-                                        Label { text: backend.probing ? qsTr("Checking…") : qsTr("Check"); font.pixelSize: 11; color: theme.foreground }
+                                        Label {
+                                            visible: !win.ultraCompactCenter
+                                            text: backend.probing ? qsTr("Checking…") : qsTr("Check")
+                                            font.pixelSize: 11
+                                            color: theme.foreground
+                                        }
                                     }
                                 }
 
                                 ComboBox {
+                                    objectName: "sortCombo"
                                     Layout.alignment: Qt.AlignVCenter
-                                    Layout.preferredWidth: 108
+                                    Layout.preferredWidth: win.ultraCompactCenter ? 96 : 108
                                     Layout.preferredHeight: 32
                                     font.pixelSize: 11
                                     topPadding: 4
@@ -1139,7 +1203,7 @@ size: 15
                                 }
                             }
 
-                            // Host rows.
+                            // Host rows (flat list or collapsible accordion sections).
                             Item {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
@@ -1150,192 +1214,336 @@ size: 15
                                     anchors.fill: parent
                                     clip: true
                                     spacing: 4
-                                    model: backend.connections
+                                    model: backend.hostRows
                                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                                    delegate: Rectangle {
-                                        id: hostRowRect
+                                    delegate: Item {
+                                        id: rowDelegate
                                         required property var modelData
-                                        readonly property bool selectedRow: modelData.id === backend.selectedId
-                                        readonly property var res: modelData.resolvedCredential || {}
+                                        readonly property bool isSection: modelData.rowType === "section"
+                                        readonly property bool selectedRow: !isSection && modelData.id === backend.selectedId
+                                        readonly property var res: (!isSection && modelData.resolvedCredential) ? modelData.resolvedCredential : ({})
                                         width: ListView.view.width
-                                        height: 62
-                                        radius: Math.min(6, theme.radius)
-                                        color: selectedRow
-                                            ? theme.colors.selection
-                                            : (rowMouse.containsMouse ? win.panelColor : "transparent")
-                                        border.width: 1
-                                        border.color: selectedRow ? theme.accent : (rowMouse.containsMouse ? win.borderColor : "transparent")
+                                        height: isSection ? 36 : 62
 
-                                        HoverHandler { id: hostRowHover }
-
-                                        RowLayout {
+                                        // Accordion section header (Group or Protocol).
+                                        Rectangle {
+                                            id: sectionBox
+                                            objectName: rowDelegate.isSection ? ("sectionHeader_" + (modelData.sectionKey || "")) : ""
+                                            visible: rowDelegate.isSection
                                             anchors.fill: parent
-                                            anchors.leftMargin: 6
-                                            anchors.rightMargin: 12
-                                            spacing: 8
+                                            anchors.topMargin: 2
+                                            radius: Math.min(6, theme.radius)
+                                            color: sectionDrop.containsDrag
+                                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
+                                                : (sectionMouse.containsMouse ? theme.colors.selection : win.subtleBg)
+                                            border.width: 1
+                                            border.color: sectionDrop.containsDrag ? theme.accent : win.borderColor
 
-                                            Item {
-                                                Layout.preferredWidth: 16
-                                                Layout.preferredHeight: 34
-                                                z: 2
+                                            DropArea {
+                                                id: sectionDrop
+                                                anchors.fill: parent
+                                                enabled: rowDelegate.isSection && modelData.sectionKind === "group"
+                                                onDropped: function(drop) {
+                                                    if (drop.source === hostDragProxy && hostDragProxy.hostId !== "")
+                                                        backend.moveConnectionToGroup(hostDragProxy.hostId, modelData.groupPath || "")
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: sectionMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: function(mouse) {
+                                                    if (mouse.button === Qt.RightButton) {
+                                                        if (modelData.sectionKind === "group" && (modelData.groupPath || "") !== "")
+                                                            groupContextMenu.openFor(modelData.groupPath, modelData.count || 0, sectionBox, mouse.x, mouse.y)
+                                                        return
+                                                    }
+                                                    backend.toggleSectionExpanded(modelData.sectionKey)
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 10
+                                                anchors.rightMargin: 10
+                                                spacing: 7
+                                                z: 1
+
                                                 IconGlyph {
-                                                    anchors.centerIn: parent
-                                                    name: "grip"
+                                                    name: modelData.expanded ? "chevron-down" : "chevron-right"
                                                     size: 12
                                                     color: win.mutedColor
-                                                    opacity: hostRowHover.hovered ? 0.8 : 0.18
-                                                }
-                                                MouseArea {
-                                                    anchors.fill: parent
-                                                    preventStealing: true
-                                                    cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                                                    drag.target: hostDragProxy
-                                                    onPressed: function(mouse) {
-                                                        hostDragProxy.hostId = modelData.id
-                                                        hostDragProxy.hostName = modelData.name
-                                                        const p = mapToItem(rootItem, mouse.x, mouse.y)
-                                                        hostDragProxy.x = p.x - hostDragProxy.width / 2
-                                                        hostDragProxy.y = p.y - hostDragProxy.height / 2
-                                                        hostDragProxy.Drag.active = true
-                                                    }
-                                                    onReleased: {
-                                                        hostDragProxy.Drag.drop()
-                                                        hostDragProxy.Drag.active = false
-                                                    }
-                                                }
-                                            }
-
-                                            // Status indicator dot.
-                                            Rectangle {
-                                                Layout.preferredWidth: 14
-                                                Layout.preferredHeight: 14
-                                                radius: 7
-                                                color: modelData.probeState === "online"
-                                                    ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.2)
-                                                    : (modelData.probeState === "offline"
-                                                       ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.18)
-                                                       : "transparent")
-                                                Rectangle {
-                                                    anchors.centerIn: parent
-                                                    width: 7
-                                                    height: 7
-                                                    radius: 3.5
-                                                    color: win.probeColor(modelData.probeState)
-                                                }
-                                            }
-
-                                            ProtocolBadge {
-                                                protocol: modelData.protocol
-                                                compact: true
-                                            }
-
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 3
-
-                                                RowLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 6
-
-                                                    Label {
-                                                        text: modelData.name
-                                                        font.pixelSize: 13
-                                                        font.bold: true
-                                                        elide: Text.ElideRight
-                                                        Layout.maximumWidth: 260
-                                                    }
-
-                                                    IconGlyph {
-                                                        visible: res.sourceKind === "missing"
-                                                        name: "alert"
-size: 12
-                                                        color: win.dangerColor
-                                                    }
-
-                                                    IconGlyph {
-                                                        visible: res.sourceKind !== "none" && res.sourceKind !== "missing"
-                                                        name: res.hasKeyringPassword ? "lock" : "key"
-size: 11
-                                                        color: win.mutedColor
-                                                    }
-
-                                                    Item { Layout.fillWidth: true }
                                                 }
 
-                                                RowLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 8
-
-                                                    Label {
-                                                        Layout.fillWidth: true
-                                                        text: modelData.displayTarget
-                                                        font.pixelSize: 11
-                                                        color: win.mutedColor
-                                                        elide: Text.ElideRight
-                                                    }
-
-                                                    Label {
-                                                        visible: !win.compactWidth && modelData.group !== "" && backend.groupFilter !== modelData.group
-                                                        text: modelData.group
-                                                        font.pixelSize: 10
-                                                        color: win.mutedColor
-                                                        elide: Text.ElideLeft
-                                                        Layout.maximumWidth: 130
-                                                    }
+                                                IconGlyph {
+                                                    visible: modelData.sectionKind === "group"
+                                                    name: "folder"
+                                                    size: 13
+                                                    color: (modelData.groupPath || "") === "" ? win.mutedColor : theme.accent
                                                 }
-                                            }
 
-                                            Rectangle {
-                                                visible: modelData.probeState === "online" || modelData.probeState === "offline"
-                                                implicitWidth: latLbl.implicitWidth + 10
-                                                implicitHeight: 20
-                                                radius: Math.min(4, theme.radius)
-                                                color: modelData.probeState === "online"
-                                                    ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.14)
-                                                    : Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.14)
+                                                ProtocolBadge {
+                                                    visible: modelData.sectionKind === "protocol"
+                                                    protocol: modelData.protocol || "ssh"
+                                                    compact: true
+                                                }
 
                                                 Label {
-                                                    id: latLbl
-                                                    anchors.centerIn: parent
-                                                    font.pixelSize: 10
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 24
+                                                    text: modelData.label || ""
+                                                    font.pixelSize: 12
                                                     font.bold: true
-                                                    color: modelData.probeState === "online" ? win.okColor : win.dangerColor
-                                                    text: {
-                                                        const _lang = translator.language
-                                                        return modelData.probeState === "online"
-                                                            ? qsTr("%1 ms").arg(modelData.latencyMs.toLocaleString(Qt.locale(), 'f', 0))
-                                                            : qsTr("offline")
-                                                    }
+                                                    color: theme.foreground
+                                                    elide: Text.ElideRight
                                                 }
-                                            }
 
-                                            Item {
-                                                Layout.preferredWidth: 22
-                                                Layout.preferredHeight: 22
-                                                IconGlyph {
-                                                    anchors.centerIn: parent
-                                                    name: modelData.favorite ? "star-filled" : "star"
-size: 14
-                                                    color: modelData.favorite ? theme.accent : Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.45)
-                                                }
-                                                MouseArea {
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    anchors.fill: parent
-                                                    onClicked: backend.toggleFavorite(modelData.id)
+                                                Rectangle {
+                                                    implicitWidth: secCountRow.implicitWidth + 12
+                                                    implicitHeight: 20
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: win.panelColor
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
+
+                                                    RowLayout {
+                                                        id: secCountRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 5
+                                                        Rectangle {
+                                                            visible: (modelData.onlineCount || 0) > 0
+                                                            Layout.preferredWidth: 6
+                                                            Layout.preferredHeight: 6
+                                                            radius: 3
+                                                            color: win.okColor
+                                                        }
+                                                        Label {
+                                                            text: (!win.ultraCompactCenter && (modelData.onlineCount || 0) > 0)
+                                                                ? ((modelData.onlineCount || 0) + "/" + (modelData.count || 0))
+                                                                : String(modelData.count || 0)
+                                                            font.pixelSize: 10
+                                                            font.bold: true
+                                                            color: win.mutedColor
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
 
-                                        MouseArea {
-                                            cursorShape: Qt.PointingHandCursor
-                                            id: rowMouse
+                                        // Host row card.
+                                        Rectangle {
+                                            id: hostRowRect
+                                            visible: !rowDelegate.isSection
                                             anchors.fill: parent
-                                            anchors.leftMargin: 24
-                                            anchors.rightMargin: 36
-                                            hoverEnabled: true
-                                            onClicked: backend.setSelectedId(modelData.id)
-                                            onDoubleClicked: backend.connectById(modelData.id)
+                                            radius: Math.min(6, theme.radius)
+                                            color: rowDelegate.selectedRow
+                                                ? theme.colors.selection
+                                                : (rowMouse.containsMouse ? win.panelColor : "transparent")
+                                            border.width: 1
+                                            border.color: rowDelegate.selectedRow ? theme.accent : (rowMouse.containsMouse ? win.borderColor : "transparent")
+
+                                            HoverHandler { id: hostRowHover }
+
+                                            MouseArea {
+                                                id: rowMouse
+                                                cursorShape: Qt.PointingHandCursor
+                                                anchors.fill: parent
+                                                anchors.leftMargin: win.ultraCompactCenter ? 18 : 24
+                                                anchors.rightMargin: 32
+                                                hoverEnabled: true
+                                                onClicked: backend.setSelectedId(modelData.id)
+                                                onDoubleClicked: backend.connectById(modelData.id)
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: win.ultraCompactCenter ? 4 : 6
+                                                anchors.rightMargin: win.ultraCompactCenter ? 8 : 12
+                                                spacing: win.ultraCompactCenter ? 6 : 8
+                                                z: 1
+
+                                                Item {
+                                                    Layout.preferredWidth: win.ultraCompactCenter ? 12 : 16
+                                                    Layout.preferredHeight: 34
+                                                    z: 2
+                                                    IconGlyph {
+                                                        anchors.centerIn: parent
+                                                        name: "grip"
+                                                        size: 12
+                                                        color: win.mutedColor
+                                                        opacity: hostRowHover.hovered ? 0.8 : 0.18
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        preventStealing: true
+                                                        cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                                        drag.target: hostDragProxy
+                                                        onPressed: function(mouse) {
+                                                            hostDragProxy.hostId = modelData.id
+                                                            hostDragProxy.hostName = modelData.name
+                                                            const p = mapToItem(rootItem, mouse.x, mouse.y)
+                                                            hostDragProxy.x = p.x - hostDragProxy.width / 2
+                                                            hostDragProxy.y = p.y - hostDragProxy.height / 2
+                                                            hostDragProxy.Drag.active = true
+                                                        }
+                                                        onReleased: {
+                                                            hostDragProxy.Drag.drop()
+                                                            hostDragProxy.Drag.active = false
+                                                        }
+                                                    }
+                                                }
+
+                                                // Status indicator dot.
+                                                Rectangle {
+                                                    Layout.preferredWidth: 14
+                                                    Layout.preferredHeight: 14
+                                                    radius: 7
+                                                    color: modelData.probeState === "online"
+                                                        ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.2)
+                                                        : (modelData.probeState === "offline"
+                                                           ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.18)
+                                                           : "transparent")
+                                                    Rectangle {
+                                                        anchors.centerIn: parent
+                                                        width: 7
+                                                        height: 7
+                                                        radius: 3.5
+                                                        color: win.probeColor(modelData.probeState)
+                                                    }
+                                                }
+
+                                                ProtocolBadge {
+                                                    protocol: modelData.protocol || "ssh"
+                                                    compact: true
+                                                }
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 24
+                                                    spacing: 3
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+
+                                                        TextMetrics {
+                                                            id: hostNameMetrics
+                                                            font: hostNameLabel.font
+                                                            text: hostNameLabel.text
+                                                        }
+
+                                                        Label {
+                                                            id: hostNameLabel
+                                                            text: modelData.name || ""
+                                                            font.pixelSize: 13
+                                                            font.bold: true
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                            Layout.minimumWidth: 24
+                                                            Layout.maximumWidth: Math.ceil(hostNameMetrics.advanceWidth) + 4
+                                                        }
+
+                                                        IconGlyph {
+                                                            visible: rowDelegate.res.sourceKind === "missing"
+                                                            name: "alert"
+                                                            size: 12
+                                                            color: win.dangerColor
+                                                        }
+
+                                                        IconGlyph {
+                                                            visible: rowDelegate.res.sourceKind !== "none" && rowDelegate.res.sourceKind !== "missing"
+                                                            name: rowDelegate.res.hasKeyringPassword ? "lock" : "key"
+                                                            size: 11
+                                                            color: win.mutedColor
+                                                        }
+
+                                                        Item { Layout.fillWidth: true }
+                                                    }
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 8
+
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            Layout.minimumWidth: 24
+                                                            text: modelData.displayTarget || ""
+                                                            font.pixelSize: 11
+                                                            color: win.mutedColor
+                                                            elide: Text.ElideRight
+                                                        }
+
+                                                        Label {
+                                                            visible: !win.compactCenter && (modelData.group || "") !== "" && backend.groupFilter !== modelData.group && backend.sortMode !== "group"
+                                                            text: modelData.group || ""
+                                                            font.pixelSize: 10
+                                                            color: win.mutedColor
+                                                            elide: Text.ElideLeft
+                                                            Layout.maximumWidth: 130
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    objectName: "statusPill_" + (modelData.id || "")
+                                                    visible: modelData.probeState === "online" || modelData.probeState === "offline"
+                                                    implicitWidth: modelData.probeState === "online"
+                                                        ? (latLbl.implicitWidth + (win.ultraCompactCenter ? 8 : 10))
+                                                        : 24
+                                                    implicitHeight: 20
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: modelData.probeState === "online"
+                                                        ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.14)
+                                                        : Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.14)
+                                                    border.width: modelData.probeState === "offline" ? 1 : 0
+                                                    border.color: Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.32)
+
+                                                    Label {
+                                                        id: latLbl
+                                                        visible: modelData.probeState === "online"
+                                                        anchors.centerIn: parent
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                        color: win.okColor
+                                                        text: {
+                                                            const _lang = translator.language
+                                                            return qsTr("%1 ms").arg((modelData.latencyMs || 0).toLocaleString(Qt.locale(), 'f', 0))
+                                                        }
+                                                    }
+
+                                                    IconGlyph {
+                                                        visible: modelData.probeState === "offline"
+                                                        anchors.centerIn: parent
+                                                        name: "wifi-off"
+                                                        size: 12
+                                                        color: win.dangerColor
+                                                    }
+
+                                                    HoverHandler { id: offlineTagHover }
+                                                    ToolTip.visible: modelData.probeState === "offline" && offlineTagHover.hovered
+                                                    ToolTip.text: qsTr("Unreachable")
+                                                }
+
+                                                Item {
+                                                    Layout.preferredWidth: 22
+                                                    Layout.preferredHeight: 22
+                                                    IconGlyph {
+                                                        anchors.centerIn: parent
+                                                        name: modelData.favorite ? "star-filled" : "star"
+                                                        size: 14
+                                                        color: modelData.favorite ? theme.accent : Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.45)
+                                                    }
+                                                    MouseArea {
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        anchors.fill: parent
+                                                        onClicked: backend.toggleFavorite(modelData.id)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1442,7 +1650,7 @@ size: 14
                     Item {
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 16
+                            anchors.margins: win.ultraCompactCenter ? 10 : 16
                             spacing: 12
 
                             Rectangle {
@@ -1573,20 +1781,31 @@ size: 15
 
                                             ColumnLayout {
                                                 Layout.fillWidth: true
+                                                Layout.minimumWidth: 24
                                                 spacing: 3
 
                                                 RowLayout {
+                                                    Layout.fillWidth: true
                                                     spacing: 6
+                                                    TextMetrics {
+                                                        id: credNameMetrics
+                                                        font: credNameLabel.font
+                                                        text: credNameLabel.text
+                                                    }
                                                     Label {
+                                                        id: credNameLabel
                                                         text: modelData.name
                                                         font.pixelSize: 13
                                                         font.bold: true
                                                         elide: Text.ElideRight
+                                                        Layout.fillWidth: true
+                                                        Layout.minimumWidth: 24
+                                                        Layout.maximumWidth: Math.ceil(credNameMetrics.advanceWidth) + 4
                                                     }
                                                     IconGlyph {
                                                         visible: !!modelData.hasKeyringPassword
                                                         name: "lock"
-size: 11
+                                                        size: 11
                                                         color: theme.accent
                                                     }
                                                     Label {
@@ -1596,10 +1815,12 @@ size: 11
                                                         font.bold: true
                                                         color: theme.accent
                                                     }
+                                                    Item { Layout.fillWidth: true }
                                                 }
 
                                                 Label {
                                                     Layout.fillWidth: true
+                                                    Layout.minimumWidth: 24
                                                     text: modelData.summary
                                                     font.pixelSize: 11
                                                     color: win.mutedColor
@@ -1693,18 +1914,77 @@ size: 28
                     }
                 }
 
-                // Divider.
-                Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: win.borderColor }
+                // Resizable divider: Center | Inspector.
+                Rectangle {
+                    id: inspectorDivider
+                    objectName: "inspectorDivider"
+                    property bool dragging: false
+                    property real dragStartX: 0
+                    property int dragStartWidth: 336
+                    property int previewWidth: 336
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    z: 10
+                    color: (dragging || inspectorSplitMouse.containsMouse) ? theme.accent : win.borderColor
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 3
+                        height: parent.height
+                        color: theme.accent
+                        opacity: inspectorDivider.dragging ? 0.85 : (inspectorSplitMouse.containsMouse ? 0.45 : 0)
+                    }
+
+                    MouseArea {
+                        id: inspectorSplitMouse
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 9
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton
+                        cursorShape: Qt.SplitHCursor
+                        onPressed: function(mouse) {
+                            inspectorDivider.dragStartX = mapToItem(rootItem, mouse.x, 0).x
+                            inspectorDivider.dragStartWidth = inspectorPane.width
+                            inspectorDivider.previewWidth = inspectorPane.width
+                            inspectorDivider.dragging = true
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!inspectorDivider.dragging)
+                                return
+                            const dx = mapToItem(rootItem, mouse.x, 0).x - inspectorDivider.dragStartX
+                            const sign = win.rightToLeft ? 1 : -1
+                            const maxW = Math.min(520, Math.max(228, win.width - win.minCenterPaneWidth - sidebarPane.width - 2))
+                            inspectorDivider.previewWidth = Math.max(228, Math.min(maxW, Math.round(inspectorDivider.dragStartWidth + sign * dx)))
+                        }
+                        onReleased: {
+                            if (!inspectorDivider.dragging)
+                                return
+                            const finalW = inspectorDivider.previewWidth
+                            inspectorDivider.dragging = false
+                            backend.setColumnWidths(backend.sidebarWidth, finalW)
+                        }
+                        onCanceled: inspectorDivider.dragging = false
+                        onDoubleClicked: {
+                            inspectorDivider.dragging = false
+                            backend.setColumnWidths(backend.sidebarWidth, 0)
+                        }
+                    }
+                }
 
                 // === RIGHT INSPECTOR PANE ===
                 Rectangle {
-                    Layout.preferredWidth: win.compactWidth ? 276 : 336
+                    id: inspectorPane
+                    objectName: "inspectorPane"
+                    Layout.preferredWidth: win.effectiveInspectorWidth
                     Layout.fillHeight: true
                     color: win.panelColor
 
                     StackLayout {
                         anchors.fill: parent
-                        anchors.margins: 20
+                        anchors.margins: win.compactInspector ? 12 : 20
                         currentIndex: win.isCredView ? 1 : 0
 
                         // Inspector 0: Host detail.
@@ -1844,64 +2124,79 @@ size: 15
 
                                         Button {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 34
                                             Layout.alignment: Qt.AlignVCenter
+                                            implicitWidth: editRow.implicitWidth + 12
                                             implicitHeight: 34
                                             topInset: 0
                                             bottomInset: 0
                                             verticalPadding: 0
                                             flat: true
-                                            leftPadding: 6
-                                            rightPadding: 6
+                                            leftPadding: 4
+                                            rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: win.compactInspector && hovered
+                                            ToolTip.text: qsTr("Edit")
                                             onClicked: connectionDialog.openEdit(win.selected)
                                             contentItem: RowLayout {
-                                                spacing: 5
+                                                id: editRow
+                                                spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "edit"; size: 13; color: theme.foreground }
-                                                Label { text: qsTr("Edit"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Edit"); font.pixelSize: 12; color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
                                         Button {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 34
                                             Layout.alignment: Qt.AlignVCenter
+                                            implicitWidth: chkRow.implicitWidth + 12
                                             implicitHeight: 34
                                             topInset: 0
                                             bottomInset: 0
                                             verticalPadding: 0
                                             flat: true
-                                            leftPadding: 6
-                                            rightPadding: 6
+                                            leftPadding: 4
+                                            rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: win.compactInspector && hovered
+                                            ToolTip.text: qsTr("Check")
                                             onClicked: backend.probeSelected()
                                             contentItem: RowLayout {
-                                                spacing: 5
+                                                id: chkRow
+                                                spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "activity"; size: 13; color: theme.foreground }
-                                                Label { text: qsTr("Check"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Check"); font.pixelSize: 12; color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
                                         Button {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 34
                                             Layout.alignment: Qt.AlignVCenter
+                                            implicitWidth: cpyRow.implicitWidth + 12
                                             implicitHeight: 34
                                             topInset: 0
                                             bottomInset: 0
                                             verticalPadding: 0
                                             flat: true
-                                            leftPadding: 6
-                                            rightPadding: 6
+                                            leftPadding: 4
+                                            rightPadding: 4
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
+                                            ToolTip.visible: win.compactInspector && hovered
+                                            ToolTip.text: qsTr("Copy")
                                             onClicked: backend.copyTarget(win.selected.id)
                                             contentItem: RowLayout {
-                                                spacing: 5
+                                                id: cpyRow
+                                                spacing: 4
                                                 Item { Layout.fillWidth: true }
                                                 IconGlyph { name: "copy"; size: 13; color: theme.foreground }
-                                                Label { text: qsTr("Copy"); font.pixelSize: 12; color: theme.foreground }
+                                                Label { visible: !win.compactInspector; text: qsTr("Copy"); font.pixelSize: 12; color: theme.foreground }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
@@ -2174,6 +2469,7 @@ size: 13
 
                                             Label { text: qsTr("Status"); font.pixelSize: 11; color: win.mutedColor }
                                             RowLayout {
+                                                Layout.fillWidth: true
                                                 spacing: 6
                                                 Rectangle {
                                                     Layout.preferredWidth: 7
@@ -2181,7 +2477,12 @@ size: 13
                                                     radius: 3.5
                                                     color: win.probeColor(win.selected.probeState || "unknown")
                                                 }
-                                                Label { text: win.probeLabel(win.selected); font.pixelSize: 12 }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: win.probeLabel(win.selected)
+                                                    font.pixelSize: 12
+                                                    wrapMode: Text.Wrap
+                                                }
                                             }
 
                                             Label { text: qsTr("Host"); font.pixelSize: 11; color: win.mutedColor }
