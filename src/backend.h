@@ -56,7 +56,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool launching READ launching NOTIFY launchingChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
-    Q_PROPERTY(QVariantMap availableTools READ availableTools CONSTANT)
+    Q_PROPERTY(QVariantMap availableTools READ availableTools NOTIFY toolsChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY columnWidthsChanged)
     Q_PROPERTY(int inspectorWidth READ inspectorWidth NOTIFY columnWidthsChanged)
 
@@ -177,8 +177,12 @@ public:
     Q_INVOKABLE bool exportToPath(const QString &path, const QString &format = QStringLiteral("json"));
     Q_INVOKABLE void clearStatus();
     Q_INVOKABLE int defaultPortFor(const QString &protocol, bool useTls = true) const;
+    Q_INVOKABLE QString installPackageForProtocol(const QString &protocol) const;
+    Q_INVOKABLE void installClientForProtocol(const QString &protocol);
+    Q_INVOKABLE void refreshTools();
 
 signals:
+    void toolsChanged();
     void workspacesChanged();
     void columnWidthsChanged();
     void viewModeChanged();
@@ -240,6 +244,7 @@ private:
         Prechecking,
         ProbeDone,
         ProbeBatchDone,
+        InstallingPackage,
         RawError
     };
 
@@ -266,6 +271,7 @@ private:
     void setRawError(const QString &message);
     void refreshStatusText();
     void startNextProbes();
+    QString missingToolMessage(const QString &protocol, const QString &fallback) const;
     void startConnectFlow(const QString &id, bool force, bool forcePrompt);
     void proceedAfterPrecheck(const Connection &conn, bool forcePrompt);
     QVariantMap buildRdpPromptInfo(const Connection &conn, const ResolvedCredential &resolved,
@@ -303,6 +309,7 @@ private:
     QSet<QString> m_collapsedSections;
     QVariantList m_allCredentials;
     QVariantList m_filteredCredentials;
+    QVariantMap m_cachedTools;
 
     QHash<QString, ProbeInfo> m_probes;
     QStringList m_probeQueue;

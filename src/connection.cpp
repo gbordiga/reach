@@ -747,6 +747,8 @@ ResolvedCredential WorkspaceData::resolveCredential(const Connection &host) cons
     };
 
     ResolvedCredential r;
+    if (host.protocol == QStringLiteral("web"))
+        return r;
     const QString mode = host.credentialMode.toLower();
     if (mode == QStringLiteral("none"))
         return r;
@@ -807,7 +809,7 @@ int WorkspaceData::credentialUsageCount(const QString &credId) const {
             ++count;
     }
     for (const Connection &h : hosts) {
-        if (h.credentialMode == QStringLiteral("linked") && h.credentialId == credId)
+        if (h.protocol != QStringLiteral("web") && h.credentialMode == QStringLiteral("linked") && h.credentialId == credId)
             ++count;
     }
     return count;
@@ -1783,11 +1785,11 @@ QList<WorkspaceData> demoWorkspaces() {
                  QStringLiteral("192.168.10.42"), 3389, QStringLiteral("inherit"), {}, false,
                  QStringLiteral("CI Windows runner for desktop packaging."), {}, true),
         makeHost(QStringLiteral("h5"), QStringLiteral("Proxmox Cluster"), QStringLiteral("web"), QStringLiteral("Lab / Hypervisors"),
-                 QStringLiteral("https://pve.lab.example:8006"), 8006, QStringLiteral("inherit"), {}, true,
+                 QStringLiteral("https://pve.lab.example:8006"), 8006, QStringLiteral("none"), {}, true,
                  QStringLiteral("Main virtualization cluster web console."),
                  QStringLiteral("2026-12-25T14:05:00Z")),
         makeHost(QStringLiteral("h6"), QStringLiteral("ESXi Host 01"), QStringLiteral("web"), QStringLiteral("Lab / Hypervisors"),
-                 QStringLiteral("https://192.168.10.201/ui/"), 443, QStringLiteral("linked"), pveRoot.id, false,
+                 QStringLiteral("https://192.168.10.201/ui/"), 443, QStringLiteral("none"), {}, false,
                  QStringLiteral("Dedicated ESXi host console."), {}, true),
         makeHost(QStringLiteral("h7"), QStringLiteral("Portainer"), QStringLiteral("web"), QStringLiteral("Cloud / Production"),
                  QStringLiteral("https://docker.internal.example:9443"), 9443, QStringLiteral("none"), {}, false,

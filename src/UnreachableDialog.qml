@@ -28,6 +28,8 @@ Dialog {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool isWebProto: protocol === "web"
+    readonly property bool missingTool: isErrorOnly && backend.availableTools[protocol] === false
+    readonly property string installPkg: backend.installPackageForProtocol(protocol)
     readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
     readonly property color dangerColor: theme.colors.red || "#e0265c"
@@ -140,6 +142,7 @@ Dialog {
 
             Button {
                 id: editBtn
+                visible: !dlg.missingTool
                 text: qsTr("Edit host")
                 flat: true
                 implicitHeight: 36
@@ -222,6 +225,7 @@ Dialog {
             Button {
                 id: retryBtn
                 objectName: "retryConnectButton"
+                visible: !dlg.missingTool || dlg.installPkg === ""
                 text: qsTr("Retry")
                 implicitHeight: 36
                 topInset: 0
@@ -247,6 +251,40 @@ Dialog {
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            Button {
+                id: installBtn
+                objectName: "installClientButton"
+                visible: dlg.missingTool && dlg.installPkg !== ""
+                text: qsTr("Install %1").arg(dlg.installPkg)
+                implicitHeight: 36
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                leftPadding: 16
+                rightPadding: 16
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    const proto = dlg.protocol
+                    dlg.close()
+                    backend.installClientForProtocol(proto)
+                }
+                background: Rectangle {
+                    color: theme.accent
+                    radius: Math.min(6, theme.radius)
+                    opacity: installBtn.down ? 0.84 : (installBtn.hovered ? 0.92 : 1.0)
+                }
+                contentItem: RowLayout {
+                    spacing: 6
+                    IconGlyph { name: "download"; size: 13; color: theme.accentForeground }
+                    Label {
+                        text: installBtn.text
+                        font.pixelSize: 13
+                        font.bold: true
+                        color: theme.accentForeground
+                    }
                 }
             }
         }

@@ -70,8 +70,9 @@ All commands also accept `--config <file>` to operate on a single workspace file
 
 ### Dependencies (Arch / Omarchy)
 
-- Build: `base-devel`, `cmake`, `qt6-base`, `qt6-declarative`, `qt6-svg`
-- Optional runtime: `freerdp` (RDP), `openssh` (SSH), `libsecret` (keyring via `secret-tool`), `tigervnc` or `remmina` (VNC), `xdg-desktop-portal` (native dialogs)
+- Build: `base-devel`, `cmake`, `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`
+- Runtime (included in Omarchy base): `openssh` (SSH), `libsecret` (`secret-tool` keyring), `xdg-desktop-portal`
+- Optional protocol clients (`omarchy pkg add freerdp tigervnc`): `freerdp` (RDP), `tigervnc` / `remmina` / `krdc` (VNC)
 
 ### Commands
 

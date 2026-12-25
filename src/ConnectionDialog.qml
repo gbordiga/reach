@@ -159,17 +159,19 @@ Dialog {
             return
         }
         const parsedPort = parseInt(portField.text.trim(), 10)
+        const webProto = currentProtocol === "web"
+        const effMode = webProto ? "none" : selectedCredMode
         const payload = {
             name: nameField.text.trim() || host,
             protocol: currentProtocol,
             group: selectedGroup,
             host: host,
             port: isNaN(parsedPort) ? backend.defaultPortFor(currentProtocol, useTlsCheck.checked) : parsedPort,
-            credentialMode: selectedCredMode,
-            credentialId: selectedCredMode === "linked" ? selectedCredId : "",
-            username: selectedCredMode === "custom" ? userField.text.trim() : "",
-            domain: selectedCredMode === "custom" ? domainField.text.trim() : "",
-            keyFile: selectedCredMode === "custom" ? keyField.text.trim() : "",
+            credentialMode: effMode,
+            credentialId: effMode === "linked" ? selectedCredId : "",
+            username: effMode === "custom" ? userField.text.trim() : "",
+            domain: effMode === "custom" ? domainField.text.trim() : "",
+            keyFile: effMode === "custom" ? keyField.text.trim() : "",
             extraArgs: extraArgsField.text.trim(),
             useTls: useTlsCheck.checked,
             ignoreCert: ignoreCertCheck.checked,
@@ -179,11 +181,11 @@ Dialog {
             favorite: favCheck.checked,
             notes: notesField.text
         }
-        const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && selectedCredMode !== "custom")
+        const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && effMode !== "custom")
         if (editing)
-            backend.updateConnection(editId, payload, passwordField.text, removePwd)
+            backend.updateConnection(editId, payload, webProto ? "" : passwordField.text, removePwd)
         else
-            backend.addConnection(payload, passwordField.text)
+            backend.addConnection(payload, webProto ? "" : passwordField.text)
         passwordField.text = ""
         close()
     }
@@ -351,8 +353,10 @@ Dialog {
                 }
             }
 
-            // Centralized credential binding.
+            // Centralized credential binding (not applicable to browser-opened Web consoles).
             Rectangle {
+                objectName: "connectionCredBox"
+                visible: dlg.currentProtocol !== "web"
                 Layout.fillWidth: true
                 implicitHeight: credBoxCol.implicitHeight + 24
                 radius: Math.min(6, theme.radius)

@@ -12,6 +12,7 @@ ApplicationWindow {
     visible: true
     title: "Reach"
     color: theme.background
+    onActiveChanged: if (active) backend.refreshTools()
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -2128,26 +2129,66 @@ size: 15
                                     }
 
                                     Rectangle {
+                                        objectName: "inspectorMissingToolBanner"
                                         visible: win.hasSelection && backend.availableTools[win.selected.protocol || "ssh"] === false
                                         Layout.fillWidth: true
-                                        implicitHeight: toolWarnRow.implicitHeight + 14
+                                        implicitHeight: toolWarnCol.implicitHeight + 16
                                         radius: Math.min(6, theme.radius)
                                         color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.12)
                                         border.width: 1
                                         border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.42)
 
-                                        RowLayout {
-                                            id: toolWarnRow
+                                        ColumnLayout {
+                                            id: toolWarnCol
                                             anchors.fill: parent
                                             anchors.margins: 8
                                             spacing: 7
-                                            IconGlyph { name: "alert"; size: 13; color: win.warnColor }
-                                            Label {
+
+                                            RowLayout {
                                                 Layout.fillWidth: true
-                                                wrapMode: Text.Wrap
-                                                font.pixelSize: 11
-                                                color: theme.foreground
-                                                text: win.missingClientHint(win.selected.protocol || "")
+                                                spacing: 7
+                                                IconGlyph { name: "alert"; size: 13; color: win.warnColor }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    wrapMode: Text.Wrap
+                                                    font.pixelSize: 11
+                                                    color: theme.foreground
+                                                    text: win.missingClientHint(win.selected.protocol || "")
+                                                }
+                                            }
+
+                                            Button {
+                                                id: inspectorInstallBtn
+                                                objectName: "inspectorInstallButton"
+                                                visible: backend.installPackageForProtocol(win.selected.protocol || "") !== ""
+                                                Layout.fillWidth: true
+                                                implicitHeight: 30
+                                                topInset: 0
+                                                bottomInset: 0
+                                                leftPadding: 10
+                                                rightPadding: 10
+                                                Material.roundedScale: theme.radius
+                                                focusPolicy: Qt.NoFocus
+                                                onClicked: backend.installClientForProtocol(win.selected.protocol || "")
+                                                background: Rectangle {
+                                                    color: theme.background
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.55)
+                                                    radius: Math.min(4, theme.radius)
+                                                    opacity: inspectorInstallBtn.down ? 0.72 : (inspectorInstallBtn.hovered ? 0.9 : 1.0)
+                                                }
+                                                contentItem: RowLayout {
+                                                    spacing: 6
+                                                    Item { Layout.fillWidth: true }
+                                                    IconGlyph { name: "download"; size: 12; color: win.warnColor }
+                                                    Label {
+                                                        text: qsTr("Install %1").arg(backend.installPackageForProtocol(win.selected.protocol || ""))
+                                                        font.pixelSize: 11
+                                                        font.bold: true
+                                                        color: theme.foreground
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                }
                                             }
                                         }
                                     }
@@ -2384,8 +2425,9 @@ size: 15
                                         }
                                     }
 
-                                    // Credential Resolution card.
+                                    // Credential Resolution card (not applicable to Web browser launches).
                                     Rectangle {
+                                        visible: (win.selected.protocol || "ssh") !== "web"
                                         Layout.fillWidth: true
                                         implicitHeight: credCard.implicitHeight + 20
                                         radius: Math.min(6, theme.radius)

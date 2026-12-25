@@ -112,6 +112,7 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    m_cachedTools = availableTools();
 }
 
 Backend::~Backend() = default;
@@ -216,6 +217,7 @@ int Backend::credIndexById(const QString &id) const {
 
 void Backend::setToolFinder(ToolFinder finder) {
     m_toolFinder = finder ? std::move(finder) : defaultToolFinder();
+    refreshTools();
 }
 
 void Backend::setLaunchRunner(LaunchRunner runner) {
@@ -386,6 +388,82 @@ QVariantMap Backend::availableTools() const {
         {QStringLiteral("web"), hasWeb},
         {QStringLiteral("keyring"), hasKeyring},
     };
+}
+
+QString Backend::installPackageForProtocol(const QString &protocol) const {
+    const QString p = protocol.toLower();
+    if (p == QStringLiteral("vnc"))
+        return QStringLiteral("tigervnc");
+    if (p == QStringLiteral("rdp"))
+        return QStringLiteral("freerdp");
+    if (p == QStringLiteral("ssh"))
+        return QStringLiteral("openssh");
+    if (p == QStringLiteral("web"))
+        return QStringLiteral("chromium");
+    if (p == QStringLiteral("keyring"))
+        return QStringLiteral("libsecret");
+    return {};
+}
+
+void Backend::installClientForProtocol(const QString &protocol) {
+    const QString pkg = installPackageForProtocol(protocol);
+    if (pkg.isEmpty())
+        return;
+
+    LaunchCommand cmd;
+    const QString floater = m_toolFinder(QStringLiteral("omarchy-launch-floating-terminal-with-presentation"));
+    const QString pkgAdd = m_toolFinder(QStringLiteral("omarchy-pkg-add"));
+    const QString installBrowser = m_toolFinder(QStringLiteral("omarchy-install-browser"));
+
+    if (!floater.isEmpty() && protocol.toLower() == QStringLiteral("web") && !installBrowser.isEmpty()) {
+        cmd.program = floater;
+        cmd.args = {installBrowser, QStringLiteral("chromium")};
+    } else if (!floater.isEmpty() && !pkgAdd.isEmpty()) {
+        cmd.program = floater;
+        cmd.args = {pkgAdd, pkg};
+    } else {
+        const QString script = !pkgAdd.isEmpty()
+            ? QStringLiteral("\"$1\" \"$2\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[reach] installer exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"")
+            : QStringLiteral("sudo pacman -S --needed \"$1\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[reach] pacman exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"");
+        const QStringList innerArgs = !pkgAdd.isEmpty()
+            ? QStringList{QStringLiteral("sh"), QStringLiteral("-c"), script, QStringLiteral("_"), pkgAdd, pkg}
+            : QStringList{QStringLiteral("sh"), QStringLiteral("-c"), script, QStringLiteral("_"), pkg};
+
+        if (const QString tui = m_toolFinder(QStringLiteral("omarchy-launch-tui")); !tui.isEmpty()) {
+            cmd.program = tui;
+            cmd.args = {QStringLiteral("--app-id=org.omarchy.reach.install"), QStringLiteral("--title=Install %1").arg(pkg)};
+            cmd.args.append(innerArgs);
+        } else if (const QString term = m_toolFinder(QStringLiteral("xdg-terminal-exec")); !term.isEmpty()) {
+            cmd.program = term;
+            cmd.args = {QStringLiteral("-e")};
+            cmd.args.append(innerArgs);
+        } else if (const QString foot = m_toolFinder(QStringLiteral("foot")); !foot.isEmpty()) {
+            cmd.program = foot;
+            cmd.args = {QStringLiteral("--app-id=org.omarchy.reach.install"), QStringLiteral("-T"), QStringLiteral("Install %1").arg(pkg)};
+            cmd.args.append(innerArgs);
+        } else {
+            const QString msg = tr("No terminal launcher found — run: omarchy install terminal foot.");
+            setRawError(msg);
+            emit launchFailed(QString(), pkg, protocol, msg);
+            return;
+        }
+    }
+
+    QString err;
+    if (!m_launchRunner(cmd, {}, &err)) {
+        setRawError(err);
+        emit launchFailed(QString(), pkg, protocol, err);
+        return;
+    }
+    setStatus(StatusKind::InstallingPackage, false, {pkg});
+}
+
+void Backend::refreshTools() {
+    const QVariantMap current = availableTools();
+    if (m_cachedTools != current) {
+        m_cachedTools = current;
+        emit toolsChanged();
+    }
 }
 
 void Backend::pushUndoSnapshot() {
@@ -1530,6 +1608,18 @@ QVariantMap Backend::buildRdpPromptInfo(const Connection &conn, const ResolvedCr
     };
 }
 
+QString Backend::missingToolMessage(const QString &protocol, const QString &fallback) const {
+    if (protocol == QStringLiteral("vnc"))
+        return tr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).");
+    if (protocol == QStringLiteral("rdp"))
+        return tr("No RDP client installed — run: omarchy pkg add freerdp.");
+    if (protocol == QStringLiteral("ssh"))
+        return tr("SSH client not installed — run: omarchy pkg add openssh.");
+    if (protocol == QStringLiteral("web"))
+        return tr("No browser launcher found — run: omarchy install browser chromium.");
+    return fallback;
+}
+
 void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) {
     const int idx = hostIndexById(id);
     if (idx < 0)
@@ -1539,15 +1629,7 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
     const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
     const LaunchCommand checkCmd = buildLaunchCommand(conn, resolved, false, m_toolFinder);
     if (!checkCmd.isValid()) {
-        QString reason = checkCmd.error;
-        if (conn.protocol == QStringLiteral("vnc"))
-            reason = tr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).");
-        else if (conn.protocol == QStringLiteral("rdp"))
-            reason = tr("No RDP client installed — run: omarchy pkg add freerdp.");
-        else if (conn.protocol == QStringLiteral("ssh"))
-            reason = tr("SSH client not installed — run: omarchy pkg add openssh.");
-        else if (conn.protocol == QStringLiteral("web"))
-            reason = tr("No browser launcher found — run: omarchy install browser chromium.");
+        const QString reason = missingToolMessage(conn.protocol, checkCmd.error);
         setRawError(reason);
         emit launchFailed(conn.id, conn.name, conn.protocol, reason);
         return;
@@ -1812,8 +1894,9 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
     const bool useStdin = (forceStdin || !password.isEmpty()) && conn.protocol == QStringLiteral("rdp");
     const LaunchCommand cmd = buildLaunchCommand(conn, resolved, useStdin, m_toolFinder);
     if (!cmd.isValid()) {
-        setRawError(cmd.error);
-        emit launchFailed(conn.id, conn.name, conn.protocol, cmd.error);
+        const QString reason = missingToolMessage(conn.protocol, cmd.error);
+        setRawError(reason);
+        emit launchFailed(conn.id, conn.name, conn.protocol, reason);
         return;
     }
 
@@ -2152,6 +2235,9 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::ProbeBatchDone:
         m_statusMessage = tr("%1 of %2 hosts reachable").arg(m_statusCount).arg(m_statusCount2);
+        break;
+    case StatusKind::InstallingPackage:
+        m_statusMessage = tr("Opening installer for %1…").arg(m_statusArgs.value(0));
         break;
     case StatusKind::RawError:
         m_statusMessage = m_statusArgs.value(0);

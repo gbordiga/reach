@@ -297,6 +297,18 @@ private slots:
         QCOMPARE(reloaded.credentialCount(), 1);
         reloaded.undo();
         QCOMPARE(reloaded.credentialCount(), 2);
+
+        // Web connections never resolve or bind workspace/group/linked credentials.
+        const QString webId = reloaded.addConnection({
+            {"name", "proxmox-ui"},
+            {"protocol", "web"},
+            {"group", "Lab / Servers"},
+            {"host", "https://10.0.0.200:8006"},
+            {"credentialMode", "linked"},
+            {"credentialId", credGrp},
+        });
+        QVERIFY(!webId.isEmpty());
+        QCOMPARE(reloaded.selectedConnection().value("resolvedCredential").toMap().value("sourceKind").toString(), QString("none"));
     }
 
     void workspaceCrudAndLegacyV1Migration() {
@@ -576,6 +588,29 @@ Host app-internal
         backend.connectById(vncId);
         QTRY_COMPARE(failedProto, QString("vnc"));
         QVERIFY(failedReason.contains("VNC", Qt::CaseInsensitive));
+
+        // Direct package installer integration: maps protocol -> Arch/Omarchy package and launches official installer.
+        QCOMPARE(backend.installPackageForProtocol("vnc"), QString("tigervnc"));
+        QCOMPARE(backend.installPackageForProtocol("rdp"), QString("freerdp"));
+        QCOMPARE(backend.installPackageForProtocol("ssh"), QString("openssh"));
+        QCOMPARE(backend.installPackageForProtocol("web"), QString("chromium"));
+
+        LaunchCommand installCmd;
+        backend.setLaunchRunner([&](const LaunchCommand &cmd, const QByteArray &, QString *) {
+            installCmd = cmd;
+            return true;
+        });
+        int toolsSignalCount = 0;
+        connect(&backend, &Backend::toolsChanged, this, [&]() { ++toolsSignalCount; });
+        backend.setToolFinder(fakeTools({"omarchy-launch-floating-terminal-with-presentation", "omarchy-pkg-add"}));
+        QVERIFY(toolsSignalCount == 0);
+        backend.installClientForProtocol("vnc");
+        QCOMPARE(installCmd.program, QString("/usr/bin/omarchy-launch-floating-terminal-with-presentation"));
+        QCOMPARE(installCmd.args, (QStringList{"/usr/bin/omarchy-pkg-add", "tigervnc"}));
+
+        backend.setToolFinder(fakeTools({"vncviewer"}));
+        QCOMPARE(backend.availableTools().value("vnc").toBool(), true);
+        QVERIFY(toolsSignalCount >= 1);
     }
 
     void groupHierarchyCrudAndEmptyFolders() {
@@ -1193,6 +1228,12 @@ Host app-internal
         QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
         QTRY_VERIFY(connDlg->property("opened").toBool());
         maybeSave("dialog-connection");
+        if (const QVariantMap webHost = backend.connections().value(1).toMap(); webHost.value("protocol").toString() == "web") {
+            QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(webHost)));
+            auto *credBox = window->findChild<QObject *>("connectionCredBox");
+            QVERIFY(credBox);
+            QTRY_VERIFY(!credBox->property("visible").toBool());
+        }
         // Simulate adding/selecting custom credential on an RDP host and ensure modal never overflows window.
         if (const QVariantMap rdpHost = backend.connections().value(2).toMap(); !rdpHost.isEmpty()) {
             QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(rdpHost)));
@@ -1290,6 +1331,20 @@ Host app-internal
                                   Q_ARG(QVariant, QString("Timed out reaching 10.0.0.254:80 — verify your network or VPN connection.")));
         QTRY_VERIFY(unreachDlg->property("opened").toBool());
         maybeSave("dialog-unreachable");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!unreachDlg->property("visible").toBool());
+
+        // Missing VNC client alert displays the one-click Install tigervnc CTA button.
+        QMetaObject::invokeMethod(unreachDlg, "openLaunchError",
+                                  Q_ARG(QVariant, QString("h8")),
+                                  Q_ARG(QVariant, QString("rack-kvm-01")),
+                                  Q_ARG(QVariant, QString("vnc")),
+                                  Q_ARG(QVariant, QString("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).")));
+        QTRY_VERIFY(unreachDlg->property("opened").toBool());
+        auto *installBtn = window->findChild<QObject *>("installClientButton");
+        QVERIFY(installBtn);
+        QTRY_VERIFY(installBtn->property("visible").toBool());
+        maybeSave("dialog-missing-vnc");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
