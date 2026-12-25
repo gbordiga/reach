@@ -405,6 +405,20 @@ Host app-internal
         QCOMPARE(stats.skippedTrash, 1);
         QCOMPARE(imported[0].group, QString("Lab / Servers"));
         QCOMPARE(imported[1].name, QString("vCenter"));
+        QCOMPARE(imported[2].protocol, QString("web"));
+        QCOMPARE(imported[2].targetUrl(), QString("https://10.1.2.20/ui/"));
+        QCOMPARE(imported[2].ignoreCert, true);
+
+        // Legacy workspace v2 JSON with protocol "vmware" also migrates cleanly to "web" (/ui/).
+        const Connection migratedVm = Connection::fromJson(QJsonObject{
+            {"id", "legacy-vm"},
+            {"name", "esxi-old"},
+            {"protocol", "vmware"},
+            {"host", "10.9.8.7"},
+            {"useTls", true},
+        });
+        QCOMPARE(migratedVm.protocol, QString("web"));
+        QCOMPARE(migratedVm.targetUrl(), QString("https://10.9.8.7/ui/"));
     }
 
     void encryptedRtszIsRejectedCleanly() {
@@ -461,18 +475,18 @@ Host app-internal
         QCOMPARE(buildLaunchCommand(vnc, {}, false, fakeTools({"remmina"})).args,
                  (QStringList{"-c", "vnc://10.0.0.9:5901"}));
 
-        Connection vm;
-        vm.protocol = "vmware";
-        vm.host = "10.0.0.201";
-        vm.useTls = true;
-        QCOMPARE(buildLaunchCommand(vm, {}, false, fakeTools({"omarchy-launch-webapp"})).args,
+        Connection web;
+        web.protocol = "web";
+        web.host = "10.0.0.201/ui/";
+        web.useTls = true;
+        QCOMPARE(buildLaunchCommand(web, {}, false, fakeTools({"omarchy-launch-webapp"})).args,
                  QStringList{"https://10.0.0.201/ui/"});
 
-        vm.ignoreCert = true;
-        const LaunchCommand insecureVm = buildLaunchCommand(vm, {}, false, fakeTools({"omarchy-launch-webapp"}));
-        QVERIFY(insecureVm.args.contains("--ignore-certificate-errors"));
-        QVERIFY(insecureVm.args.contains("--test-type"));
-        QVERIFY(std::any_of(insecureVm.args.cbegin(), insecureVm.args.cend(),
+        web.ignoreCert = true;
+        const LaunchCommand insecureWeb = buildLaunchCommand(web, {}, false, fakeTools({"omarchy-launch-webapp"}));
+        QVERIFY(insecureWeb.args.contains("--ignore-certificate-errors"));
+        QVERIFY(insecureWeb.args.contains("--test-type"));
+        QVERIFY(std::any_of(insecureWeb.args.cbegin(), insecureWeb.args.cend(),
                             [](const QString &a) { return a.startsWith("--user-data-dir="); }));
     }
 
@@ -824,7 +838,7 @@ Host app-internal
                 protoOrder << row.value("protocol").toString();
             }
         }
-        QCOMPARE(protoOrder, (QStringList{"ssh", "rdp", "vnc", "web", "vmware"}));
+        QCOMPARE(protoOrder, (QStringList{"ssh", "rdp", "vnc", "web"}));
 
         // Side column widths persist independently per workspace across switches and reloads.
         QTemporaryDir persistDir;

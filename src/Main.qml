@@ -75,7 +75,6 @@ ApplicationWindow {
         case "rdp": return theme.colors.blue || theme.accent
         case "vnc": return theme.colors.orange || theme.accent
         case "web": return theme.colors.cyan || theme.accent
-        case "vmware": return theme.colors.magenta || theme.accent
         default: return theme.accent
         }
     }
@@ -199,7 +198,7 @@ ApplicationWindow {
             if (conn.ignoreCert) parts.push(qsTr("Cert: ignore"))
         } else if (conn.protocol === "ssh" && conn.extraArgs) {
             parts.push(conn.extraArgs)
-        } else if ((conn.protocol === "web" || conn.protocol === "vmware") && conn.useTls === false) {
+        } else if (conn.protocol === "web" && conn.useTls === false) {
             parts.push(qsTr("HTTP"))
         }
         return parts.join(" · ")
@@ -281,7 +280,6 @@ ApplicationWindow {
     Shortcut { sequence: "3"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("rdp") }
     Shortcut { sequence: "4"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("vnc") }
     Shortcut { sequence: "5"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("web") }
-    Shortcut { sequence: "6"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("vmware") }
     Shortcut {
         sequence: "Escape"
         enabled: !win.dialogOpen
@@ -1056,8 +1054,7 @@ size: 15
                                         { key: "ssh", label: "SSH", dot: "ssh" },
                                         { key: "rdp", label: "RDP", dot: "rdp" },
                                         { key: "vnc", label: "VNC", dot: "vnc" },
-                                        { key: "web", label: "Web", dot: "web" },
-                                        { key: "vmware", label: "VMware", dot: "vmware" }
+                                        { key: "web", label: "Web", dot: "web" }
                                     ]
                                     delegate: Rectangle {
                                         required property var modelData

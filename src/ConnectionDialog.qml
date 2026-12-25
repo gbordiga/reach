@@ -110,7 +110,7 @@ Dialog {
         creatingFolder = false
         newFolderField.text = ""
         nameField.text = conn.name || ""
-        const protos = ["ssh", "rdp", "vnc", "web", "vmware"]
+        const protos = ["ssh", "rdp", "vnc", "web"]
         const pIdx = protos.indexOf(conn.protocol || "ssh")
         protoBox.currentIndex = pIdx >= 0 ? pIdx : 0
         selectedGroup = conn.group || ""
@@ -236,8 +236,7 @@ Dialog {
                         { text: "SSH", value: "ssh" },
                         { text: "RDP", value: "rdp" },
                         { text: "VNC", value: "vnc" },
-                        { text: "Web", value: "web" },
-                        { text: "VMware", value: "vmware" }
+                        { text: "Web", value: "web" }
                     ]
                     onActivated: {
                         portField.text = String(backend.defaultPortFor(currentValue, useTlsCheck.checked))
@@ -501,7 +500,7 @@ Dialog {
                 }
                 CheckBox {
                     id: useTlsCheck
-                    visible: dlg.currentProtocol === "web" || dlg.currentProtocol === "vmware"
+                    visible: dlg.currentProtocol === "web"
                     text: qsTr("Use HTTPS")
                     onToggled: {
                         if (!dlg.editing)
@@ -510,7 +509,7 @@ Dialog {
                 }
                 CheckBox {
                     id: ignoreCertCheck
-                    visible: dlg.currentProtocol === "rdp" || dlg.currentProtocol === "web" || dlg.currentProtocol === "vmware"
+                    visible: dlg.currentProtocol === "rdp" || dlg.currentProtocol === "web"
                     text: qsTr("Ignore certificate errors")
                 }
                 CheckBox {

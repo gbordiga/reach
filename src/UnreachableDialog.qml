@@ -27,7 +27,7 @@ Dialog {
     signal editHostRequested(string id)
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool isWebProto: protocol === "web" || protocol === "vmware"
+    readonly property bool isWebProto: protocol === "web"
     readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
     readonly property color dangerColor: theme.colors.red || "#e0265c"

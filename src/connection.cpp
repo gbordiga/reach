@@ -259,9 +259,30 @@ QStringList Connection::protocols() {
         QStringLiteral("rdp"),
         QStringLiteral("vnc"),
         QStringLiteral("web"),
-        QStringLiteral("vmware"),
     };
 }
+
+namespace {
+QString formatWebUrl(const QString &rawHost, bool useTls, int port, const QString &defaultPath = {}) {
+    const QString trimmed = rawHost.trimmed();
+    if (trimmed.isEmpty())
+        return {};
+    if (trimmed.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+        || trimmed.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+        return trimmed;
+    }
+    const QString scheme = useTls ? QStringLiteral("https") : QStringLiteral("http");
+    const int defPort = useTls ? 443 : 80;
+    const QString h = trimmed.contains(QLatin1Char(':')) && !trimmed.startsWith(QLatin1Char('['))
+        ? QStringLiteral("[%1]").arg(trimmed)
+        : trimmed;
+    const QString portPart = (port > 0 && port != defPort && !h.contains(QLatin1Char('/')))
+        ? QStringLiteral(":%1").arg(port)
+        : QString();
+    const QString suffix = (!defaultPath.isEmpty() && !trimmed.contains(QLatin1Char('/'))) ? defaultPath : QString();
+    return QStringLiteral("%1://%2%3%4").arg(scheme, h, portPart, suffix);
+}
+} // namespace
 
 QStringList Connection::credentialModes() {
     return {
@@ -288,8 +309,6 @@ int Connection::defaultPort(const QString &protocol, bool useTls) {
         return 3389;
     if (p == QStringLiteral("vnc"))
         return 5900;
-    if (p == QStringLiteral("vmware"))
-        return 443;
     if (p == QStringLiteral("web"))
         return useTls ? 443 : 80;
     return 0;
@@ -333,12 +352,16 @@ Connection Connection::fromJson(const QJsonObject &obj) {
         c.id = newId();
     c.name = obj.value(QStringLiteral("name")).toString().trimmed();
     const QString proto = obj.value(QStringLiteral("protocol")).toString().toLower();
-    c.protocol = isValidProtocol(proto) ? proto : QStringLiteral("ssh");
+    const bool wasVmware = (proto == QStringLiteral("vmware"));
+    c.protocol = wasVmware ? QStringLiteral("web")
+                           : (isValidProtocol(proto) ? proto : QStringLiteral("ssh"));
     c.group = normalizeGroupPath(obj.value(QStringLiteral("group")).toString());
     c.host = obj.value(QStringLiteral("host")).toString().trimmed();
     c.useTls = obj.value(QStringLiteral("useTls")).toBool(true);
     const int p = obj.value(QStringLiteral("port")).toInt(0);
     c.port = (p > 0 && p <= 65535) ? p : defaultPort(c.protocol, c.useTls);
+    if (wasVmware && !c.host.isEmpty())
+        c.host = formatWebUrl(c.host, c.useTls, c.port, QStringLiteral("/ui/"));
     c.credentialId = obj.value(QStringLiteral("credentialId")).toString().trimmed();
     c.username = obj.value(QStringLiteral("username")).toString().trimmed();
     c.domain = obj.value(QStringLiteral("domain")).toString().trimmed();
@@ -486,29 +509,11 @@ QString Connection::probeHost() const {
 }
 
 QString Connection::targetUrl() const {
-    const QString trimmed = host.trimmed();
-    if (trimmed.isEmpty())
-        return {};
-    if (trimmed.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
-        || trimmed.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
-        return trimmed;
-    }
-    const QString scheme = useTls ? QStringLiteral("https") : QStringLiteral("http");
-    const int p = effectivePort();
-    const int defPort = useTls ? 443 : 80;
-    const QString h = trimmed.contains(QLatin1Char(':')) && !trimmed.startsWith(QLatin1Char('['))
-        ? QStringLiteral("[%1]").arg(trimmed)
-        : trimmed;
-    const QString portPart = (p > 0 && p != defPort && !h.contains(QLatin1Char('/')))
-        ? QStringLiteral(":%1").arg(p)
-        : QString();
-    if (protocol == QStringLiteral("vmware") && !trimmed.contains(QLatin1Char('/')))
-        return QStringLiteral("%1://%2%3/ui/").arg(scheme, h, portPart);
-    return QStringLiteral("%1://%2%3").arg(scheme, h, portPart);
+    return formatWebUrl(host, useTls, effectivePort());
 }
 
 QString Connection::displayTarget(const QString &effectiveUser, const QString &effectiveDomain) const {
-    if (protocol == QStringLiteral("web") || protocol == QStringLiteral("vmware"))
+    if (protocol == QStringLiteral("web"))
         return targetUrl();
     const QString pHost = probeHost();
     const int p = effectivePort();
@@ -527,7 +532,7 @@ QString Connection::displayTarget(const QString &effectiveUser, const QString &e
 }
 
 QString Connection::copyText(const QString &effectiveUser, const QString &effectiveKeyFile) const {
-    if (protocol == QStringLiteral("web") || protocol == QStringLiteral("vmware"))
+    if (protocol == QStringLiteral("web"))
         return targetUrl();
     if (protocol == QStringLiteral("ssh")) {
         const QString user = effectiveUser.isEmpty() ? username : effectiveUser;
@@ -1061,16 +1066,19 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         }
 
         QString protocol;
-        if (obj.tag == QStringLiteral("RoyalRDSConnection"))
+        bool fromRoyalVmware = false;
+        if (obj.tag == QStringLiteral("RoyalRDSConnection")) {
             protocol = QStringLiteral("rdp");
-        else if (obj.tag == QStringLiteral("RoyalSSHConnection"))
+        } else if (obj.tag == QStringLiteral("RoyalSSHConnection")) {
             protocol = QStringLiteral("ssh");
-        else if (obj.tag == QStringLiteral("RoyalWebConnection"))
+        } else if (obj.tag == QStringLiteral("RoyalWebConnection")) {
             protocol = QStringLiteral("web");
-        else if (obj.tag == QStringLiteral("RoyalVMwareConnection"))
-            protocol = QStringLiteral("vmware");
-        else
+        } else if (obj.tag == QStringLiteral("RoyalVMwareConnection")) {
+            protocol = QStringLiteral("web");
+            fromRoyalVmware = true;
+        } else {
             continue;
+        }
 
         bool inTrash = false;
         const QString group = resolveGroup(obj.fields.value(QStringLiteral("ParentID")), &inTrash);
@@ -1104,18 +1112,18 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         bool hasHttp = false;
         const QString extractedHost = extractHostFromUri(uri, &parsedPort, &hasHttps, &hasHttp);
 
-        if (protocol == QStringLiteral("web")) {
+        if (fromRoyalVmware) {
+            const QString useHttpsStr = obj.fields.value(QStringLiteral("UseHttps")).trimmed();
+            c.useTls = useHttpsStr.compare(QStringLiteral("False"), Qt::CaseInsensitive) != 0 && !hasHttp;
+            const int svcPort = obj.fields.value(QStringLiteral("ServicePort")).toInt();
+            c.port = svcPort > 0 ? svcPort : (parsedPort > 0 ? parsedPort : Connection::defaultPort(QStringLiteral("web"), c.useTls));
+            c.host = formatWebUrl(extractedHost, c.useTls, c.port, QStringLiteral("/ui/"));
+        } else if (protocol == QStringLiteral("web")) {
             c.host = uri;
             c.useTls = !hasHttp;
             if (hasHttps)
                 c.useTls = true;
             c.port = parsedPort > 0 ? parsedPort : Connection::defaultPort(protocol, c.useTls);
-        } else if (protocol == QStringLiteral("vmware")) {
-            const QString useHttpsStr = obj.fields.value(QStringLiteral("UseHttps")).trimmed();
-            c.useTls = useHttpsStr.compare(QStringLiteral("False"), Qt::CaseInsensitive) != 0 && !hasHttp;
-            c.host = extractedHost;
-            const int svcPort = obj.fields.value(QStringLiteral("ServicePort")).toInt();
-            c.port = svcPort > 0 ? svcPort : (parsedPort > 0 ? parsedPort : 443);
         } else if (protocol == QStringLiteral("rdp")) {
             c.host = extractedHost;
             const int rdpPort = obj.fields.value(QStringLiteral("RDPPort")).toInt();
@@ -1340,7 +1348,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
         return cmd;
     }
 
-    if (proto == QStringLiteral("web") || proto == QStringLiteral("vmware")) {
+    if (proto == QStringLiteral("web")) {
         const QString url = connection.targetUrl();
         if (const QString webapp = findTool(QStringLiteral("omarchy-launch-webapp")); !webapp.isEmpty()) {
             cmd.program = webapp;
@@ -1683,8 +1691,8 @@ QList<WorkspaceData> demoWorkspaces() {
                  QStringLiteral("https://pve.lab.example:8006"), 8006, QStringLiteral("inherit"), {}, true,
                  QStringLiteral("Main virtualization cluster web console."),
                  QStringLiteral("2026-12-25T14:05:00Z")),
-        makeHost(QStringLiteral("h6"), QStringLiteral("ESXi Host 01"), QStringLiteral("vmware"), QStringLiteral("Lab / Hypervisors"),
-                 QStringLiteral("192.168.10.201"), 443, QStringLiteral("linked"), pveRoot.id, false,
+        makeHost(QStringLiteral("h6"), QStringLiteral("ESXi Host 01"), QStringLiteral("web"), QStringLiteral("Lab / Hypervisors"),
+                 QStringLiteral("https://192.168.10.201/ui/"), 443, QStringLiteral("linked"), pveRoot.id, false,
                  QStringLiteral("Dedicated ESXi host console."), {}, true),
         makeHost(QStringLiteral("h7"), QStringLiteral("Portainer"), QStringLiteral("web"), QStringLiteral("Cloud / Production"),
                  QStringLiteral("https://docker.internal.example:9443"), 9443, QStringLiteral("none"), {}, false,

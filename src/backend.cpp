@@ -589,7 +589,6 @@ void Backend::rebuildView() {
             if (p == QStringLiteral("rdp")) return QStringLiteral("RDP");
             if (p == QStringLiteral("vnc")) return QStringLiteral("VNC");
             if (p == QStringLiteral("web")) return QStringLiteral("Web");
-            if (p == QStringLiteral("vmware")) return QStringLiteral("VMware");
             return p.toUpper();
         };
 
@@ -1566,7 +1565,7 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
     setStatus(StatusKind::Prechecking, false, {conn.name});
 
     const QString wsId = currentWorkspace().meta.id;
-    const QString targetDisplay = (conn.protocol == QStringLiteral("web") || conn.protocol == QStringLiteral("vmware"))
+    const QString targetDisplay = (conn.protocol == QStringLiteral("web"))
         ? conn.targetUrl()
         : QStringLiteral("%1:%2").arg(host).arg(port);
 

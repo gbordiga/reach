@@ -12,7 +12,6 @@ Rectangle {
         case "rdp": return "RDP"
         case "vnc": return "VNC"
         case "web": return "WEB"
-        case "vmware": return "VM"
         case "ssh-key": return "KEY"
         case "password": return "PWD"
         case "user": return "USER"
@@ -26,7 +25,6 @@ Rectangle {
         case "rdp": return theme.colors.blue || theme.accent
         case "vnc": return theme.colors.orange || theme.accent
         case "web": return theme.colors.cyan || theme.accent
-        case "vmware": return theme.colors.magenta || theme.accent
         case "ssh-key": return theme.colors.green || theme.accent
         case "password": return theme.colors.blue || theme.accent
         case "user": return theme.colors.cyan || theme.accent

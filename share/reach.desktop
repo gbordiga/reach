@@ -11,4 +11,4 @@ Icon=reach
 Terminal=false
 Categories=Network;RemoteAccess;
 StartupWMClass=reach
-Keywords=ssh;rdp;vnc;vmware;remote;royalts;rtsz;
+Keywords=ssh;rdp;vnc;web;remote;royalts;rtsz;

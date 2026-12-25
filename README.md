@@ -4,7 +4,7 @@
 
 A minimal, keyboard-first remote access launcher built natively for [Omarchy](https://omarchy.org) with C++17 and Qt 6 Quick — inspired by Royal TS and Termius, without Electron or bloated vaults.
 
-Reach organizes **Workspaces** of SSH, RDP, VNC, Web consoles, and VMware/hypervisor hosts with **centralized, inheritable credentials** stored cleanly in your OS keyring, in one sharp window that follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language live (`en`, `it`, `da`, plus RTL mirroring).
+Reach organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hypervisors such as ESXi/Proxmox) with **centralized, inheritable credentials** stored cleanly in your OS keyring, in one sharp window that follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language live (`en`, `it`, `da`, plus RTL mirroring).
 
 ![Reach centralized credentials](docs/credentials.png)
 
@@ -14,11 +14,11 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, Web consoles, and VMware/hyperv
 - **Open standard file format (`reach.workspace/v2`):** git-friendly JSON validated by [`schemas/reach-workspace.schema.json`](schemas/reach-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` migrates automatically.
 - **Centralized credentials & inheritance:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace and resolve them per host via `inherit` (group hierarchy → workspace default), `linked`, `custom`, or `none`. Secrets stay strictly in your OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
 - **Open interoperability + optional Royal TS import:** import/export Reach Workspace JSON and standard OpenSSH `~/.ssh/config` blocks. Unencrypted Royal TS `.rtsz` XML import is available as an optional migration option and automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
-- **Five protocols, native launchers:**
+- **Four protocols, native launchers:**
   - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so auth or host errors stay readable
   - **RDP** via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`) with `/cert:tofu`, `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, and keyring passwords piped over an anonymous stdin pipe (`/from-stdin:force`)
   - **VNC** via `vncviewer` / `xtigervncviewer` / `gvncviewer` / `remmina`
-  - **Web** and **VMware** (`/ui/`) via `omarchy-launch-webapp` (fallback browser / `xdg-open`)
+  - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports cleanly as `web` `/ui/`)
 - **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
 - **Responsive layout with accordion grouping:** sort by `Group` or `Protocol` to fold/unfold collapsible sections cleanly, resize either side column via draggable dividers (saved per workspace; double-click to reset), and shrink down smoothly to compact split widths.
 - **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`6`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
@@ -42,7 +42,7 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, Web consoles, and VMware/hyperv
 | `C` | Copy target URL or `ssh` command |
 | `D` | Duplicate selected item |
 | `Delete` | Delete selected item (with usage warning for credentials) |
-| `1` – `6` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`, `VMware`) |
+| `1` – `5` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `?` or `F1` | Show or hide keyboard shortcuts |
 | `Escape` | Close popup/dialog or clear search |
@@ -55,7 +55,7 @@ Single-key shortcuts pause automatically while typing in any search field or dia
 ```bash
 reach workspaces list|create|remove [--color <c>] [--json]
 reach credentials list|add|remove [--workspace <name>] [--json]
-reach list [--workspace <name>] [--protocol ssh|rdp|vnc|web|vmware] [--group <path>] [--search <text>] [--json]
+reach list [--workspace <name>] [--protocol ssh|rdp|vnc|web] [--group <path>] [--search <text>] [--json]
 reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--json]
 reach remove <id> [--workspace <name>] [--json]
 reach import <file> [--format auto|json|ssh|rtsz] [--workspace <name>] [--json]

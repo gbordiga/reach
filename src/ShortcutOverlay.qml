@@ -59,7 +59,7 @@ Popup {
                     { keys: "C", action: qsTr("Copy target or SSH command") },
                     { keys: "D", action: qsTr("Duplicate selected item") },
                     { keys: "Delete", action: qsTr("Delete selected item") },
-                    { keys: "1 – 6", action: qsTr("Filter by protocol") },
+                    { keys: "1 – 5", action: qsTr("Filter by protocol") },
                     { keys: "Ctrl+Z / Ctrl+Shift+Z", action: qsTr("Undo / Redo") },
                     { keys: "?  or  F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Escape", action: qsTr("Close dialog or clear search") },

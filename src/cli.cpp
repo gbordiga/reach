@@ -53,7 +53,7 @@ QString helpText() {
         "  reach [open] [--demo] [<file>]\n"
         "  reach workspaces list|create|remove [--json]\n"
         "  reach credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach list [--workspace <name>] [--config <file>] [--protocol <ssh|rdp|vnc|web|vmware>] [--group <name>] [--search <text>] [--json]\n"
+        "  reach list [--workspace <name>] [--config <file>] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
         "  reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
         "  reach remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  reach import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
@@ -338,7 +338,7 @@ int runCli(const QStringList &rawArgs) {
         c.credentialId = takeOption(args, QStringLiteral("--credential")).trimmed();
         const QString portStr = takeOption(args, QStringLiteral("--port"));
         if (!Connection::isValidProtocol(c.protocol)) {
-            writeErr(QStringLiteral("Invalid protocol (expected ssh, rdp, vnc, web, or vmware)."));
+            writeErr(QStringLiteral("Invalid protocol (expected ssh, rdp, vnc, or web)."));
             return 1;
         }
         if (c.probeHost().isEmpty()) {
