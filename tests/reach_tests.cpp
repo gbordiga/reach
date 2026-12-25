@@ -948,6 +948,22 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!hostMoreMenu->property("visible").toBool());
 
+        // Hovering and clicking the tree folder `...` button opens the folder context menu.
+        auto *grpMore = item(window->contentItem(), "groupMoreButton_0");
+        QVERIFY(grpMore);
+        QVERIFY(grpMore->width() >= 18.0);
+        const QPoint morePt = grpMore->mapToScene(QPointF(grpMore->width() / 2.0, grpMore->height() / 2.0)).toPoint();
+        QTest::mouseMove(window, morePt);
+        QTest::qWait(50);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, morePt);
+        auto *grpMenu = window->findChild<QObject *>("groupContextMenu");
+        QVERIFY(grpMenu);
+        QTRY_VERIFY(grpMenu->property("opened").toBool());
+        QVERIFY(grpMenu->property("width").toReal() >= 180.0);
+        maybeSave("group-context-menu");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!grpMenu->property("visible").toBool());
+
         // Workspace switcher popup opens cleanly.
         auto *wsBtn = item(window->contentItem(), "workspaceSwitcher");
         QVERIFY(wsBtn);

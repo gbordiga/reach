@@ -592,7 +592,9 @@ size: 14
 
                                 delegate: Rectangle {
                                     id: grpRowRect
+                                    required property int index
                                     required property var modelData
+                                    objectName: "groupRow_" + index
                                     readonly property bool active: backend.groupFilter === modelData.path
                                     readonly property bool rowHovered: grpHover.hovered
                                     width: ListView.view.width
@@ -616,11 +618,26 @@ size: 14
                                         }
                                     }
 
+                                    // Background click/right-click placed beneath RowLayout so child buttons receive clicks.
+                                    MouseArea {
+                                        cursorShape: Qt.PointingHandCursor
+                                        anchors.fill: parent
+                                        z: 0
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        onClicked: function(mouse) {
+                                            if (mouse.button === Qt.RightButton)
+                                                groupContextMenu.openFor(modelData.path, modelData.count, grpRowRect, mouse.x, mouse.y)
+                                            else
+                                                backend.setGroupFilter(modelData.path)
+                                        }
+                                    }
+
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 6 + modelData.depth * 14
                                         anchors.rightMargin: 6
                                         spacing: 4
+                                        z: 1
 
                                         Item {
                                             Layout.preferredWidth: 16
@@ -655,13 +672,14 @@ size: 14
                                         }
 
                                         Item {
-                                            visible: grpRowRect.rowHovered && !win.compactWidth
+                                            visible: !win.compactWidth
                                             Layout.preferredWidth: 20
                                             Layout.preferredHeight: 20
-                                            z: 2
+                                            opacity: (grpRowRect.rowHovered || grpRowRect.active) ? 1.0 : 0.0
                                             IconGlyph { anchors.centerIn: parent; name: "folder-plus"; size: 12; color: win.mutedColor }
                                             MouseArea {
                                                 anchors.fill: parent
+                                                enabled: grpRowRect.rowHovered || grpRowRect.active
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: groupDialog.openCreate(modelData.path, true)
                                             }
@@ -669,20 +687,21 @@ size: 14
 
                                         Item {
                                             id: grpMoreHandle
-                                            visible: grpRowRect.rowHovered
+                                            objectName: "groupMoreButton_" + grpRowRect.index
                                             Layout.preferredWidth: 20
                                             Layout.preferredHeight: 20
-                                            z: 2
+                                            opacity: (grpRowRect.rowHovered || grpRowRect.active) ? 1.0 : 0.0
                                             IconGlyph { anchors.centerIn: parent; name: "more"; size: 12; color: win.mutedColor }
                                             MouseArea {
                                                 anchors.fill: parent
+                                                enabled: grpRowRect.rowHovered || grpRowRect.active
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: groupContextMenu.openFor(modelData.path, modelData.count, grpMoreHandle, 0, grpMoreHandle.height)
                                             }
                                         }
 
                                         IconGlyph {
-                                            visible: modelData.defaultCredentialId !== "" && !grpRowRect.rowHovered
+                                            visible: modelData.defaultCredentialId !== ""
                                             name: "key"
                                             size: 11
                                             color: theme.accent
@@ -695,19 +714,6 @@ size: 14
                                             }
                                             font.pixelSize: 10
                                             color: active ? theme.foreground : win.mutedColor
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        cursorShape: Qt.PointingHandCursor
-                                        anchors.fill: parent
-                                        anchors.leftMargin: modelData.hasChildren ? 24 + modelData.depth * 14 : 0
-                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                        onClicked: function(mouse) {
-                                            if (mouse.button === Qt.RightButton)
-                                                groupContextMenu.openFor(modelData.path, modelData.count, grpRowRect, mouse.x, mouse.y)
-                                            else
-                                                backend.setGroupFilter(modelData.path)
                                         }
                                     }
                                 }
@@ -2828,6 +2834,7 @@ size: 13
     Menu {
         id: groupContextMenu
         objectName: "groupContextMenu"
+        parent: Overlay.overlay
         property string groupPath: ""
         property int hostCount: 0
         width: 210
@@ -2845,9 +2852,10 @@ size: 13
         function openFor(path, count, anchorItem, px, py) {
             groupPath = path
             hostCount = count
-            const pos = anchorItem.mapToItem(win.contentItem, px, py)
-            x = Math.max(8, Math.min(pos.x, win.width - width - 8))
-            y = Math.max(8, Math.min(pos.y, win.height - 200))
+            const targetRoot = Overlay.overlay || win.contentItem
+            const pos = anchorItem.mapToItem(targetRoot, px, py)
+            x = Math.max(8, Math.min(pos.x, targetRoot.width - width - 8))
+            y = Math.max(8, Math.min(pos.y, targetRoot.height - 200))
             open()
         }
 
