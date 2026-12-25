@@ -33,8 +33,9 @@ ApplicationWindow {
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
         || rdpLoginDialog.opened || unreachableDialog.opened
+        || groupDialog.opened || folderPickerDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
-        || workspacePopup.opened || hostMoreMenu.opened || help.opened
+        || workspacePopup.opened || hostMoreMenu.opened || groupContextMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
 
     readonly property var selected: backend.selectedConnection
@@ -273,6 +274,8 @@ ApplicationWindow {
         onActivated: {
             if (help.opened) {
                 help.close()
+            } else if (groupContextMenu.opened) {
+                groupContextMenu.close()
             } else if (hostMoreMenu.opened) {
                 hostMoreMenu.close()
             } else if (importExportPopup.opened) {
@@ -294,6 +297,7 @@ ApplicationWindow {
     }
 
     Item {
+        id: rootItem
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
@@ -485,7 +489,22 @@ size: 14
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 33
                                         radius: Math.min(4, theme.radius)
-                                        color: active ? theme.colors.selection : "transparent"
+                                        color: ungrpDrop.containsDrag
+                                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                                            : (active ? theme.colors.selection : "transparent")
+                                        border.width: ungrpDrop.containsDrag ? 1.5 : 0
+                                        border.color: theme.accent
+
+                                        DropArea {
+                                            id: ungrpDrop
+                                            anchors.fill: parent
+                                            keys: ["reach/host"]
+                                            enabled: modelData.key === "__all__"
+                                            onDropped: function(drop) {
+                                                if (drop.source === hostDragProxy && hostDragProxy.hostId !== "")
+                                                    backend.moveConnectionToGroup(hostDragProxy.hostId, "")
+                                            }
+                                        }
 
                                         RowLayout {
                                             anchors.fill: parent
@@ -529,13 +548,38 @@ size: 14
                                 color: Qt.rgba(win.borderColor.r, win.borderColor.g, win.borderColor.b, 0.7)
                             }
 
-                            Label {
+                            RowLayout {
+                                Layout.fillWidth: true
                                 Layout.leftMargin: 8
-                                text: qsTr("GROUPS")
-                                font.pixelSize: 10
-                                font.bold: true
-                                font.letterSpacing: 0.9
-                                color: win.mutedColor
+                                Layout.rightMargin: 4
+                                spacing: 4
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("GROUPS")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    font.letterSpacing: 0.9
+                                    color: win.mutedColor
+                                }
+
+                                Button {
+                                    objectName: "newFolderButton"
+                                    flat: true
+                                    implicitWidth: 24
+                                    implicitHeight: 24
+                                    topInset: 0
+                                    bottomInset: 0
+                                    padding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("New folder")
+                                    onClicked: groupDialog.openCreate(win.isSpecificGroup ? backend.groupFilter : "", true)
+                                    contentItem: Item {
+                                        IconGlyph { anchors.centerIn: parent; name: "folder-plus"; size: 13; color: win.mutedColor }
+                                    }
+                                }
                             }
 
                             ListView {
@@ -547,18 +591,36 @@ size: 14
                                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                                 delegate: Rectangle {
+                                    id: grpRowRect
                                     required property var modelData
                                     readonly property bool active: backend.groupFilter === modelData.path
+                                    readonly property bool rowHovered: grpHover.hovered
                                     width: ListView.view.width
                                     height: 31
                                     radius: Math.min(4, theme.radius)
-                                    color: active ? theme.colors.selection : "transparent"
+                                    color: grpDrop.containsDrag
+                                        ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                                        : (active ? theme.colors.selection : (rowHovered ? win.subtleBg : "transparent"))
+                                    border.width: grpDrop.containsDrag ? 1.5 : 0
+                                    border.color: theme.accent
+
+                                    HoverHandler { id: grpHover }
+
+                                    DropArea {
+                                        id: grpDrop
+                                        anchors.fill: parent
+                                        keys: ["reach/host"]
+                                        onDropped: function(drop) {
+                                            if (drop.source === hostDragProxy && hostDragProxy.hostId !== "")
+                                                backend.moveConnectionToGroup(hostDragProxy.hostId, modelData.path)
+                                        }
+                                    }
 
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 6 + modelData.depth * 14
-                                        anchors.rightMargin: 8
-                                        spacing: 5
+                                        anchors.rightMargin: 6
+                                        spacing: 4
 
                                         Item {
                                             Layout.preferredWidth: 16
@@ -567,7 +629,7 @@ size: 14
                                                 anchors.centerIn: parent
                                                 visible: modelData.hasChildren
                                                 name: modelData.expanded ? "chevron-down" : "chevron-right"
-size: 12
+                                                size: 12
                                                 color: win.mutedColor
                                             }
                                             MouseArea {
@@ -580,7 +642,7 @@ size: 12
 
                                         IconGlyph {
                                             name: "folder"
-size: 13
+                                            size: 13
                                             color: active ? theme.accent : win.mutedColor
                                         }
 
@@ -592,10 +654,37 @@ size: 13
                                             elide: Text.ElideRight
                                         }
 
+                                        Item {
+                                            visible: grpRowRect.rowHovered && !win.compactWidth
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            z: 2
+                                            IconGlyph { anchors.centerIn: parent; name: "folder-plus"; size: 12; color: win.mutedColor }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: groupDialog.openCreate(modelData.path, true)
+                                            }
+                                        }
+
+                                        Item {
+                                            id: grpMoreHandle
+                                            visible: grpRowRect.rowHovered
+                                            Layout.preferredWidth: 20
+                                            Layout.preferredHeight: 20
+                                            z: 2
+                                            IconGlyph { anchors.centerIn: parent; name: "more"; size: 12; color: win.mutedColor }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: groupContextMenu.openFor(modelData.path, modelData.count, grpMoreHandle, 0, grpMoreHandle.height)
+                                            }
+                                        }
+
                                         IconGlyph {
-                                            visible: modelData.defaultCredentialId !== ""
+                                            visible: modelData.defaultCredentialId !== "" && !grpRowRect.rowHovered
                                             name: "key"
-size: 11
+                                            size: 11
                                             color: theme.accent
                                         }
 
@@ -613,7 +702,13 @@ size: 11
                                         cursorShape: Qt.PointingHandCursor
                                         anchors.fill: parent
                                         anchors.leftMargin: modelData.hasChildren ? 24 + modelData.depth * 14 : 0
-                                        onClicked: backend.setGroupFilter(modelData.path)
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        onClicked: function(mouse) {
+                                            if (mouse.button === Qt.RightButton)
+                                                groupContextMenu.openFor(modelData.path, modelData.count, grpRowRect, mouse.x, mouse.y)
+                                            else
+                                                backend.setGroupFilter(modelData.path)
+                                        }
                                     }
                                 }
 
@@ -963,6 +1058,31 @@ size: 15
                                     }
                                 }
 
+                                Rectangle {
+                                    id: grpActionsPill
+                                    visible: win.isSpecificGroup
+                                    implicitWidth: 26
+                                    implicitHeight: 24
+                                    radius: Math.min(4, theme.radius)
+                                    color: grpActMouse.containsMouse ? theme.colors.selection : win.subtleBg
+                                    border.width: 1
+                                    border.color: win.borderColor
+
+                                    IconGlyph {
+                                        anchors.centerIn: parent
+                                        name: "more"
+                                        size: 12
+                                        color: theme.foreground
+                                    }
+                                    MouseArea {
+                                        id: grpActMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: groupContextMenu.openFor(backend.groupFilter, backend.filteredCount, grpActionsPill, 0, grpActionsPill.height + 4)
+                                    }
+                                }
+
                                 Item { Layout.fillWidth: true }
 
                                 Label {
@@ -1028,6 +1148,7 @@ size: 15
                                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                                     delegate: Rectangle {
+                                        id: hostRowRect
                                         required property var modelData
                                         readonly property bool selectedRow: modelData.id === backend.selectedId
                                         readonly property var res: modelData.resolvedCredential || {}
@@ -1040,11 +1161,44 @@ size: 15
                                         border.width: 1
                                         border.color: selectedRow ? theme.accent : (rowMouse.containsMouse ? win.borderColor : "transparent")
 
+                                        HoverHandler { id: hostRowHover }
+
                                         RowLayout {
                                             anchors.fill: parent
-                                            anchors.leftMargin: 12
+                                            anchors.leftMargin: 6
                                             anchors.rightMargin: 12
-                                            spacing: 11
+                                            spacing: 8
+
+                                            Item {
+                                                Layout.preferredWidth: 16
+                                                Layout.preferredHeight: 34
+                                                z: 2
+                                                IconGlyph {
+                                                    anchors.centerIn: parent
+                                                    name: "grip"
+                                                    size: 12
+                                                    color: win.mutedColor
+                                                    opacity: hostRowHover.hovered ? 0.8 : 0.18
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    preventStealing: true
+                                                    cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                                    drag.target: hostDragProxy
+                                                    onPressed: function(mouse) {
+                                                        hostDragProxy.hostId = modelData.id
+                                                        hostDragProxy.hostName = modelData.name
+                                                        const p = mapToItem(rootItem, mouse.x, mouse.y)
+                                                        hostDragProxy.x = p.x - hostDragProxy.width / 2
+                                                        hostDragProxy.y = p.y - hostDragProxy.height / 2
+                                                        hostDragProxy.Drag.active = true
+                                                    }
+                                                    onReleased: {
+                                                        hostDragProxy.Drag.drop()
+                                                        hostDragProxy.Drag.active = false
+                                                    }
+                                                }
+                                            }
 
                                             // Status indicator dot.
                                             Rectangle {
@@ -1171,6 +1325,7 @@ size: 14
                                             cursorShape: Qt.PointingHandCursor
                                             id: rowMouse
                                             anchors.fill: parent
+                                            anchors.leftMargin: 24
                                             anchors.rightMargin: 36
                                             hoverEnabled: true
                                             onClicked: backend.setSelectedId(modelData.id)
@@ -1181,15 +1336,18 @@ size: 14
 
                                 // Empty state.
                                 ColumnLayout {
+                                    id: emptyStateCol
                                     anchors.centerIn: parent
                                     visible: backend.filteredCount === 0
                                     spacing: 12
                                     width: Math.min(360, parent.width - 32)
+                                    readonly property bool emptyFolder: backend.totalCount > 0 && win.isSpecificGroup
+                                        && backend.searchQuery === "" && backend.protocolFilter === "all"
 
                                     IconGlyph {
                                         Layout.alignment: Qt.AlignHCenter
-                                        name: "server"
-size: 30
+                                        name: emptyStateCol.emptyFolder ? "folder" : "server"
+                                        size: 30
                                         color: win.mutedColor
                                         strokeWidth: 1.5
                                     }
@@ -1199,7 +1357,7 @@ size: 30
                                         horizontalAlignment: Text.AlignHCenter
                                         text: backend.totalCount === 0
                                             ? qsTr("No hosts in this workspace")
-                                            : qsTr("No matching hosts")
+                                            : (emptyStateCol.emptyFolder ? qsTr("This folder is empty") : qsTr("No matching hosts"))
                                         font.pixelSize: 16
                                         font.bold: true
                                     }
@@ -1212,7 +1370,9 @@ size: 30
                                         font.pixelSize: 12
                                         text: backend.totalCount === 0
                                             ? qsTr("Add your first host or import a Reach JSON workspace, OpenSSH config, or optional Royal TS XML file.")
-                                            : qsTr("Try clearing your search or protocol filter.")
+                                            : (emptyStateCol.emptyFolder
+                                               ? qsTr("Add a host here, drag hosts from another view, or create a subfolder.")
+                                               : qsTr("Try clearing your search or protocol filter."))
                                     }
 
                                     RowLayout {
@@ -1221,7 +1381,7 @@ size: 30
 
                                         Button {
                                             id: emptyNewBtn
-                                            visible: backend.totalCount === 0
+                                            visible: backend.totalCount === 0 || emptyStateCol.emptyFolder
                                             text: qsTr("New host")
                                             implicitHeight: 38
                                             topInset: 0
@@ -1246,6 +1406,13 @@ size: 30
                                             }
                                         }
                                         Button {
+                                            visible: emptyStateCol.emptyFolder
+                                            text: qsTr("New subfolder")
+                                            Material.roundedScale: theme.radius
+                                            focusPolicy: Qt.NoFocus
+                                            onClicked: groupDialog.openCreate(backend.groupFilter, true)
+                                        }
+                                        Button {
                                             visible: backend.totalCount === 0
                                             text: qsTr("Import…")
                                             Material.roundedScale: theme.radius
@@ -1253,7 +1420,7 @@ size: 30
                                             onClicked: importExportPopup.openImport()
                                         }
                                         Button {
-                                            visible: backend.totalCount > 0
+                                            visible: backend.totalCount > 0 && !emptyStateCol.emptyFolder
                                             text: qsTr("Reset filters")
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
@@ -1561,12 +1728,37 @@ size: 28
 
                                         ProtocolBadge { protocol: win.selected.protocol || "ssh" }
 
-                                        Label {
+                                        Rectangle {
                                             Layout.fillWidth: true
-                                            text: win.selected.group || qsTr("Ungrouped")
-                                            font.pixelSize: 11
-                                            color: win.mutedColor
-                                            elide: Text.ElideRight
+                                            implicitHeight: 24
+                                            radius: Math.min(4, theme.radius)
+                                            color: inspGrpMouse.containsMouse ? win.subtleBg : "transparent"
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 6
+                                                anchors.rightMargin: 6
+                                                spacing: 5
+                                                IconGlyph {
+                                                    name: "folder"
+                                                    size: 11
+                                                    color: win.selected.group ? theme.accent : win.mutedColor
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: win.selected.group || qsTr("Ungrouped")
+                                                    font.pixelSize: 11
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                            MouseArea {
+                                                id: inspGrpMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: folderPickerDialog.openForHost(win.selected.id, win.selected.name, win.selected.group)
+                                            }
                                         }
 
                                         Button {
@@ -1758,6 +1950,26 @@ size: 15
                                                         Label {
                                                             Layout.fillWidth: true
                                                             text: rdpAsMenuItem.text
+                                                            font.pixelSize: 12
+                                                            color: theme.foreground
+                                                        }
+                                                    }
+                                                }
+                                                MenuItem {
+                                                    id: moveMenuItem
+                                                    implicitHeight: 36
+                                                    leftPadding: 10
+                                                    rightPadding: 10
+                                                    text: qsTr("Move to folder…")
+                                                    onTriggered: folderPickerDialog.openForHost(win.selected.id, win.selected.name, win.selected.group)
+                                                    contentItem: RowLayout {
+                                                        spacing: 8
+                                                        LayoutMirroring.enabled: win.rightToLeft
+                                                        LayoutMirroring.childrenInherit: true
+                                                        IconGlyph { name: "folder-move"; size: 13; color: theme.foreground }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: moveMenuItem.text
                                                             font.pixelSize: 12
                                                             color: theme.foreground
                                                         }
@@ -2298,6 +2510,35 @@ size: 13
                 }
             }
         }
+
+        // Floating drag pill when dragging a host onto a sidebar folder.
+        Rectangle {
+            id: hostDragProxy
+            property string hostId: ""
+            property string hostName: ""
+            z: 999
+            visible: Drag.active
+            width: dragProxyRow.implicitWidth + 18
+            height: 30
+            radius: Math.min(6, theme.radius)
+            color: theme.accent
+            Drag.active: false
+            Drag.keys: ["reach/host"]
+            Drag.hotSpot: Qt.point(width / 2, height / 2)
+
+            RowLayout {
+                id: dragProxyRow
+                anchors.centerIn: parent
+                spacing: 6
+                IconGlyph { name: "folder-move"; size: 13; color: theme.accentForeground }
+                Label {
+                    text: hostDragProxy.hostName
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: theme.accentForeground
+                }
+            }
+        }
     }
 
     // Workspace Switcher popup.
@@ -2581,6 +2822,120 @@ size: 13
     WorkspaceDialog { id: workspaceDialog }
     ImportExportDialog { id: importExportPopup }
     RdpLoginDialog { id: rdpLoginDialog }
+    GroupDialog { id: groupDialog }
+    FolderPickerDialog { id: folderPickerDialog }
+
+    Menu {
+        id: groupContextMenu
+        objectName: "groupContextMenu"
+        property string groupPath: ""
+        property int hostCount: 0
+        width: 210
+        padding: 4
+        modal: true
+        focus: true
+        background: Rectangle {
+            implicitWidth: 210
+            color: theme.background
+            border.color: win.borderColor
+            border.width: 1
+            radius: Math.min(6, theme.radius)
+        }
+
+        function openFor(path, count, anchorItem, px, py) {
+            groupPath = path
+            hostCount = count
+            const pos = anchorItem.mapToItem(win.contentItem, px, py)
+            x = Math.max(8, Math.min(pos.x, win.width - width - 8))
+            y = Math.max(8, Math.min(pos.y, win.height - 200))
+            open()
+        }
+
+        MenuItem {
+            id: grpNewSubItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("New subfolder…")
+            onTriggered: groupDialog.openCreate(groupContextMenu.groupPath, true)
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "folder-plus"; size: 13; color: theme.accent }
+                Label { Layout.fillWidth: true; text: grpNewSubItem.text; font.pixelSize: 12; color: theme.foreground }
+            }
+        }
+        MenuItem {
+            id: grpRenameItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Rename…")
+            onTriggered: groupDialog.openRename(groupContextMenu.groupPath)
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "edit"; size: 13; color: theme.foreground }
+                Label { Layout.fillWidth: true; text: grpRenameItem.text; font.pixelSize: 12; color: theme.foreground }
+            }
+        }
+        MenuItem {
+            id: grpMoveItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Move to…")
+            onTriggered: folderPickerDialog.openForGroup(groupContextMenu.groupPath)
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "folder-move"; size: 13; color: theme.foreground }
+                Label { Layout.fillWidth: true; text: grpMoveItem.text; font.pixelSize: 12; color: theme.foreground }
+            }
+        }
+        MenuItem {
+            id: grpCredMenuItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Default credential…")
+            onTriggered: {
+                let credId = ""
+                for (let i = 0; i < backend.groups.length; ++i) {
+                    if (backend.groups[i].path === groupContextMenu.groupPath) {
+                        credId = backend.groups[i].defaultCredentialId || ""
+                        break
+                    }
+                }
+                groupCredDialog.openFor(groupContextMenu.groupPath, credId)
+            }
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "key"; size: 13; color: theme.foreground }
+                Label { Layout.fillWidth: true; text: grpCredMenuItem.text; font.pixelSize: 12; color: theme.foreground }
+            }
+        }
+        MenuItem {
+            id: grpDeleteItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Delete folder")
+            onTriggered: deleteDialog.openForGroup(groupContextMenu.groupPath, groupContextMenu.hostCount)
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
+                Label { Layout.fillWidth: true; text: grpDeleteItem.text; font.pixelSize: 12; color: win.dangerColor }
+            }
+        }
+    }
     UnreachableDialog {
         id: unreachableDialog
         onEditHostRequested: function(id) {
@@ -2605,7 +2960,9 @@ size: 13
         }
         title: deleteKind === "workspace"
             ? qsTr("Delete workspace")
-            : (deleteKind === "credential" ? qsTr("Delete credential") : qsTr("Delete host"))
+            : (deleteKind === "credential"
+               ? qsTr("Delete credential")
+               : (deleteKind === "group" ? qsTr("Delete folder") : qsTr("Delete host")))
 
         property string deleteKind: "host"
         property string targetId: ""
@@ -2619,6 +2976,15 @@ size: 13
             targetName = conn.name || ""
             usageCount = 0
             resolvedHostCount = 0
+            open()
+        }
+
+        function openForGroup(path, count) {
+            deleteKind = "group"
+            targetId = path || ""
+            targetName = path || ""
+            usageCount = count || 0
+            resolvedHostCount = count || 0
             open()
         }
 
@@ -2656,7 +3022,11 @@ size: 13
                        ? (deleteDialog.resolvedHostCount > 0 || deleteDialog.usageCount > 0
                           ? qsTr("Remove \"%1\"? It is referenced by %2 direct assignment(s) and %3 host(s).").arg(deleteDialog.targetName).arg(deleteDialog.usageCount).arg(deleteDialog.resolvedHostCount)
                           : qsTr("Remove credential \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
-                       : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
+                       : (deleteDialog.deleteKind === "group"
+                          ? (deleteDialog.usageCount > 0
+                             ? qsTr("Remove folder \"%1\"? %2 host(s) inside will be moved out, not deleted. You can undo with Ctrl+Z.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
+                             : qsTr("Remove empty folder \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
+                          : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName)))
             }
         }
 
@@ -2711,6 +3081,8 @@ size: 13
                             backend.deleteWorkspace(deleteDialog.targetId)
                         else if (deleteDialog.deleteKind === "credential")
                             backend.deleteCredential(deleteDialog.targetId)
+                        else if (deleteDialog.deleteKind === "group")
+                            backend.deleteGroup(deleteDialog.targetId)
                         else
                             backend.deleteConnection(deleteDialog.targetId)
                         deleteDialog.close()

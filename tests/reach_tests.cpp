@@ -540,6 +540,56 @@ Host app-internal
         QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
     }
 
+    void groupHierarchyCrudAndEmptyFolders() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("groups.json");
+        Backend backend(path);
+
+        // Create empty folder + nested subfolder and verify persistence to disk.
+        const QString cloudPath = backend.createGroup(QString(), QStringLiteral("Cloud"));
+        QCOMPARE(cloudPath, QString("Cloud"));
+        const QString prodPath = backend.createGroup(cloudPath, QStringLiteral("Production"));
+        QCOMPARE(prodPath, QString("Cloud / Production"));
+        QCOMPARE(backend.groups().size(), 2);
+
+        const QString hId = backend.addConnection({
+            {"name", "api-01"},
+            {"protocol", "ssh"},
+            {"host", "10.0.0.10"},
+            {"group", prodPath},
+        });
+        QVERIFY(!hId.isEmpty());
+
+        // Rename parent updates subfolders and host paths cleanly.
+        QVERIFY(backend.renameGroup(QStringLiteral("Cloud"), QStringLiteral("Infra")));
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Infra / Production"));
+
+        // Create another folder and move subfolder + host into it cleanly.
+        const QString archivePath = backend.createGroup(QString(), QStringLiteral("Archive"));
+        QCOMPARE(archivePath, QString("Archive"));
+        QVERIFY(!backend.moveGroup(QStringLiteral("Infra"), QStringLiteral("Infra / Production")));
+        QVERIFY(backend.moveGroup(QStringLiteral("Infra / Production"), archivePath));
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Archive / Production"));
+
+        // Move host explicitly, and verify Undo restores previous folder.
+        QVERIFY(backend.moveConnectionToGroup(hId, QString()));
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString(""));
+        backend.undo();
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Archive / Production"));
+
+        // Delete folder moves contained hosts up to parent rather than deleting them.
+        QVERIFY(backend.deleteGroup(QStringLiteral("Archive / Production")));
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Archive"));
+
+        // Reload from disk and verify empty folder "Infra" survived without hosts/credentials.
+        Backend reloaded(path);
+        QStringList reloadedPaths;
+        for (const QVariant &v : reloaded.groups())
+            reloadedPaths << v.toMap().value(QStringLiteral("path")).toString();
+        QVERIFY(reloadedPaths.contains(QString("Infra")));
+        QVERIFY(reloadedPaths.contains(QString("Archive")));
+    }
+
     void rdpPromptFlowAndKeyringSave() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));
@@ -916,6 +966,19 @@ Host app-internal
         QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
         QTRY_VERIFY(connDlg->property("opened").toBool());
         maybeSave("dialog-connection");
+        // Simulate adding/selecting custom credential on an RDP host and ensure modal never overflows window.
+        if (const QVariantMap rdpHost = backend.connections().value(2).toMap(); !rdpHost.isEmpty()) {
+            QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(rdpHost)));
+            connDlg->setProperty("selectedCredMode", QString("custom"));
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            maybeSave("dialog-connection-custom");
+            window->resize(1080, 620);
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            maybeSave("dialog-connection-short");
+            window->resize(860, 520);
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            window->resize(1180, 730);
+        }
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("visible").toBool());
 
@@ -936,6 +999,26 @@ Host app-internal
         maybeSave("dialog-group-cred");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!grpDlg->property("visible").toBool());
+
+        // Exercise and capture visual Folder creation & Folder picker dialogs.
+        auto *folderDlg = window->findChild<QObject *>("groupDialog");
+        QVERIFY(folderDlg);
+        QMetaObject::invokeMethod(folderDlg, "openCreate", Q_ARG(QVariant, QString("Cloud")), Q_ARG(QVariant, true));
+        QTRY_VERIFY(folderDlg->property("opened").toBool());
+        maybeSave("dialog-group-create");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!folderDlg->property("visible").toBool());
+
+        auto *pickerDlg = window->findChild<QObject *>("folderPickerDialog");
+        QVERIFY(pickerDlg);
+        QMetaObject::invokeMethod(pickerDlg, "openForHost",
+                                  Q_ARG(QVariant, QString("h1")),
+                                  Q_ARG(QVariant, QString("prod-app-01")),
+                                  Q_ARG(QVariant, QString("Cloud / Production")));
+        QTRY_VERIFY(pickerDlg->property("opened").toBool());
+        maybeSave("dialog-folder-picker");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!pickerDlg->property("visible").toBool());
 
         QMetaObject::invokeMethod(credDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedCredential())));
         QTRY_VERIFY(credDlg->property("opened").toBool());

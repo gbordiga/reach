@@ -84,8 +84,11 @@ Dialog {
     onOpened: nameField.forceActiveFocus()
 
     contentItem: Flickable {
+        id: credFlick
+        readonly property bool overflowed: contentHeight > height + 1
+        readonly property real maxViewport: Overlay.overlay ? Math.max(180, Overlay.overlay.height - 200) : 460
         implicitWidth: 480
-        implicitHeight: Math.min(460, credForm.implicitHeight + 16)
+        implicitHeight: Math.min(maxViewport, contentHeight)
         contentHeight: credForm.implicitHeight + 16
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -96,9 +99,9 @@ Dialog {
 
         ColumnLayout {
             id: credForm
-            y: 12
-            width: parent.width
-            spacing: 12
+            y: 8
+            width: credFlick.width - (credFlick.overflowed ? 14 : 0)
+            spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true

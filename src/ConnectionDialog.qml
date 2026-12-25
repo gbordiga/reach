@@ -23,6 +23,8 @@ Dialog {
     property bool clearPasswordChecked: false
     property string selectedCredMode: "inherit"
     property string selectedCredId: ""
+    property string selectedGroup: ""
+    property bool creatingFolder: false
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property string currentProtocol: protoBox.currentValue || "ssh"
@@ -42,18 +44,46 @@ Dialog {
             selectedCredId = backend.allCredentials[0].id
     }
 
+    function syncGroupBox() {
+        const items = [{ path: "", label: qsTr("Ungrouped") }]
+        for (let i = 0; i < backend.groups.length; ++i) {
+            const g = backend.groups[i]
+            const indent = "   ".repeat(g.depth)
+            const branch = g.depth > 0 ? "└ " : ""
+            items.push({ path: g.path, label: indent + branch + g.label })
+        }
+        groupBox.model = items
+        let idx = 0
+        for (let i = 0; i < items.length; ++i) {
+            if (items[i].path === selectedGroup) {
+                idx = i
+                break
+            }
+        }
+        groupBox.currentIndex = idx
+    }
+
+    Connections {
+        target: backend
+        function onConnectionsChanged() {
+            if (dlg.opened)
+                dlg.syncGroupBox()
+        }
+    }
+
     function openNew(defaultGroup) {
         editing = false
         editId = ""
         hadKeyringPassword = false
         clearPasswordChecked = false
+        creatingFolder = false
+        newFolderField.text = ""
         nameField.text = ""
         protoBox.currentIndex = 0
-        groupField.text = (defaultGroup && !defaultGroup.startsWith("__")) ? defaultGroup : ""
+        selectedGroup = (defaultGroup && !defaultGroup.startsWith("__")) ? defaultGroup : ""
         hostField.text = ""
         portField.text = String(backend.defaultPortFor("ssh", true))
         selectedCredMode = "inherit"
-        credModeBox.currentIndex = 0
         selectedCredId = backend.allCredentials.length > 0 ? backend.allCredentials[0].id : ""
         userField.text = ""
         domainField.text = ""
@@ -67,6 +97,7 @@ Dialog {
         fullscreenCheck.checked = false
         favCheck.checked = false
         notesField.text = ""
+        syncGroupBox()
         syncCredBox()
         open()
     }
@@ -76,17 +107,18 @@ Dialog {
         editId = conn.id || ""
         hadKeyringPassword = !!conn.hasKeyringPassword
         clearPasswordChecked = false
+        creatingFolder = false
+        newFolderField.text = ""
         nameField.text = conn.name || ""
         const protos = ["ssh", "rdp", "vnc", "web", "vmware"]
         const pIdx = protos.indexOf(conn.protocol || "ssh")
         protoBox.currentIndex = pIdx >= 0 ? pIdx : 0
-        groupField.text = conn.group || ""
+        selectedGroup = conn.group || ""
         hostField.text = conn.host || ""
         portField.text = String(conn.port || backend.defaultPortFor(conn.protocol || "ssh", conn.useTls !== false))
 
         const modes = ["inherit", "linked", "custom", "none"]
         selectedCredMode = modes.indexOf(conn.credentialMode || "inherit") >= 0 ? conn.credentialMode : "inherit"
-        credModeBox.currentIndex = modes.indexOf(selectedCredMode)
         selectedCredId = conn.credentialId || ""
         userField.text = conn.username || ""
         domainField.text = conn.domain || ""
@@ -100,8 +132,24 @@ Dialog {
         fullscreenCheck.checked = !!conn.fullscreen
         favCheck.checked = !!conn.favorite
         notesField.text = conn.notes || ""
+        syncGroupBox()
         syncCredBox()
         open()
+    }
+
+    function createFolderInline() {
+        const clean = newFolderField.text.trim()
+        if (clean === "") {
+            newFolderField.forceActiveFocus()
+            return
+        }
+        const created = backend.createGroup(selectedGroup, clean)
+        if (created !== "") {
+            selectedGroup = created
+            newFolderField.text = ""
+            creatingFolder = false
+            syncGroupBox()
+        }
     }
 
     function submit() {
@@ -114,7 +162,7 @@ Dialog {
         const payload = {
             name: nameField.text.trim() || host,
             protocol: currentProtocol,
-            group: groupField.text.trim(),
+            group: selectedGroup,
             host: host,
             port: isNaN(parsedPort) ? backend.defaultPortFor(currentProtocol, useTlsCheck.checked) : parsedPort,
             credentialMode: selectedCredMode,
@@ -143,21 +191,27 @@ Dialog {
     onOpened: nameField.forceActiveFocus()
 
     contentItem: Flickable {
+        id: connFlick
+        readonly property bool overflowed: contentHeight > height + 1
+        readonly property real maxViewport: Overlay.overlay ? Math.max(180, Overlay.overlay.height - 200) : 500
         implicitWidth: 560
-        implicitHeight: Math.min(540, formLayout.implicitHeight + 18)
-        contentHeight: formLayout.implicitHeight + 18
+        implicitHeight: Math.min(maxViewport, contentHeight)
+        contentHeight: formLayout.implicitHeight + 16
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ScrollBar {
+            id: connScrollBar
+            policy: ScrollBar.AsNeeded
+        }
 
         LayoutMirroring.enabled: dlg.rightToLeft
         LayoutMirroring.childrenInherit: true
 
         ColumnLayout {
             id: formLayout
-            y: 12
-            width: parent.width
-            spacing: 12
+            y: 8
+            width: connFlick.width - (connFlick.overflowed ? 14 : 0)
+            spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true
@@ -213,18 +267,95 @@ Dialog {
                 }
             }
 
-            TextField {
-                id: groupField
-                objectName: "dialogGroupField"
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: qsTr("Group (use / for nested folders, e.g. Cloud / Production)")
-                onAccepted: dlg.submit()
+                spacing: 8
+
+                IconGlyph {
+                    name: "folder"
+                    size: 14
+                    color: dlg.selectedGroup !== "" ? theme.accent : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.55)
+                }
+
+                ComboBox {
+                    id: groupBox
+                    objectName: "dialogGroupBox"
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    textRole: "label"
+                    valueRole: "path"
+                    onActivated: dlg.selectedGroup = currentValue
+                }
+
+                Button {
+                    id: newFolderInlineBtn
+                    objectName: "dialogNewFolderButton"
+                    flat: true
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    topInset: 0
+                    bottomInset: 0
+                    padding: 0
+                    Material.roundedScale: theme.radius
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("New folder")
+                    onClicked: {
+                        dlg.creatingFolder = !dlg.creatingFolder
+                        if (dlg.creatingFolder)
+                            newFolderField.forceActiveFocus()
+                    }
+                    contentItem: Item {
+                        IconGlyph { anchors.centerIn: parent; name: "folder-plus"; size: 15; color: theme.accent }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: dlg.creatingFolder
+
+                TextField {
+                    id: newFolderField
+                    objectName: "dialogNewFolderField"
+                    Layout.fillWidth: true
+                    placeholderText: dlg.selectedGroup !== ""
+                        ? qsTr("Subfolder under \"%1\"").arg(dlg.selectedGroup)
+                        : qsTr("New top-level folder")
+                    onAccepted: dlg.createFolderInline()
+                }
+
+                Button {
+                    id: addFolderBtn
+                    text: qsTr("Add")
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    leftPadding: 14
+                    rightPadding: 14
+                    Material.roundedScale: theme.radius
+                    onClicked: dlg.createFolderInline()
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(6, theme.radius)
+                        opacity: addFolderBtn.down ? 0.84 : (addFolderBtn.hovered ? 0.92 : 1.0)
+                    }
+                    contentItem: Label {
+                        text: addFolderBtn.text
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
             }
 
             // Centralized credential binding.
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: credBoxCol.implicitHeight + 20
+                implicitHeight: credBoxCol.implicitHeight + 24
                 radius: Math.min(6, theme.radius)
                 color: theme.colors.lighter_background || theme.background
                 border.width: 1
@@ -242,7 +373,7 @@ Dialog {
 
                         IconGlyph {
                             name: "key"
-size: 14
+                            size: 14
                             color: theme.accent
                         }
 
@@ -262,6 +393,7 @@ size: 14
                             Material.roundedScale: theme.radius
                             textRole: "text"
                             valueRole: "value"
+                            currentIndex: Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(dlg.selectedCredMode))
                             model: [
                                 { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
                                 { text: qsTr("Linked credential"), value: "linked" },

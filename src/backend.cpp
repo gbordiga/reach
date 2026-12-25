@@ -787,6 +787,214 @@ void Backend::setGroupDefaultCredential(const QString &groupPath, const QString 
     setStatus(StatusKind::GroupCredUpdated, false, {groupPath});
 }
 
+QString Backend::createGroup(const QString &parentPath, const QString &name,
+                             const QString &defaultCredentialId) {
+    QString cleanName = name.trimmed();
+    cleanName.replace(QLatin1Char('/'), QLatin1Char('-'));
+    if (cleanName.isEmpty()) {
+        setRawError(tr("Folder name cannot be empty."));
+        return {};
+    }
+    const QString cleanParent = (parentPath.isEmpty() || parentPath.startsWith(QStringLiteral("__")))
+        ? QString()
+        : parentPath.trimmed();
+    const QString fullPath = cleanParent.isEmpty()
+        ? cleanName
+        : QStringLiteral("%1 / %2").arg(cleanParent, cleanName);
+
+    WorkspaceData &ws = currentWorkspace();
+    if (ws.allGroupPaths().contains(fullPath)) {
+        setRawError(tr("Folder \"%1\" already exists.").arg(fullPath));
+        return {};
+    }
+
+    pushUndoSnapshot();
+    ws.groups.append({fullPath, defaultCredentialId.trimmed()});
+    if (!cleanParent.isEmpty())
+        m_collapsedGroups.remove(cleanParent);
+    save();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::GroupCreated, false, {fullPath});
+    return fullPath;
+}
+
+bool Backend::renameGroup(const QString &oldPath, const QString &newName) {
+    if (oldPath.isEmpty() || oldPath.startsWith(QStringLiteral("__")))
+        return false;
+    QString cleanLeaf = newName.trimmed();
+    cleanLeaf.replace(QLatin1Char('/'), QLatin1Char('-'));
+    if (cleanLeaf.isEmpty()) {
+        setRawError(tr("Folder name cannot be empty."));
+        return false;
+    }
+
+    const qsizetype lastSep = oldPath.lastIndexOf(QStringLiteral(" / "));
+    const QString parent = lastSep < 0 ? QString() : oldPath.left(lastSep);
+    const QString newPath = parent.isEmpty() ? cleanLeaf : QStringLiteral("%1 / %2").arg(parent, cleanLeaf);
+    if (newPath == oldPath)
+        return true;
+
+    WorkspaceData &ws = currentWorkspace();
+    const QStringList existing = ws.allGroupPaths();
+    for (const QString &p : existing) {
+        if (p.compare(newPath, Qt::CaseInsensitive) == 0) {
+            setRawError(tr("Folder \"%1\" already exists.").arg(newPath));
+            return false;
+        }
+    }
+
+    pushUndoSnapshot();
+    const QString oldPrefix = oldPath + QStringLiteral(" / ");
+    const QString newPrefix = newPath + QStringLiteral(" / ");
+
+    for (GroupConfig &g : ws.groups) {
+        if (g.path == oldPath)
+            g.path = newPath;
+        else if (g.path.startsWith(oldPrefix))
+            g.path = newPrefix + g.path.mid(oldPrefix.size());
+    }
+    for (Connection &h : ws.hosts) {
+        if (h.group == oldPath)
+            h.group = newPath;
+        else if (h.group.startsWith(oldPrefix))
+            h.group = newPrefix + h.group.mid(oldPrefix.size());
+    }
+    if (m_groupFilter == oldPath)
+        m_groupFilter = newPath;
+    else if (m_groupFilter.startsWith(oldPrefix))
+        m_groupFilter = newPrefix + m_groupFilter.mid(oldPrefix.size());
+
+    QSet<QString> updatedCollapsed;
+    for (const QString &c : std::as_const(m_collapsedGroups)) {
+        if (c == oldPath)
+            updatedCollapsed.insert(newPath);
+        else if (c.startsWith(oldPrefix))
+            updatedCollapsed.insert(newPrefix + c.mid(oldPrefix.size()));
+        else
+            updatedCollapsed.insert(c);
+    }
+    m_collapsedGroups = updatedCollapsed;
+
+    save();
+    emit filterChanged();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::GroupRenamed, false, {newPath});
+    return true;
+}
+
+bool Backend::moveGroup(const QString &sourcePath, const QString &targetParentPath) {
+    if (sourcePath.isEmpty() || sourcePath.startsWith(QStringLiteral("__")))
+        return false;
+    const QString cleanTarget = (targetParentPath.isEmpty() || targetParentPath.startsWith(QStringLiteral("__")))
+        ? QString()
+        : targetParentPath.trimmed();
+
+    if (cleanTarget == sourcePath || cleanTarget.startsWith(sourcePath + QStringLiteral(" / "))) {
+        setRawError(tr("Cannot move a folder inside itself."));
+        return false;
+    }
+
+    const qsizetype lastSep = sourcePath.lastIndexOf(QStringLiteral(" / "));
+    const QString leaf = lastSep < 0 ? sourcePath : sourcePath.mid(lastSep + 3);
+    const QString destPath = cleanTarget.isEmpty() ? leaf : QStringLiteral("%1 / %2").arg(cleanTarget, leaf);
+    if (destPath == sourcePath)
+        return true;
+
+    WorkspaceData &ws = currentWorkspace();
+    for (const QString &p : ws.allGroupPaths()) {
+        if (p.compare(destPath, Qt::CaseInsensitive) == 0) {
+            setRawError(tr("Folder \"%1\" already exists.").arg(destPath));
+            return false;
+        }
+    }
+
+    pushUndoSnapshot();
+    const QString oldPrefix = sourcePath + QStringLiteral(" / ");
+    const QString newPrefix = destPath + QStringLiteral(" / ");
+
+    for (GroupConfig &g : ws.groups) {
+        if (g.path == sourcePath)
+            g.path = destPath;
+        else if (g.path.startsWith(oldPrefix))
+            g.path = newPrefix + g.path.mid(oldPrefix.size());
+    }
+    for (Connection &h : ws.hosts) {
+        if (h.group == sourcePath)
+            h.group = destPath;
+        else if (h.group.startsWith(oldPrefix))
+            h.group = newPrefix + h.group.mid(oldPrefix.size());
+    }
+    if (m_groupFilter == sourcePath)
+        m_groupFilter = destPath;
+    else if (m_groupFilter.startsWith(oldPrefix))
+        m_groupFilter = newPrefix + m_groupFilter.mid(oldPrefix.size());
+    if (!cleanTarget.isEmpty())
+        m_collapsedGroups.remove(cleanTarget);
+
+    save();
+    emit filterChanged();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::GroupMoved, false, {destPath});
+    return true;
+}
+
+bool Backend::deleteGroup(const QString &groupPath) {
+    if (groupPath.isEmpty() || groupPath.startsWith(QStringLiteral("__")))
+        return false;
+    WorkspaceData &ws = currentWorkspace();
+    if (!ws.allGroupPaths().contains(groupPath))
+        return false;
+
+    const qsizetype lastSep = groupPath.lastIndexOf(QStringLiteral(" / "));
+    const QString parentPath = lastSep < 0 ? QString() : groupPath.left(lastSep);
+    const QString prefix = groupPath + QStringLiteral(" / ");
+
+    pushUndoSnapshot();
+    for (int i = ws.groups.size() - 1; i >= 0; --i) {
+        if (ws.groups[i].path == groupPath || ws.groups[i].path.startsWith(prefix))
+            ws.groups.removeAt(i);
+    }
+    for (Connection &h : ws.hosts) {
+        if (h.group == groupPath || h.group.startsWith(prefix))
+            h.group = parentPath;
+    }
+    if (m_groupFilter == groupPath || m_groupFilter.startsWith(prefix))
+        m_groupFilter = parentPath.isEmpty() ? QStringLiteral("__all__") : parentPath;
+    m_collapsedGroups.remove(groupPath);
+
+    save();
+    emit filterChanged();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::GroupDeleted, false, {groupPath});
+    return true;
+}
+
+bool Backend::moveConnectionToGroup(const QString &hostId, const QString &targetGroupPath) {
+    const int idx = hostIndexById(hostId);
+    if (idx < 0)
+        return false;
+    const QString cleanGroup = (targetGroupPath.isEmpty() || targetGroupPath.startsWith(QStringLiteral("__")))
+        ? QString()
+        : targetGroupPath.trimmed();
+    if (currentWorkspace().hosts[idx].group == cleanGroup)
+        return true;
+
+    pushUndoSnapshot();
+    currentWorkspace().hosts[idx].group = cleanGroup;
+    save();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::HostMoved, false, {
+        currentWorkspace().hosts[idx].name,
+        cleanGroup.isEmpty() ? tr("Ungrouped") : cleanGroup,
+    });
+    return true;
+}
+
 void Backend::setSortMode(const QString &mode) {
     if (m_sortMode == mode)
         return;
@@ -1742,6 +1950,21 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::CredDuplicated:
         m_statusMessage = tr("Duplicated credential %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::GroupCreated:
+        m_statusMessage = tr("Created folder %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::GroupRenamed:
+        m_statusMessage = tr("Renamed folder to %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::GroupMoved:
+        m_statusMessage = tr("Moved folder to %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::GroupDeleted:
+        m_statusMessage = tr("Deleted folder %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::HostMoved:
+        m_statusMessage = tr("Moved %1 to %2").arg(m_statusArgs.value(0), m_statusArgs.value(1));
         break;
     case StatusKind::GroupCredUpdated:
         m_statusMessage = tr("Updated default credential for %1").arg(m_statusArgs.value(0));

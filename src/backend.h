@@ -122,6 +122,12 @@ public:
     Q_INVOKABLE void setGroupFilter(const QString &group);
     Q_INVOKABLE void toggleGroupExpanded(const QString &groupPath);
     Q_INVOKABLE void setGroupDefaultCredential(const QString &groupPath, const QString &credentialId);
+    Q_INVOKABLE QString createGroup(const QString &parentPath, const QString &name,
+                                    const QString &defaultCredentialId = {});
+    Q_INVOKABLE bool renameGroup(const QString &oldPath, const QString &newName);
+    Q_INVOKABLE bool moveGroup(const QString &sourcePath, const QString &targetParentPath);
+    Q_INVOKABLE bool deleteGroup(const QString &groupPath);
+    Q_INVOKABLE bool moveConnectionToGroup(const QString &hostId, const QString &targetGroupPath);
     Q_INVOKABLE void setSortMode(const QString &mode);
     Q_INVOKABLE void clearFilters();
 
@@ -203,6 +209,11 @@ private:
         CredUpdated,
         CredDeleted,
         CredDuplicated,
+        GroupCreated,
+        GroupRenamed,
+        GroupMoved,
+        GroupDeleted,
+        HostMoved,
         GroupCredUpdated,
         Undone,
         Redone,

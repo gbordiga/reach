@@ -650,15 +650,11 @@ void WorkspaceData::setGroupDefaultCredentialId(const QString &groupPath, const 
         return;
     for (int i = 0; i < groups.size(); ++i) {
         if (groups[i].path == norm) {
-            if (credId.isEmpty())
-                groups.removeAt(i);
-            else
-                groups[i].defaultCredentialId = credId;
+            groups[i].defaultCredentialId = credId;
             return;
         }
     }
-    if (!credId.isEmpty())
-        groups.append({norm, credId});
+    groups.append({norm, credId});
 }
 
 QStringList WorkspaceData::allGroupPaths() const {
@@ -675,9 +671,10 @@ QStringList WorkspaceData::allGroupPaths() const {
         }
     }
     for (const GroupConfig &gc : groups) {
-        if (!gc.path.isEmpty()) {
-            set.insert(gc.path);
-            QString p = parentGroupPath(gc.path);
+        const QString g = normalizeGroupPath(gc.path);
+        if (!g.isEmpty()) {
+            set.insert(g);
+            QString p = parentGroupPath(g);
             while (!p.isEmpty()) {
                 set.insert(p);
                 p = parentGroupPath(p);
@@ -686,7 +683,15 @@ QStringList WorkspaceData::allGroupPaths() const {
     }
     QStringList out = set.values();
     std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
-        return a.compare(b, Qt::CaseInsensitive) < 0;
+        const QStringList pa = a.split(QStringLiteral(" / "));
+        const QStringList pb = b.split(QStringLiteral(" / "));
+        const qsizetype n = qMin(pa.size(), pb.size());
+        for (qsizetype i = 0; i < n; ++i) {
+            const int cmp = pa[i].compare(pb[i], Qt::CaseInsensitive);
+            if (cmp != 0)
+                return cmp < 0;
+        }
+        return pa.size() < pb.size();
     });
     return out;
 }
@@ -855,7 +860,7 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
         for (const QJsonValue &val : root.value(QStringLiteral("groups")).toArray()) {
             if (val.isObject()) {
                 const GroupConfig gc = GroupConfig::fromJson(val.toObject());
-                if (!gc.path.isEmpty() && !gc.defaultCredentialId.isEmpty())
+                if (!gc.path.isEmpty())
                     ws.groups.append(gc);
             }
         }
@@ -891,7 +896,7 @@ bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *er
         credsArr.append(c.toJson());
     QJsonArray groupsArr;
     for (const GroupConfig &g : ws.groups) {
-        if (!g.path.isEmpty() && !g.defaultCredentialId.isEmpty())
+        if (!g.path.isEmpty())
             groupsArr.append(g.toJson());
     }
     QJsonArray hostsArr;
