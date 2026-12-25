@@ -192,12 +192,22 @@ ApplicationWindow {
         }
     }
 
-    function missingClientHint(proto) {
+    function missingClientTitle(proto) {
         switch (proto) {
-        case "vnc": return qsTr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).")
-        case "rdp": return qsTr("No RDP client installed — run: omarchy pkg add freerdp.")
-        case "ssh": return qsTr("SSH client not installed — run: omarchy pkg add openssh.")
-        case "web": return qsTr("No browser launcher found — run: omarchy install browser chromium.")
+        case "vnc": return qsTr("VNC client not installed")
+        case "rdp": return qsTr("RDP client not installed")
+        case "ssh": return qsTr("SSH client not installed")
+        case "web": return qsTr("No browser launcher found")
+        default: return ""
+        }
+    }
+
+    function missingClientDetail(proto) {
+        switch (proto) {
+        case "vnc": return qsTr("Requires tigervnc (or remmina / krdc).")
+        case "rdp": return qsTr("Requires freerdp.")
+        case "ssh": return qsTr("Requires openssh.")
+        case "web": return qsTr("Requires Chromium or Chrome.")
         default: return ""
         }
     }
@@ -1611,6 +1621,7 @@ size: 15
                                             implicitHeight: 38
                                             topInset: 0
                                             bottomInset: 0
+                                            verticalPadding: 0
                                             leftPadding: 18
                                             rightPadding: 18
                                             Material.roundedScale: theme.radius
@@ -1900,6 +1911,7 @@ size: 28
                                         implicitHeight: 38
                                         topInset: 0
                                         bottomInset: 0
+                                        verticalPadding: 0
                                         leftPadding: 18
                                         rightPadding: 18
                                         Material.roundedScale: theme.radius
@@ -2105,6 +2117,7 @@ size: 15
                                         implicitHeight: 40
                                         topInset: 0
                                         bottomInset: 0
+                                        verticalPadding: 0
                                         enabled: !backend.launching
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
@@ -2117,12 +2130,19 @@ size: 15
                                         contentItem: RowLayout {
                                             spacing: 8
                                             Item { Layout.fillWidth: true }
-                                            IconGlyph { name: backend.launching ? "activity" : "play"; size: 13; color: theme.accentForeground }
+                                            IconGlyph {
+                                                name: backend.launching ? "activity" : "play"
+                                                size: 13
+                                                color: theme.accentForeground
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
                                             Label {
                                                 text: backend.launching ? qsTr("Checking…") : qsTr("Connect")
                                                 font.pixelSize: 13
                                                 font.bold: true
                                                 color: theme.accentForeground
+                                                verticalAlignment: Text.AlignVCenter
+                                                Layout.alignment: Qt.AlignVCenter
                                             }
                                             Item { Layout.fillWidth: true }
                                         }
@@ -2132,28 +2152,46 @@ size: 15
                                         objectName: "inspectorMissingToolBanner"
                                         visible: win.hasSelection && backend.availableTools[win.selected.protocol || "ssh"] === false
                                         Layout.fillWidth: true
-                                        implicitHeight: toolWarnCol.implicitHeight + 16
+                                        implicitHeight: toolWarnCol.implicitHeight + 24
                                         radius: Math.min(6, theme.radius)
-                                        color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.12)
+                                        color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, theme.light ? 0.08 : 0.12)
                                         border.width: 1
-                                        border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.42)
+                                        border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, theme.light ? 0.28 : 0.36)
 
                                         ColumnLayout {
                                             id: toolWarnCol
                                             anchors.fill: parent
-                                            anchors.margins: 8
-                                            spacing: 7
+                                            anchors.margins: 12
+                                            spacing: 10
 
                                             RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 7
-                                                IconGlyph { name: "alert"; size: 13; color: win.warnColor }
-                                                Label {
+                                                spacing: 9
+                                                IconGlyph {
+                                                    name: "alert"
+                                                    size: 15
+                                                    color: win.warnColor
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                }
+                                                ColumnLayout {
                                                     Layout.fillWidth: true
-                                                    wrapMode: Text.Wrap
-                                                    font.pixelSize: 11
-                                                    color: theme.foreground
-                                                    text: win.missingClientHint(win.selected.protocol || "")
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    spacing: 2
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        font.pixelSize: 12
+                                                        font.bold: true
+                                                        color: theme.foreground
+                                                        text: win.missingClientTitle(win.selected.protocol || "")
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        font.pixelSize: 11
+                                                        color: win.mutedColor
+                                                        text: win.missingClientDetail(win.selected.protocol || "")
+                                                    }
                                                 }
                                             }
 
@@ -2162,30 +2200,39 @@ size: 15
                                                 objectName: "inspectorInstallButton"
                                                 visible: backend.installPackageForProtocol(win.selected.protocol || "") !== ""
                                                 Layout.fillWidth: true
-                                                implicitHeight: 30
+                                                implicitHeight: 32
                                                 topInset: 0
                                                 bottomInset: 0
-                                                leftPadding: 10
-                                                rightPadding: 10
+                                                verticalPadding: 0
+                                                leftPadding: 12
+                                                rightPadding: 12
                                                 Material.roundedScale: theme.radius
                                                 focusPolicy: Qt.NoFocus
                                                 onClicked: backend.installClientForProtocol(win.selected.protocol || "")
                                                 background: Rectangle {
-                                                    color: theme.background
-                                                    border.width: 1
-                                                    border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.55)
                                                     radius: Math.min(4, theme.radius)
-                                                    opacity: inspectorInstallBtn.down ? 0.72 : (inspectorInstallBtn.hovered ? 0.9 : 1.0)
+                                                    color: inspectorInstallBtn.down
+                                                        ? Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, theme.light ? 0.28 : 0.34)
+                                                        : (inspectorInstallBtn.hovered
+                                                           ? Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, theme.light ? 0.22 : 0.28)
+                                                           : Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, theme.light ? 0.16 : 0.20))
                                                 }
                                                 contentItem: RowLayout {
                                                     spacing: 6
                                                     Item { Layout.fillWidth: true }
-                                                    IconGlyph { name: "download"; size: 12; color: win.warnColor }
+                                                    IconGlyph {
+                                                        name: "download"
+                                                        size: 13
+                                                        color: win.warnColor
+                                                        Layout.alignment: Qt.AlignVCenter
+                                                    }
                                                     Label {
                                                         text: qsTr("Install %1").arg(backend.installPackageForProtocol(win.selected.protocol || ""))
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 12
                                                         font.bold: true
                                                         color: theme.foreground
+                                                        verticalAlignment: Text.AlignVCenter
+                                                        Layout.alignment: Qt.AlignVCenter
                                                     }
                                                     Item { Layout.fillWidth: true }
                                                 }
@@ -2662,6 +2709,7 @@ size: 13
                                         implicitHeight: 40
                                         topInset: 0
                                         bottomInset: 0
+                                        verticalPadding: 0
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
                                         onClicked: credentialDialog.openEdit(win.selectedCred)
@@ -2686,6 +2734,9 @@ size: 13
                                         Button {
                                             Layout.fillWidth: true
                                             implicitHeight: 32
+                                            topInset: 0
+                                            bottomInset: 0
+                                            verticalPadding: 0
                                             flat: true
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
@@ -2693,14 +2744,17 @@ size: 13
                                             contentItem: RowLayout {
                                                 spacing: 6
                                                 Item { Layout.fillWidth: true }
-                                                IconGlyph { name: "duplicate"; size: 13; color: theme.foreground }
-                                                Label { text: qsTr("Duplicate"); font.pixelSize: 12; color: theme.foreground }
+                                                IconGlyph { name: "duplicate"; size: 13; color: theme.foreground; Layout.alignment: Qt.AlignVCenter }
+                                                Label { text: qsTr("Duplicate"); font.pixelSize: 12; color: theme.foreground; verticalAlignment: Text.AlignVCenter; Layout.alignment: Qt.AlignVCenter }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }
                                         Button {
                                             Layout.fillWidth: true
                                             implicitHeight: 32
+                                            topInset: 0
+                                            bottomInset: 0
+                                            verticalPadding: 0
                                             flat: true
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
@@ -2708,8 +2762,8 @@ size: 13
                                             contentItem: RowLayout {
                                                 spacing: 6
                                                 Item { Layout.fillWidth: true }
-                                                IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
-                                                Label { text: qsTr("Delete"); font.pixelSize: 12; color: win.dangerColor }
+                                                IconGlyph { name: "trash"; size: 13; color: win.dangerColor; Layout.alignment: Qt.AlignVCenter }
+                                                Label { text: qsTr("Delete"); font.pixelSize: 12; color: win.dangerColor; verticalAlignment: Text.AlignVCenter; Layout.alignment: Qt.AlignVCenter }
                                                 Item { Layout.fillWidth: true }
                                             }
                                         }

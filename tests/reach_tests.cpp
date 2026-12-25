@@ -1348,6 +1348,14 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
+        // Select VNC host without VNC client installed to verify & capture polished inspector card.
+        backend.setSelectedId("h8");
+        auto *inspBanner = item(window->contentItem(), "inspectorMissingToolBanner");
+        QVERIFY(inspBanner);
+        QTRY_VERIFY(inspBanner->isVisible());
+        maybeSave("inspector-missing-vnc");
+        backend.setSelectedId("h1");
+
         // Accordion sorting modes (Group and Protocol) render section headers and toggle cleanly.
         backend.setSortMode("group");
         auto *connList = item(window->contentItem(), "connectionsList");
