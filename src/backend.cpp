@@ -1747,7 +1747,11 @@ void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Con
 
     QTimer::singleShot(12000, this, [cleanup]() { cleanup(true); });
 
-    connect(notifier, &QSocketNotifier::activated, this, [this, cleanup, logPath, conn, resolved, wsId]() {
+    connect(notifier, &QSocketNotifier::activated, this, [this, cleanup, monitorFd, logPath, conn, resolved, wsId]() {
+        unsigned char exitByte = 0;
+        const ssize_t bytesRead = ::read(monitorFd, &exitByte, 1);
+        const int exitCode = (bytesRead == 1) ? static_cast<int>(exitByte) : 0;
+
         QByteArray logBytes;
         if (!logPath.isEmpty()) {
             QFile f(logPath);
@@ -1760,27 +1764,27 @@ void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Con
             return;
 
         const QString text = QString::fromUtf8(logBytes);
-        const QString lower = text.toLower();
-        if (lower.contains(QStringLiteral("logon_failure"))
-            || lower.contains(QStringLiteral("authentication_failed"))
-            || lower.contains(QStringLiteral("authentication failed"))
-            || lower.contains(QStringLiteral("access denied"))) {
+        switch (classifyRdpExit(exitCode, conn.ignoreCert, text)) {
+        case RdpExitOutcome::Clean:
+            break;
+        case RdpExitOutcome::AuthError: {
             const QString msg = tr("Authentication failed — check your username, domain, or password.");
             setRawError(tr("RDP authentication failed for %1.").arg(conn.name));
             emit rdpLoginRequested(conn.id, buildRdpPromptInfo(conn, resolved, msg));
-        } else if (lower.contains(QStringLiteral("[error]"))
-                   && (lower.contains(QStringLiteral("certificate"))
-                       || lower.contains(QStringLiteral("tls_connect_failed"))
-                       || lower.contains(QStringLiteral("verify")))) {
+            break;
+        }
+        case RdpExitOutcome::CertError: {
             const QString msg = tr("Certificate verification failed for %1. Check certificate settings or enable 'Ignore certificate errors' if trusted.").arg(conn.name);
             setRawError(msg);
             emit rdpErrorDialog(conn.id, conn.name, msg, true);
-        } else if (lower.contains(QStringLiteral("errconnect_"))
-                   || lower.contains(QStringLiteral("the connection failed"))
-                   || lower.contains(QStringLiteral("[error]"))) {
+            break;
+        }
+        case RdpExitOutcome::ConnectError: {
             const QString msg = tr("%1 closed immediately: connection failed.").arg(conn.name);
             setRawError(msg);
             emit rdpErrorDialog(conn.id, conn.name, msg, false);
+            break;
+        }
         }
     });
 #else

@@ -23,6 +23,11 @@
 #include "theme.h"
 #include "translator.h"
 
+#ifdef Q_OS_UNIX
+#include <poll.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 bool write(const QString &path, const QByteArray &contents) {
@@ -662,6 +667,66 @@ Host app-internal
         backend.connectRdpPrompted(rdpId);
         QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
         QCOMPARE(launches, 2);
+
+        // Regression tests for FreeRDP exit classification and detached exit-code monitor.
+        // 1) Clean exit (0) never triggers a certificate error even if TOFU/ignore warnings logged.
+        QCOMPARE(classifyRdpExit(0, false, "[WARN][com.freerdp.crypto] - [verify_cb]: Certificate verification failure\n[ERROR][com.winpr] - minor"),
+                 RdpExitOutcome::Clean);
+        // 2) ignoreCert (/cert:ignore) logs "[DANGER] Certificate not checked" + channel errors: never blame cert.
+        QCOMPARE(classifyRdpExit(1, true, "[WARN][com.freerdp.crypto] - [tls_verify_certificate]: [DANGER] Certificate not checked\n[ERROR][com.freerdp.channels] - warn"),
+                 RdpExitOutcome::Clean);
+        // 3) User closing the FreeRDP window (ERRCONNECT_CONNECT_CANCELLED) is not a failure.
+        QCOMPARE(classifyRdpExit(131, true, "[WARN][com.freerdp.crypto] - [tls_verify_certificate]: [DANGER] Certificate not checked\n[ERROR][com.freerdp.core] - [abortConnect]: ERRCONNECT_CONNECT_CANCELLED [0x0002000B]"),
+                 RdpExitOutcome::Clean);
+        // 3b) Even with !ignoreCert, TOFU [WARN] + user closing ([X] ERRCONNECT_CONNECT_CANCELLED) is Clean.
+        QCOMPARE(classifyRdpExit(131, false, "[WARN][com.freerdp.crypto] - [verify_cb]: Certificate verification failure\n[ERROR][com.freerdp.core] - [abortConnect]: ERRCONNECT_CONNECT_CANCELLED [0x0002000B]"),
+                 RdpExitOutcome::Clean);
+        // 4) Real certificate mismatch / failure with !ignoreCert reports CertError.
+        QCOMPARE(classifyRdpExit(131, false, "[ERROR][com.freerdp.crypto] - [tls_print_new_certificate_warn]: Host key verification failed."),
+                 RdpExitOutcome::CertError);
+        // 5) Real authentication failure reports AuthError.
+        QCOMPARE(classifyRdpExit(131, true, "[ERROR][com.freerdp.core] - [freerdp_connect]: ERRCONNECT_LOGON_FAILURE"),
+                 RdpExitOutcome::AuthError);
+
+#ifdef Q_OS_UNIX
+        int cleanFd = -1;
+        QString cleanLog;
+        QString launchErr;
+        QVERIFY2(launchDetachedWatchable(
+                     QStringLiteral("/bin/sh"),
+                     {QStringLiteral("-c"), QStringLiteral("echo '[WARN] Certificate not checked' >&2; exit 0")},
+                     {}, &cleanFd, &cleanLog, &launchErr),
+                 qPrintable(launchErr));
+        QVERIFY(cleanFd >= 0);
+        pollfd pfd{cleanFd, POLLIN, 0};
+        QCOMPARE(::poll(&pfd, 1, 3000), 1);
+        unsigned char cleanCode = 255;
+        QCOMPARE(::read(cleanFd, &cleanCode, 1), ssize_t(1));
+        QCOMPARE(static_cast<int>(cleanCode), 0);
+        ::close(cleanFd);
+        QFile::remove(cleanLog);
+
+        int errFd = -1;
+        QString errLog;
+        QVERIFY2(launchDetachedWatchable(
+                     QStringLiteral("/bin/sh"),
+                     {QStringLiteral("-c"), QStringLiteral("echo '[ERROR] ERRCONNECT_TLS_CONNECT_FAILED' >&2; exit 131")},
+                     {}, &errFd, &errLog, &launchErr),
+                 qPrintable(launchErr));
+        QVERIFY(errFd >= 0);
+        pollfd pfd2{errFd, POLLIN, 0};
+        QCOMPARE(::poll(&pfd2, 1, 3000), 1);
+        unsigned char errCode = 0;
+        QCOMPARE(::read(errFd, &errCode, 1), ssize_t(1));
+        QCOMPARE(static_cast<int>(errCode), 131);
+        ::close(errFd);
+        QFile logFile(errLog);
+        QVERIFY(logFile.open(QIODevice::ReadOnly));
+        const QString recorded = QString::fromUtf8(logFile.readAll());
+        QFile::remove(errLog);
+        QCOMPARE(classifyRdpExit(static_cast<int>(errCode), false, recorded), RdpExitOutcome::CertError);
+        QCOMPARE(classifyRdpExit(static_cast<int>(errCode), true, recorded), RdpExitOutcome::ConnectError);
+#endif
     }
 
     void cliWorkflowWorksHeadless() {

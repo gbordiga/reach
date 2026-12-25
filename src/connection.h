@@ -178,6 +178,16 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                                  const ResolvedCredential &resolved,
                                  bool hasPassword,
                                  const ToolFinder &findTool = defaultToolFinder());
+
+enum class RdpExitOutcome {
+    Clean,
+    AuthError,
+    CertError,
+    ConnectError
+};
+
+RdpExitOutcome classifyRdpExit(int exitCode, bool ignoreCert, const QString &logText);
+
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error);
 bool launchDetachedWatchable(const QString &program, const QStringList &args,

@@ -1502,6 +1502,53 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
     return launchDetachedWatchable(program, args, stdinData, nullptr, nullptr, error);
 }
 
+RdpExitOutcome classifyRdpExit(int exitCode, bool ignoreCert, const QString &logText) {
+    if (exitCode == 0)
+        return RdpExitOutcome::Clean;
+
+    bool sawCancelled = false;
+    bool sawConnectError = false;
+    const QStringList lines = logText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed().toLower();
+        if (line.contains(QStringLiteral("logon_failure"))
+            || line.contains(QStringLiteral("wrong_password"))
+            || line.contains(QStringLiteral("authentication_failed"))
+            || line.contains(QStringLiteral("authentication failed"))
+            || line.contains(QStringLiteral("access_denied"))
+            || line.contains(QStringLiteral("access denied"))
+            || line.contains(QStringLiteral("account_locked_out"))
+            || line.contains(QStringLiteral("account_disabled"))
+            || line.contains(QStringLiteral("account_expired"))
+            || line.contains(QStringLiteral("password_expired"))
+            || line.contains(QStringLiteral("password_must_change"))) {
+            return RdpExitOutcome::AuthError;
+        }
+        if (!ignoreCert) {
+            const bool isErrorLine = line.contains(QStringLiteral("[error]"));
+            if (line.contains(QStringLiteral("errconnect_tls_connect_failed"))
+                || line.contains(QStringLiteral("host key verification failed"))
+                || (isErrorLine && (line.contains(QStringLiteral("certificate"))
+                                    || line.contains(QStringLiteral("tls_connect_failed"))
+                                    || line.contains(QStringLiteral("tls_print_"))))) {
+                return RdpExitOutcome::CertError;
+            }
+        }
+        if (line.contains(QStringLiteral("errconnect_connect_cancelled"))) {
+            sawCancelled = true;
+        } else if (line.contains(QStringLiteral("errconnect_"))
+                   || (line.contains(QStringLiteral("[error]"))
+                       && (line.contains(QStringLiteral("unable to connect"))
+                           || line.contains(QStringLiteral("the connection failed"))
+                           || line.contains(QStringLiteral("freerdp_connect"))))) {
+            sawConnectError = true;
+        }
+    }
+    if (sawCancelled && !sawConnectError)
+        return RdpExitOutcome::Clean;
+    return sawConnectError ? RdpExitOutcome::ConnectError : RdpExitOutcome::Clean;
+}
+
 bool launchDetachedWatchable(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, int *monitorReadFd,
                              QString *logPathOut, QString *error) {
@@ -1570,28 +1617,71 @@ bool launchDetachedWatchable(const QString &program, const QStringList &args,
         if (exitPipe[0] >= 0)
             close(exitPipe[0]);
         setsid();
-        const pid_t grand = fork();
-        if (grand != 0)
-            _exit(grand < 0 ? 1 : 0);
-        if (dup2(pipeFds[0], STDIN_FILENO) < 0)
-            _exit(127);
-        close(pipeFds[0]);
-        const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            if (logFd < 0)
+        const pid_t watcherPid = fork();
+        if (watcherPid != 0)
+            _exit(watcherPid < 0 ? 1 : 0);
+
+        if (!monitorReadFd) {
+            if (dup2(pipeFds[0], STDIN_FILENO) < 0)
+                _exit(127);
+            close(pipeFds[0]);
+            const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
                 dup2(devnull, STDERR_FILENO);
-            close(devnull);
+                close(devnull);
+            }
+            execvp(argv[0], argv.data());
+            _exit(127);
         }
-        if (logFd >= 0) {
-            dup2(logFd, STDERR_FILENO);
+
+        // Wait on the remote client from a detached watcher so reach receives the
+        // exact exit status and never treats a closing FD or clean exit as a failure.
+        const pid_t clientPid = fork();
+        if (clientPid < 0) {
+            const unsigned char fail = 127;
+            const ssize_t ignored = write(exitPipe[1], &fail, 1);
+            Q_UNUSED(ignored);
+            close(exitPipe[1]);
+            close(pipeFds[0]);
+            if (logFd >= 0)
+                close(logFd);
+            _exit(1);
+        }
+        if (clientPid == 0) {
+            close(exitPipe[1]);
+            if (dup2(pipeFds[0], STDIN_FILENO) < 0)
+                _exit(127);
+            close(pipeFds[0]);
+            const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
+                if (logFd < 0)
+                    dup2(devnull, STDERR_FILENO);
+                close(devnull);
+            }
+            if (logFd >= 0) {
+                dup2(logFd, STDERR_FILENO);
+                close(logFd);
+            }
+            execvp(argv[0], argv.data());
+            _exit(127);
+        }
+
+        close(pipeFds[0]);
+        if (logFd >= 0)
             close(logFd);
-        }
-        // Keep exitPipe[1] open in the session child so the parent learns of early exit via EOF.
-        if (exitPipe[1] >= 0)
-            fcntl(exitPipe[1], F_SETFD, 0);
-        execvp(argv[0], argv.data());
-        _exit(127);
+        int clientStatus = 0;
+        while (waitpid(clientPid, &clientStatus, 0) < 0 && errno == EINTR) {}
+        unsigned char code = 1;
+        if (WIFEXITED(clientStatus))
+            code = static_cast<unsigned char>(WEXITSTATUS(clientStatus));
+        else if (WIFSIGNALED(clientStatus))
+            code = static_cast<unsigned char>(128 + WTERMSIG(clientStatus));
+        const ssize_t ignored = write(exitPipe[1], &code, 1);
+        Q_UNUSED(ignored);
+        close(exitPipe[1]);
+        _exit(0);
     }
 
     close(pipeFds[0]);
