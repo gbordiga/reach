@@ -198,7 +198,10 @@ class ReachTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QCoreApplication::setApplicationVersion(QStringLiteral(REACH_VERSION));
+        QQuickStyle::setStyle("Material");
+    }
 
     void workspaceV2RoundTripAndCredentialInheritance() {
         QTemporaryDir dir;
@@ -493,7 +496,7 @@ Host app-internal
 
         auto [verCode, verOut] = run({"--version"});
         QCOMPARE(verCode, 0);
-        QVERIFY(verOut.contains("0.3.0"));
+        QVERIFY(verOut.contains(REACH_VERSION));
 
         auto [credCode, credOut] = run({"credentials", "add", "--config", cfg, "--name", "Ops Key",
                                         "--kind", "ssh-key", "--user", "ops", "--key", "~/.ssh/id_ed25519", "--json"});
@@ -736,12 +739,96 @@ Host app-internal
         QTest::keyClick(window, 'z', Qt::ControlModifier);
         QCOMPARE(backend.selectedConnection().value("favorite").toBool(), wasFav);
 
+        // Version badge is shown discreetly in the status bar.
+        auto *verLbl = item(window->contentItem(), "versionLabel");
+        QVERIFY(verLbl);
+        QCOMPARE(verLbl->property("text").toString(), QStringLiteral("v") + QStringLiteral(REACH_VERSION));
+
         // Help overlay opens with ? and closes with Escape.
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
+        const QString shotDir = qEnvironmentVariable("REACH_TEST_SHOTS");
+        auto maybeSave = [&](const QString &name) {
+            if (!shotDir.isEmpty()) {
+                QDir().mkpath(shotDir);
+                QTest::qWait(220);
+                window->grabWindow().save(shotDir + "/" + name + ".png");
+            }
+        };
+        maybeSave("help");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Clicking the inspector overflow button opens a visible, right-aligned menu.
+        auto *moreBtn = item(window->contentItem(), "moreButton");
+        QVERIFY(moreBtn);
+        const QPoint moreCenter = moreBtn->mapToScene(QPointF(moreBtn->width() / 2.0, moreBtn->height() / 2.0)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, moreCenter);
+        auto *hostMoreMenu = window->findChild<QObject *>("hostMoreMenu");
+        QVERIFY(hostMoreMenu);
+        QTRY_VERIFY(hostMoreMenu->property("opened").toBool());
+        QVERIFY(hostMoreMenu->property("width").toReal() >= 150.0);
+        QVERIFY(hostMoreMenu->property("height").toReal() >= 60.0);
+        const qreal menuRightInScene = moreBtn->mapToScene(QPointF(hostMoreMenu->property("x").toReal() + hostMoreMenu->property("width").toReal(), 0)).x();
+        QVERIFY2(menuRightInScene <= window->width(), qPrintable(QString("menu clipped right: %1 > %2").arg(menuRightInScene).arg(window->width())));
+        maybeSave("more-menu");
+        // Modal guard prevents single-key shortcuts while menu is open; Escape closes it.
+        QTest::keyClick(window, 'v');
+        QCOMPARE(backend.viewMode(), QString("hosts"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hostMoreMenu->property("visible").toBool());
+
+        // Workspace switcher popup opens cleanly.
+        auto *wsBtn = item(window->contentItem(), "workspaceSwitcher");
+        QVERIFY(wsBtn);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          wsBtn->mapToScene(QPointF(wsBtn->width() / 2.0, wsBtn->height() / 2.0)).toPoint());
+        auto *wsPopup = window->findChild<QObject *>("workspacePopup");
+        QVERIFY(wsPopup);
+        QTRY_VERIFY(wsPopup->property("opened").toBool());
+        maybeSave("workspace-popup");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!wsPopup->property("visible").toBool());
+
+        // Modal dialog captures (host, credential, workspace, group default, delete, import).
+        auto *connDlg = window->findChild<QObject *>("connectionDialog");
+        QVERIFY(connDlg);
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        maybeSave("dialog-connection");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+
+        auto *wsDlg = window->findChild<QObject *>("workspaceDialog");
+        QVERIFY(wsDlg);
+        QMetaObject::invokeMethod(wsDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.activeWorkspace())));
+        QTRY_VERIFY(wsDlg->property("opened").toBool());
+        QVERIFY2(wsDlg->property("width").toReal() >= 400.0,
+                 qPrintable(QString("workspaceDialog too narrow: %1").arg(wsDlg->property("width").toReal())));
+        maybeSave("dialog-workspace");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!wsDlg->property("visible").toBool());
+
+        auto *grpDlg = window->findChild<QObject *>("groupCredDialog");
+        QVERIFY(grpDlg);
+        QMetaObject::invokeMethod(grpDlg, "openFor", Q_ARG(QVariant, QString("Cloud / Production")), Q_ARG(QVariant, QString()));
+        QTRY_VERIFY(grpDlg->property("opened").toBool());
+        maybeSave("dialog-group-cred");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!grpDlg->property("visible").toBool());
+
+        QMetaObject::invokeMethod(credDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedCredential())));
+        QTRY_VERIFY(credDlg->property("opened").toBool());
+        maybeSave("dialog-credential");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!credDlg->property("visible").toBool());
+
+        QMetaObject::invokeMethod(delDlg, "openForHost", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(delDlg->property("opened").toBool());
+        maybeSave("dialog-delete");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!delDlg->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

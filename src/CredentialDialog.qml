@@ -189,34 +189,64 @@ Dialog {
         }
     }
 
-    footer: RowLayout {
-        spacing: 8
-        LayoutMirroring.enabled: dlg.rightToLeft
-        LayoutMirroring.childrenInherit: true
+    footer: Control {
+        leftPadding: 22
+        rightPadding: 22
+        topPadding: 10
+        bottomPadding: 18
+        contentItem: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: dlg.rightToLeft
+            LayoutMirroring.childrenInherit: true
 
-        Item { Layout.fillWidth: true }
+            Item { Layout.fillWidth: true }
 
-        Button {
-            text: qsTr("Cancel")
-            flat: true
-            Material.roundedScale: theme.radius
-            onClicked: dlg.close()
-        }
+            Button {
+                id: credCancelBtn
+                text: qsTr("Cancel")
+                flat: true
+                implicitHeight: 36
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                leftPadding: 16
+                rightPadding: 16
+                Material.roundedScale: theme.radius
+                onClicked: dlg.close()
+                contentItem: Label {
+                    text: credCancelBtn.text
+                    font.pixelSize: 13
+                    color: theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
 
-        Button {
-            id: saveCredBtn
-            objectName: "credSaveButton"
-            text: dlg.editing ? qsTr("Save") : qsTr("Add")
-            highlighted: true
-            Material.roundedScale: theme.radius
-            onClicked: dlg.submit()
-            contentItem: Label {
-                text: saveCredBtn.text
-                font.pixelSize: 13
-                font.bold: true
-                color: theme.accentForeground
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
+            Button {
+                id: saveCredBtn
+                objectName: "credSaveButton"
+                text: dlg.editing ? qsTr("Save") : qsTr("Add")
+                implicitHeight: 36
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                leftPadding: 18
+                rightPadding: 18
+                Material.roundedScale: theme.radius
+                onClicked: dlg.submit()
+                background: Rectangle {
+                    color: theme.accent
+                    radius: Math.min(6, theme.radius)
+                    opacity: !saveCredBtn.enabled ? 0.45 : (saveCredBtn.down ? 0.84 : (saveCredBtn.hovered ? 0.92 : 1.0))
+                }
+                contentItem: Label {
+                    text: saveCredBtn.text
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
     }

@@ -33,7 +33,7 @@ ApplicationWindow {
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
-        || workspacePopup.opened || help.opened
+        || workspacePopup.opened || hostMoreMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
 
     readonly property var selected: backend.selectedConnection
@@ -263,6 +263,8 @@ ApplicationWindow {
         onActivated: {
             if (help.opened) {
                 help.close()
+            } else if (hostMoreMenu.opened) {
+                hostMoreMenu.close()
             } else if (importExportPopup.opened) {
                 importExportPopup.close()
             } else if (workspacePopup.opened) {
@@ -381,25 +383,30 @@ size: 14
                                 spacing: 3
 
                                 Rectangle {
+                                    id: hostsTab
                                     objectName: "hostsTab"
+                                    implicitWidth: hostsTabRow.implicitWidth + (win.compactWidth ? 12 : 20)
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: Math.min(4, theme.radius)
                                     color: !win.isCredView ? theme.background : "transparent"
 
                                     RowLayout {
+                                        id: hostsTabRow
                                         anchors.centerIn: parent
-                                        spacing: 6
+                                        spacing: win.compactWidth ? 4 : 5
                                         IconGlyph {
                                             name: "server"
-size: 13
+                                            size: 13
                                             color: !win.isCredView ? theme.accent : win.mutedColor
                                         }
                                         Label {
                                             text: qsTr("Hosts")
-                                            font.pixelSize: 12
+                                            font.pixelSize: win.compactWidth ? 11 : 12
                                             font.bold: !win.isCredView
                                             color: !win.isCredView ? theme.foreground : win.mutedColor
+                                            elide: Text.ElideRight
+                                            Layout.maximumWidth: Math.max(24, hostsTab.width - 28)
                                         }
                                     }
                                     MouseArea {
@@ -410,25 +417,30 @@ size: 13
                                 }
 
                                 Rectangle {
+                                    id: credsTab
                                     objectName: "credentialsTab"
+                                    implicitWidth: credsTabRow.implicitWidth + (win.compactWidth ? 12 : 20)
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: Math.min(4, theme.radius)
                                     color: win.isCredView ? theme.background : "transparent"
 
                                     RowLayout {
+                                        id: credsTabRow
                                         anchors.centerIn: parent
-                                        spacing: 6
+                                        spacing: win.compactWidth ? 4 : 5
                                         IconGlyph {
                                             name: "key"
-size: 13
+                                            size: 13
                                             color: win.isCredView ? theme.accent : win.mutedColor
                                         }
                                         Label {
                                             text: qsTr("Credentials")
-                                            font.pixelSize: 12
+                                            font.pixelSize: win.compactWidth ? 11 : 12
                                             font.bold: win.isCredView
                                             color: win.isCredView ? theme.foreground : win.mutedColor
+                                            elide: Text.ElideRight
+                                            Layout.maximumWidth: Math.max(24, credsTab.width - 28)
                                         }
                                     }
                                     MouseArea {
@@ -675,7 +687,11 @@ size: 13
                             Button {
                                 objectName: "newButton"
                                 Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
                                 implicitHeight: 32
+                                topInset: 0
+                                bottomInset: 0
+                                verticalPadding: 0
                                 leftPadding: 6
                                 rightPadding: 6
                                 flat: true
@@ -689,8 +705,11 @@ size: 13
                                 }
                             }
                             Button {
+                                Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
                                 implicitHeight: 32
+                                topInset: 0
+                                bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
@@ -703,8 +722,11 @@ size: 13
                                 }
                             }
                             Button {
+                                Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
                                 implicitHeight: 32
+                                topInset: 0
+                                bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
@@ -717,8 +739,11 @@ size: 13
                                 }
                             }
                             Button {
+                                Layout.alignment: Qt.AlignVCenter
                                 implicitWidth: 34
                                 implicitHeight: 32
+                                topInset: 0
+                                bottomInset: 0
                                 padding: 0
                                 flat: true
                                 Material.roundedScale: theme.radius
@@ -938,7 +963,11 @@ size: 15
 
                                 Button {
                                     flat: true
-                                    implicitHeight: 30
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitHeight: 32
+                                    topInset: 0
+                                    bottomInset: 0
+                                    verticalPadding: 0
                                     leftPadding: 8
                                     rightPadding: 8
                                     enabled: backend.filteredCount > 0 && !backend.probing
@@ -953,6 +982,7 @@ size: 15
                                 }
 
                                 ComboBox {
+                                    Layout.alignment: Qt.AlignVCenter
                                     Layout.preferredWidth: 108
                                     Layout.preferredHeight: 32
                                     font.pixelSize: 11
@@ -1183,10 +1213,19 @@ size: 30
                                             id: emptyNewBtn
                                             visible: backend.totalCount === 0
                                             text: qsTr("New host")
-                                            highlighted: true
+                                            implicitHeight: 38
+                                            topInset: 0
+                                            bottomInset: 0
+                                            leftPadding: 18
+                                            rightPadding: 18
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
                                             onClicked: connectionDialog.openNew(backend.groupFilter)
+                                            background: Rectangle {
+                                                color: theme.accent
+                                                radius: Math.min(6, theme.radius)
+                                                opacity: emptyNewBtn.down ? 0.84 : (emptyNewBtn.hovered ? 0.92 : 1.0)
+                                            }
                                             contentItem: Label {
                                                 text: emptyNewBtn.text
                                                 font.pixelSize: 13
@@ -1443,10 +1482,19 @@ size: 28
                                         id: emptyCredBtn
                                         Layout.alignment: Qt.AlignHCenter
                                         text: qsTr("New credential")
-                                        highlighted: true
+                                        implicitHeight: 38
+                                        topInset: 0
+                                        bottomInset: 0
+                                        leftPadding: 18
+                                        rightPadding: 18
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
                                         onClicked: credentialDialog.openNew()
+                                        background: Rectangle {
+                                            color: theme.accent
+                                            radius: Math.min(6, theme.radius)
+                                            opacity: emptyCredBtn.down ? 0.84 : (emptyCredBtn.hovered ? 0.92 : 1.0)
+                                        }
                                         contentItem: Label {
                                             text: emptyCredBtn.text
                                             font.pixelSize: 13
@@ -1555,11 +1603,17 @@ size: 15
                                         id: connectBtn
                                         objectName: "connectButton"
                                         Layout.fillWidth: true
-                                        implicitHeight: 42
-                                        highlighted: true
+                                        implicitHeight: 40
+                                        topInset: 0
+                                        bottomInset: 0
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
                                         onClicked: backend.connectSelected()
+                                        background: Rectangle {
+                                            color: theme.accent
+                                            radius: Math.min(6, theme.radius)
+                                            opacity: !connectBtn.enabled ? 0.45 : (connectBtn.down ? 0.84 : (connectBtn.hovered ? 0.92 : 1.0))
+                                        }
                                         contentItem: RowLayout {
                                             spacing: 8
                                             Item { Layout.fillWidth: true }
@@ -1581,7 +1635,11 @@ size: 15
 
                                         Button {
                                             Layout.fillWidth: true
-                                            implicitHeight: 32
+                                            Layout.alignment: Qt.AlignVCenter
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
+                                            verticalPadding: 0
                                             flat: true
                                             leftPadding: 6
                                             rightPadding: 6
@@ -1598,7 +1656,11 @@ size: 15
                                         }
                                         Button {
                                             Layout.fillWidth: true
-                                            implicitHeight: 32
+                                            Layout.alignment: Qt.AlignVCenter
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
+                                            verticalPadding: 0
                                             flat: true
                                             leftPadding: 6
                                             rightPadding: 6
@@ -1615,7 +1677,11 @@ size: 15
                                         }
                                         Button {
                                             Layout.fillWidth: true
-                                            implicitHeight: 32
+                                            Layout.alignment: Qt.AlignVCenter
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
+                                            verticalPadding: 0
                                             flat: true
                                             leftPadding: 6
                                             rightPadding: 6
@@ -1632,35 +1698,77 @@ size: 15
                                         }
                                         Button {
                                             id: moreBtn
-                                            implicitWidth: 32
-                                            implicitHeight: 32
+                                            objectName: "moreButton"
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.preferredWidth: 34
+                                            Layout.minimumWidth: 34
+                                            implicitWidth: 34
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
                                             padding: 0
                                             flat: true
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
-                                            onClicked: hostMoreMenu.open()
+                                            onClicked: hostMoreMenu.opened ? hostMoreMenu.close() : hostMoreMenu.open()
                                             contentItem: Item {
                                                 IconGlyph { anchors.centerIn: parent; name: "more"; size: 14; color: theme.foreground }
                                             }
                                             Menu {
                                                 id: hostMoreMenu
-                                                y: moreBtn.height
+                                                objectName: "hostMoreMenu"
+                                                width: 176
+                                                x: win.rightToLeft ? 0 : (moreBtn.width - width)
+                                                y: moreBtn.height + 4
+                                                padding: 4
+                                                modal: true
+                                                focus: true
                                                 background: Rectangle {
+                                                    implicitWidth: 176
                                                     color: theme.background
                                                     border.color: win.borderColor
-                                                    radius: theme.radius
+                                                    border.width: 1
+                                                    radius: Math.min(6, theme.radius)
                                                 }
                                                 MenuItem {
+                                                    id: dupMenuItem
+                                                    implicitHeight: 36
+                                                    leftPadding: 10
+                                                    rightPadding: 10
                                                     text: qsTr("Duplicate")
-                                                    LayoutMirroring.enabled: win.rightToLeft
-                                                    LayoutMirroring.childrenInherit: true
                                                     onTriggered: backend.duplicateConnection(win.selected.id)
+                                                    contentItem: RowLayout {
+                                                        spacing: 8
+                                                        LayoutMirroring.enabled: win.rightToLeft
+                                                        LayoutMirroring.childrenInherit: true
+                                                        IconGlyph { name: "duplicate"; size: 13; color: theme.foreground }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: dupMenuItem.text
+                                                            font.pixelSize: 12
+                                                            color: theme.foreground
+                                                        }
+                                                    }
                                                 }
                                                 MenuItem {
+                                                    id: delMenuItem
+                                                    implicitHeight: 36
+                                                    leftPadding: 10
+                                                    rightPadding: 10
                                                     text: qsTr("Delete")
-                                                    LayoutMirroring.enabled: win.rightToLeft
-                                                    LayoutMirroring.childrenInherit: true
                                                     onTriggered: deleteDialog.openForHost(win.selected)
+                                                    contentItem: RowLayout {
+                                                        spacing: 8
+                                                        LayoutMirroring.enabled: win.rightToLeft
+                                                        LayoutMirroring.childrenInherit: true
+                                                        IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: delMenuItem.text
+                                                            font.pixelSize: 12
+                                                            color: win.dangerColor
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1923,10 +2031,16 @@ size: 13
                                         id: editCredBtn
                                         Layout.fillWidth: true
                                         implicitHeight: 40
-                                        highlighted: true
+                                        topInset: 0
+                                        bottomInset: 0
                                         Material.roundedScale: theme.radius
                                         focusPolicy: Qt.NoFocus
                                         onClicked: credentialDialog.openEdit(win.selectedCred)
+                                        background: Rectangle {
+                                            color: theme.accent
+                                            radius: Math.min(6, theme.radius)
+                                            opacity: !editCredBtn.enabled ? 0.45 : (editCredBtn.down ? 0.84 : (editCredBtn.hovered ? 0.92 : 1.0))
+                                        }
                                         contentItem: Label {
                                             text: qsTr("Edit credential")
                                             font.pixelSize: 13
@@ -2135,6 +2249,19 @@ size: 13
                         font.pixelSize: 11
                         color: win.mutedColor
                     }
+
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 12
+                        color: win.borderColor
+                    }
+
+                    Label {
+                        objectName: "versionLabel"
+                        text: "v" + Qt.application.version
+                        font.pixelSize: 11
+                        color: win.mutedColor
+                    }
                 }
             }
         }
@@ -2200,9 +2327,10 @@ size: 13
                             Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; font.bold: modelData.isActive; elide: Text.ElideRight }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("%1 hosts · %2 creds").arg(modelData.hostCount).arg(modelData.credentialCount)
+                                text: qsTr("%Ln hosts", "", modelData.hostCount) + " · " + qsTr("%Ln credentials", "", modelData.credentialCount)
                                 font.pixelSize: 10
                                 color: win.mutedColor
+                                elide: Text.ElideRight
                             }
                         }
                         IconGlyph {
@@ -2217,6 +2345,7 @@ size: 13
                         id: wpMouse
                         anchors.fill: parent
                         hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             backend.switchWorkspace(modelData.id)
                             workspacePopup.close()
@@ -2230,6 +2359,9 @@ size: 13
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
                 flat: true
                 Material.roundedScale: theme.radius
                 onClicked: {
@@ -2246,6 +2378,9 @@ size: 13
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
                 flat: true
                 Material.roundedScale: theme.radius
                 onClicked: {
@@ -2262,6 +2397,9 @@ size: 13
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
                 visible: backend.workspaces.length > 1
                 flat: true
                 Material.roundedScale: theme.radius
@@ -2281,6 +2419,7 @@ size: 13
     // Group default credential dialog.
     Dialog {
         id: groupCredDialog
+        objectName: "groupCredDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
         padding: 20
@@ -2342,22 +2481,64 @@ size: 13
             }
         }
 
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; onClicked: groupCredDialog.close() }
-            Button {
-                id: gcSaveBtn
-                text: qsTr("Save")
-                highlighted: true
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backend.setGroupDefaultCredential(groupCredDialog.groupPath, groupCredDialog.chosenCredId)
-                    groupCredDialog.close()
+        footer: Control {
+            leftPadding: 20
+            rightPadding: 20
+            topPadding: 10
+            bottomPadding: 18
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    id: gcCancelBtn
+                    text: qsTr("Cancel")
+                    flat: true
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 16
+                    rightPadding: 16
+                    Material.roundedScale: theme.radius
+                    onClicked: groupCredDialog.close()
+                    contentItem: Label {
+                        text: gcCancelBtn.text
+                        font.pixelSize: 13
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
-                contentItem: Label { text: gcSaveBtn.text; font.pixelSize: 13; font.bold: true; color: theme.accentForeground; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                Button {
+                    id: gcSaveBtn
+                    text: qsTr("Save")
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 18
+                    rightPadding: 18
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.setGroupDefaultCredential(groupCredDialog.groupPath, groupCredDialog.chosenCredId)
+                        groupCredDialog.close()
+                    }
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(6, theme.radius)
+                        opacity: !gcSaveBtn.enabled ? 0.45 : (gcSaveBtn.down ? 0.84 : (gcSaveBtn.hovered ? 0.92 : 1.0))
+                    }
+                    contentItem: Label {
+                        text: gcSaveBtn.text
+                        font.pixelSize: 13
+                        font.bold: true
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
             }
         }
     }
@@ -2372,6 +2553,7 @@ size: 13
         objectName: "deleteDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        padding: 22
         Material.roundedScale: theme.radius
         background: Rectangle {
             color: theme.background
@@ -2436,37 +2618,69 @@ size: 13
             }
         }
 
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
+        footer: Control {
+            leftPadding: 22
+            rightPadding: 22
+            topPadding: 12
+            bottomPadding: 18
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
 
-            Item { Layout.fillWidth: true }
-            Button { text: qsTr("Cancel"); flat: true; Material.roundedScale: theme.radius; onClicked: deleteDialog.close() }
-            Button {
-                id: confirmDeleteBtn
-                text: qsTr("Delete")
-                Material.roundedScale: theme.radius
-                background: Rectangle {
-                    color: win.dangerColor
-                    radius: theme.radius
+                Item { Layout.fillWidth: true }
+                Button {
+                    id: delCancelBtn
+                    text: qsTr("Cancel")
+                    flat: true
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 16
+                    rightPadding: 16
+                    Material.roundedScale: theme.radius
+                    onClicked: deleteDialog.close()
+                    contentItem: Label {
+                        text: delCancelBtn.text
+                        font.pixelSize: 13
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
-                onClicked: {
-                    if (deleteDialog.deleteKind === "workspace")
-                        backend.deleteWorkspace(deleteDialog.targetId)
-                    else if (deleteDialog.deleteKind === "credential")
-                        backend.deleteCredential(deleteDialog.targetId)
-                    else
-                        backend.deleteConnection(deleteDialog.targetId)
-                    deleteDialog.close()
-                }
-                contentItem: Label {
-                    text: confirmDeleteBtn.text
-                    font.pixelSize: 13
-                    font.bold: true
-                    color: win.contrastOn(win.dangerColor)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Button {
+                    id: confirmDeleteBtn
+                    text: qsTr("Delete")
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 18
+                    rightPadding: 18
+                    Material.roundedScale: theme.radius
+                    background: Rectangle {
+                        color: win.dangerColor
+                        radius: Math.min(6, theme.radius)
+                        opacity: !confirmDeleteBtn.enabled ? 0.45 : (confirmDeleteBtn.down ? 0.84 : (confirmDeleteBtn.hovered ? 0.92 : 1.0))
+                    }
+                    onClicked: {
+                        if (deleteDialog.deleteKind === "workspace")
+                            backend.deleteWorkspace(deleteDialog.targetId)
+                        else if (deleteDialog.deleteKind === "credential")
+                            backend.deleteCredential(deleteDialog.targetId)
+                        else
+                            backend.deleteConnection(deleteDialog.targetId)
+                        deleteDialog.close()
+                    }
+                    contentItem: Label {
+                        text: confirmDeleteBtn.text
+                        font.pixelSize: 13
+                        font.bold: true
+                        color: win.contrastOn(win.dangerColor)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }

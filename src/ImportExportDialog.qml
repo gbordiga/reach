@@ -84,6 +84,8 @@ Popup {
                 implicitWidth: 30
                 implicitHeight: 30
                 padding: 0
+                topInset: 0
+                bottomInset: 0
                 Material.roundedScale: theme.radius
                 onClicked: popup.close()
                 contentItem: Item {

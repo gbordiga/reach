@@ -136,7 +136,7 @@ int runCli(const QStringList &rawArgs) {
         return 0;
     }
     if (cmd == QStringLiteral("-v") || cmd == QStringLiteral("--version")) {
-        writeOut(QStringLiteral("reach 0.3.0"));
+        writeOut(QStringLiteral("reach %1").arg(QStringLiteral(REACH_VERSION)));
         return 0;
     }
 

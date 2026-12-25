@@ -23,10 +23,22 @@ Popup {
         LayoutMirroring.enabled: help.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        Label {
-            text: qsTr("Keyboard shortcuts")
-            font.pixelSize: 16
-            font.bold: true
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Keyboard shortcuts")
+                font.pixelSize: 16
+                font.bold: true
+            }
+
+            Label {
+                text: "v" + Qt.application.version
+                font.pixelSize: 11
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.62)
+            }
         }
 
         ColumnLayout {

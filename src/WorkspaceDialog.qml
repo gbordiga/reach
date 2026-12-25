@@ -80,116 +80,153 @@ Dialog {
 
     onOpened: nameField.forceActiveFocus()
 
-    contentItem: ColumnLayout {
+    contentItem: Item {
         implicitWidth: 420
-        spacing: 14
+        implicitHeight: wsCol.implicitHeight
         LayoutMirroring.enabled: dlg.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        Item { Layout.preferredHeight: 2 }
-
-        TextField {
-            id: nameField
-            objectName: "wsNameField"
-            Layout.fillWidth: true
-            placeholderText: qsTr("Workspace name (e.g. Homelab, Client A)")
-            onAccepted: dlg.submit()
-        }
-
         ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
+            id: wsCol
+            anchors.fill: parent
+            spacing: 14
 
-            Label {
-                text: qsTr("Color tag")
-                font.pixelSize: 11
-                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
+            Item { Layout.preferredHeight: 2 }
+
+            TextField {
+                id: nameField
+                objectName: "wsNameField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Workspace name (e.g. Homelab, Client A)")
+                onAccepted: dlg.submit()
             }
 
-            RowLayout {
-                spacing: 10
-                Repeater {
-                    model: ["blue", "green", "orange", "red", "cyan", "magenta"]
-                    delegate: Rectangle {
-                        required property string modelData
-                        readonly property bool chosen: dlg.selectedColor === modelData
-                        Layout.preferredWidth: 26
-                        Layout.preferredHeight: 26
-                        radius: 13
-                        color: dlg.colorHex(modelData)
-                        border.width: chosen ? 2 : 0
-                        border.color: theme.foreground
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
 
-                        IconGlyph {
-                            anchors.centerIn: parent
-                            visible: chosen
-                            name: "check"
-size: 13
-                            color: "white"
-                            strokeWidth: 2.6
-                        }
+                Label {
+                    text: qsTr("Color tag")
+                    font.pixelSize: 11
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
+                }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: dlg.selectedColor = modelData
+                RowLayout {
+                    spacing: 10
+                    Repeater {
+                        model: ["blue", "green", "orange", "red", "cyan", "magenta"]
+                        delegate: Rectangle {
+                            required property string modelData
+                            readonly property bool chosen: dlg.selectedColor === modelData
+                            Layout.preferredWidth: 26
+                            Layout.preferredHeight: 26
+                            radius: 13
+                            color: dlg.colorHex(modelData)
+                            border.width: chosen ? 2 : 0
+                            border.color: theme.foreground
+
+                            IconGlyph {
+                                anchors.centerIn: parent
+                                visible: chosen
+                                name: "check"
+                                size: 13
+                                color: "white"
+                                strokeWidth: 2.6
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: dlg.selectedColor = modelData
+                            }
                         }
                     }
                 }
             }
-        }
 
-        ComboBox {
-            id: defaultCredBox
-            Layout.fillWidth: true
-            visible: dlg.editing
-            Material.roundedScale: theme.radius
-            textRole: "label"
-            valueRole: "id"
-            model: {
-                const items = [{ id: "", label: qsTr("No default credential") }]
-                for (let i = 0; i < backend.allCredentials.length; ++i) {
-                    const c = backend.allCredentials[i]
-                    items.push({ id: c.id, label: c.name + " (" + c.summary + ")" })
+            ComboBox {
+                id: defaultCredBox
+                Layout.fillWidth: true
+                visible: dlg.editing
+                Material.roundedScale: theme.radius
+                textRole: "label"
+                valueRole: "id"
+                model: {
+                    const items = [{ id: "", label: qsTr("No default credential") }]
+                    for (let i = 0; i < backend.allCredentials.length; ++i) {
+                        const c = backend.allCredentials[i]
+                        items.push({ id: c.id, label: c.name + " (" + c.summary + ")" })
+                    }
+                    return items
                 }
-                return items
+                onActivated: dlg.selectedDefaultCredId = currentValue
             }
-            onActivated: dlg.selectedDefaultCredId = currentValue
-        }
 
-        TextArea {
-            id: notesField
-            Layout.fillWidth: true
-            Layout.preferredHeight: 62
-            placeholderText: qsTr("Notes")
-            wrapMode: TextEdit.Wrap
+            TextArea {
+                id: notesField
+                Layout.fillWidth: true
+                Layout.preferredHeight: 62
+                placeholderText: qsTr("Notes")
+                wrapMode: TextEdit.Wrap
+            }
         }
     }
 
-    footer: RowLayout {
-        spacing: 8
-        LayoutMirroring.enabled: dlg.rightToLeft
-        LayoutMirroring.childrenInherit: true
+    footer: Control {
+        leftPadding: 22
+        rightPadding: 22
+        topPadding: 10
+        bottomPadding: 18
+        contentItem: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: dlg.rightToLeft
+            LayoutMirroring.childrenInherit: true
 
-        Item { Layout.fillWidth: true }
-        Button {
-            text: qsTr("Cancel")
-            flat: true
-            Material.roundedScale: theme.radius
-            onClicked: dlg.close()
-        }
-        Button {
-            id: saveWsBtn
-            text: dlg.editing ? qsTr("Save") : qsTr("Create")
-            highlighted: true
-            Material.roundedScale: theme.radius
-            onClicked: dlg.submit()
-            contentItem: Label {
-                text: saveWsBtn.text
-                font.pixelSize: 13
-                font.bold: true
-                color: theme.accentForeground
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
+            Item { Layout.fillWidth: true }
+            Button {
+                id: wsCancelBtn
+                text: qsTr("Cancel")
+                flat: true
+                implicitHeight: 36
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                leftPadding: 16
+                rightPadding: 16
+                Material.roundedScale: theme.radius
+                onClicked: dlg.close()
+                contentItem: Label {
+                    text: wsCancelBtn.text
+                    font.pixelSize: 13
+                    color: theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+            Button {
+                id: saveWsBtn
+                text: dlg.editing ? qsTr("Save") : qsTr("Create")
+                implicitHeight: 36
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                leftPadding: 18
+                rightPadding: 18
+                Material.roundedScale: theme.radius
+                onClicked: dlg.submit()
+                background: Rectangle {
+                    color: theme.accent
+                    radius: Math.min(6, theme.radius)
+                    opacity: !saveWsBtn.enabled ? 0.45 : (saveWsBtn.down ? 0.84 : (saveWsBtn.hovered ? 0.92 : 1.0))
+                }
+                contentItem: Label {
+                    text: saveWsBtn.text
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
     }

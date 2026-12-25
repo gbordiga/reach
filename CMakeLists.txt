@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(reach LANGUAGES CXX)
+project(reach VERSION 0.3.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ target_include_directories(reach_core PUBLIC src)
 target_link_libraries(reach_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
 target_compile_options(reach_core PUBLIC -Wall -Wextra)
+target_compile_definitions(reach_core PUBLIC REACH_VERSION="${PROJECT_VERSION}")
 
 add_executable(reach src/main.cpp src/resources.qrc)
 target_link_libraries(reach PRIVATE reach_core)
