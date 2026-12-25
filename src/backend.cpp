@@ -26,6 +26,7 @@
 #include "filepicker.h"
 #include "keyring.h"
 #include "translator.h"
+#include "vncviewer.h"
 
 namespace {
 
@@ -372,11 +373,7 @@ QVariantMap Backend::availableTools() const {
         || !m_toolFinder(QStringLiteral("wlfreerdp3")).isEmpty()
         || !m_toolFinder(QStringLiteral("xfreerdp")).isEmpty();
     const bool hasSsh = !m_toolFinder(QStringLiteral("ssh")).isEmpty();
-    const bool hasVnc = !m_toolFinder(QStringLiteral("vncviewer")).isEmpty()
-        || !m_toolFinder(QStringLiteral("xtigervncviewer")).isEmpty()
-        || !m_toolFinder(QStringLiteral("gvncviewer")).isEmpty()
-        || !m_toolFinder(QStringLiteral("remmina")).isEmpty()
-        || !m_toolFinder(QStringLiteral("krdc")).isEmpty();
+    const bool hasVnc = true; // Built-in libvncclient viewer is compiled directly into reach.
     const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
         || !m_toolFinder(QStringLiteral("omarchy-launch-browser")).isEmpty()
         || !m_toolFinder(QStringLiteral("xdg-open")).isEmpty();
@@ -392,8 +389,6 @@ QVariantMap Backend::availableTools() const {
 
 QString Backend::installPackageForProtocol(const QString &protocol) const {
     const QString p = protocol.toLower();
-    if (p == QStringLiteral("vnc"))
-        return QStringLiteral("tigervnc");
     if (p == QStringLiteral("rdp"))
         return QStringLiteral("freerdp");
     if (p == QStringLiteral("ssh"))
@@ -1723,6 +1718,18 @@ void Backend::proceedAfterPrecheck(const Connection &conn, bool forcePrompt) {
     const Connection liveConn = idx >= 0 ? currentWorkspace().hosts[idx] : conn;
     const ResolvedCredential resolved = currentWorkspace().resolveCredential(liveConn);
 
+    if (liveConn.protocol == QStringLiteral("vnc")) {
+        if (!forcePrompt && resolved.hasKeyringPassword && !resolved.keyringId.isEmpty()
+            && m_keyring && !m_demoMode) {
+            m_keyring->lookup(resolved.keyringId, [this, liveConn, resolved](bool ok, const QString &secret, const QString &) {
+                launchWithPassword(liveConn, resolved, ok ? secret : QString());
+            });
+            return;
+        }
+        launchWithPassword(liveConn, resolved, {});
+        return;
+    }
+
     if (liveConn.protocol != QStringLiteral("rdp")) {
         launchWithPassword(liveConn, resolved, {});
         return;
@@ -1744,6 +1751,73 @@ void Backend::proceedAfterPrecheck(const Connection &conn, bool forcePrompt) {
     emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(liveConn, resolved));
 }
 
+void Backend::storeSecretForHostOrCredential(const QString &hostId, const QString &username,
+                                             const QString &domain, const QString &password,
+                                             bool saveToKeyring) {
+    if (!saveToKeyring || !m_keyring || m_demoMode || password.isEmpty())
+        return;
+    const int idx = hostIndexById(hostId);
+    if (idx < 0)
+        return;
+
+    Connection conn = currentWorkspace().hosts[idx];
+    const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
+    const QString cleanUser = username.trimmed();
+    const QString cleanDomain = domain.trimmed();
+    const QString wsId = currentWorkspace().meta.id;
+
+    if (!resolved.credentialId.isEmpty()
+        && cleanUser == resolved.username
+        && cleanDomain == resolved.domain) {
+        const QString credId = resolved.credentialId;
+        const QString credName = resolved.credentialName.isEmpty() ? conn.name : resolved.credentialName;
+        m_keyring->store(credId, credName, password, [this, credId, wsId](bool ok, const QString &err) {
+            if (!ok) {
+                setRawError(err);
+                return;
+            }
+            if (currentWorkspace().meta.id != wsId)
+                return;
+            const int ci = credIndexById(credId);
+            if (ci >= 0) {
+                currentWorkspace().credentials[ci].hasKeyringPassword = true;
+                save(false);
+                rebuildCredentialsView();
+                rebuildView();
+            }
+        });
+        return;
+    }
+
+    if (cleanUser != resolved.username || cleanDomain != resolved.domain || !resolved.credentialId.isEmpty()) {
+        pushUndoSnapshot();
+        currentWorkspace().hosts[idx].credentialMode = QStringLiteral("custom");
+        currentWorkspace().hosts[idx].credentialId.clear();
+        currentWorkspace().hosts[idx].username = cleanUser;
+        currentWorkspace().hosts[idx].domain = cleanDomain;
+        currentWorkspace().hosts[idx].keyFile.clear();
+        conn = currentWorkspace().hosts[idx];
+        save(false);
+        rebuildCredentialsView();
+        rebuildView();
+    }
+
+    m_keyring->store(conn.id, conn.name, password, [this, hostId = conn.id, wsId](bool ok, const QString &err) {
+        if (!ok) {
+            setRawError(err);
+            return;
+        }
+        if (currentWorkspace().meta.id != wsId)
+            return;
+        const int hi = hostIndexById(hostId);
+        if (hi >= 0) {
+            currentWorkspace().hosts[hi].hasKeyringPassword = true;
+            save(false);
+            rebuildView();
+        }
+    });
+}
+
 void Backend::submitRdpCredentials(const QString &id, const QString &username,
                                    const QString &domain, const QString &password,
                                    bool saveToKeyring) {
@@ -1757,65 +1831,14 @@ void Backend::submitRdpCredentials(const QString &id, const QString &username,
         return;
     }
 
-    Connection conn = currentWorkspace().hosts[idx];
-    ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
-    ResolvedCredential effective = resolved;
+    const Connection conn = currentWorkspace().hosts[idx];
+    ResolvedCredential effective = currentWorkspace().resolveCredential(conn);
     effective.username = cleanUser;
     effective.domain = cleanDomain;
 
-    if (saveToKeyring && m_keyring && !m_demoMode && !password.isEmpty()) {
-        const QString wsId = currentWorkspace().meta.id;
-        if (!resolved.credentialId.isEmpty()
-            && cleanUser == resolved.username
-            && cleanDomain == resolved.domain) {
-            const QString credId = resolved.credentialId;
-            const QString credName = resolved.credentialName.isEmpty() ? conn.name : resolved.credentialName;
-            m_keyring->store(credId, credName, password, [this, credId, wsId](bool ok, const QString &err) {
-                if (!ok) {
-                    setRawError(err);
-                    return;
-                }
-                if (currentWorkspace().meta.id != wsId)
-                    return;
-                const int ci = credIndexById(credId);
-                if (ci >= 0) {
-                    currentWorkspace().credentials[ci].hasKeyringPassword = true;
-                    save(false);
-                    rebuildCredentialsView();
-                    rebuildView();
-                }
-            });
-        } else {
-            pushUndoSnapshot();
-            currentWorkspace().hosts[idx].credentialMode = QStringLiteral("custom");
-            currentWorkspace().hosts[idx].credentialId.clear();
-            currentWorkspace().hosts[idx].username = cleanUser;
-            currentWorkspace().hosts[idx].domain = cleanDomain;
-            currentWorkspace().hosts[idx].keyFile.clear();
-            conn = currentWorkspace().hosts[idx];
-            save(false);
-            rebuildCredentialsView();
-            rebuildView();
-
-            const QString hostId = conn.id;
-            m_keyring->store(hostId, conn.name, password, [this, hostId, wsId](bool ok, const QString &err) {
-                if (!ok) {
-                    setRawError(err);
-                    return;
-                }
-                if (currentWorkspace().meta.id != wsId)
-                    return;
-                const int hi = hostIndexById(hostId);
-                if (hi >= 0) {
-                    currentWorkspace().hosts[hi].hasKeyringPassword = true;
-                    save(false);
-                    rebuildView();
-                }
-            });
-        }
-    }
-
-    launchWithPassword(conn, effective, password, true);
+    storeSecretForHostOrCredential(id, cleanUser, cleanDomain, password, saveToKeyring);
+    const int liveIdx = hostIndexById(id);
+    launchWithPassword(liveIdx >= 0 ? currentWorkspace().hosts[liveIdx] : conn, effective, password, true);
 }
 
 void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
@@ -1889,6 +1912,29 @@ void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Con
 #endif
 }
 
+void Backend::openVncSession(const Connection &conn, const ResolvedCredential &resolved,
+                             const QString &password) {
+    const bool canSave = !m_demoMode && m_keyring
+        && !m_toolFinder(QStringLiteral("secret-tool")).isEmpty();
+    auto *session = new VncSession(
+        conn.id,
+        conn.name.isEmpty() ? conn.probeHost() : conn.name,
+        conn.probeHost(),
+        conn.effectivePort(),
+        resolved.username,
+        password,
+        conn.ignoreCert,
+        canSave,
+        this);
+    connect(session, &VncSession::saveCredentialsRequested, this,
+            [this](const QString &hostId, const QString &user, const QString &pwd, bool saveFlag) {
+                storeSecretForHostOrCredential(hostId, user, {}, pwd, saveFlag);
+            });
+    connect(session, &VncSession::windowClosed, session, &QObject::deleteLater);
+    emit vncSessionRequested(session);
+    session->start();
+}
+
 void Backend::launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
                                  const QString &password, bool forceStdin) {
     const bool useStdin = (forceStdin || !password.isEmpty()) && conn.protocol == QStringLiteral("rdp");
@@ -1902,7 +1948,9 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
 
     QString err;
     const QByteArray payload = useStdin ? (password.toUtf8() + '\n') : QByteArray();
-    if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
+    if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("vnc")) {
+        openVncSession(conn, resolved, password);
+    } else if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
         int monitorFd = -1;
         QString logPath;
         if (!launchDetachedWatchable(cmd.program, cmd.args, payload, &monitorFd, &logPath, &err)) {

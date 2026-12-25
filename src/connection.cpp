@@ -1478,25 +1478,8 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
     }
 
     if (proto == QStringLiteral("vnc")) {
-        const int p = connection.effectivePort();
-        for (const char *candidate : {"vncviewer", "xtigervncviewer", "gvncviewer"}) {
-            if (const QString viewer = findTool(QString::fromLatin1(candidate)); !viewer.isEmpty()) {
-                cmd.program = viewer;
-                cmd.args = {QStringLiteral("%1::%2").arg(targetHost).arg(p)};
-                return cmd;
-            }
-        }
-        if (const QString remmina = findTool(QStringLiteral("remmina")); !remmina.isEmpty()) {
-            cmd.program = remmina;
-            cmd.args = {QStringLiteral("-c"), QStringLiteral("vnc://%1:%2").arg(targetHost).arg(p)};
-            return cmd;
-        }
-        if (const QString krdc = findTool(QStringLiteral("krdc")); !krdc.isEmpty()) {
-            cmd.program = krdc;
-            cmd.args = {QStringLiteral("vnc://%1:%2").arg(targetHost).arg(p)};
-            return cmd;
-        }
-        cmd.error = trConn("No VNC client found (install tigervnc, remmina, or krdc).");
+        cmd.program = QStringLiteral("reach-internal-vnc");
+        cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
         return cmd;
     }
 

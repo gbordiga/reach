@@ -6,8 +6,10 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QPainter>
 #include <QProcess>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -22,11 +24,18 @@
 #include "keyring.h"
 #include "theme.h"
 #include "translator.h"
+#include "vncviewer.h"
 
 #ifdef Q_OS_UNIX
+#include <arpa/inet.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
+
+#include <atomic>
+#include <cstring>
+#include <thread>
+#include <rfb/rfb.h>
 
 namespace {
 
@@ -488,9 +497,10 @@ Host app-internal
         vnc.protocol = "vnc";
         vnc.host = "10.0.0.9";
         vnc.port = 5901;
-        QVERIFY(!buildLaunchCommand(vnc, {}, false, fakeTools({})).isValid());
-        QCOMPARE(buildLaunchCommand(vnc, {}, false, fakeTools({"remmina"})).args,
-                 (QStringList{"-c", "vnc://10.0.0.9:5901"}));
+        const LaunchCommand vncCmd = buildLaunchCommand(vnc, {}, false, fakeTools({}));
+        QVERIFY(vncCmd.isValid());
+        QCOMPARE(vncCmd.program, QStringLiteral("reach-internal-vnc"));
+        QCOMPARE(vncCmd.args, (QStringList{"10.0.0.9:5901"}));
 
         Connection web;
         web.protocol = "web";
@@ -578,19 +588,20 @@ Host app-internal
             failedReason = reason;
         });
         backend.setToolFinder(fakeTools({}));
-        QCOMPARE(backend.availableTools().value("vnc").toBool(), false);
-        const QString vncId = backend.addConnection({
-            {"name", "kvm-01"},
-            {"protocol", "vnc"},
+        QCOMPARE(backend.availableTools().value("vnc").toBool(), true);
+        QCOMPARE(backend.availableTools().value("rdp").toBool(), false);
+        const QString rdpId = backend.addConnection({
+            {"name", "erp-01"},
+            {"protocol", "rdp"},
             {"host", "127.0.0.1"},
             {"port", port},
         });
-        backend.connectById(vncId);
-        QTRY_COMPARE(failedProto, QString("vnc"));
-        QVERIFY(failedReason.contains("VNC", Qt::CaseInsensitive));
+        backend.connectById(rdpId);
+        QTRY_COMPARE(failedProto, QString("rdp"));
+        QVERIFY(failedReason.contains("RDP", Qt::CaseInsensitive));
 
-        // Direct package installer integration: maps protocol -> Arch/Omarchy package and launches official installer.
-        QCOMPARE(backend.installPackageForProtocol("vnc"), QString("tigervnc"));
+        // Direct package installer integration: VNC is built in, RDP/SSH/Web map to Arch/Omarchy packages.
+        QCOMPARE(backend.installPackageForProtocol("vnc"), QString());
         QCOMPARE(backend.installPackageForProtocol("rdp"), QString("freerdp"));
         QCOMPARE(backend.installPackageForProtocol("ssh"), QString("openssh"));
         QCOMPARE(backend.installPackageForProtocol("web"), QString("chromium"));
@@ -604,12 +615,12 @@ Host app-internal
         connect(&backend, &Backend::toolsChanged, this, [&]() { ++toolsSignalCount; });
         backend.setToolFinder(fakeTools({"omarchy-launch-floating-terminal-with-presentation", "omarchy-pkg-add"}));
         QVERIFY(toolsSignalCount == 0);
-        backend.installClientForProtocol("vnc");
+        backend.installClientForProtocol("rdp");
         QCOMPARE(installCmd.program, QString("/usr/bin/omarchy-launch-floating-terminal-with-presentation"));
-        QCOMPARE(installCmd.args, (QStringList{"/usr/bin/omarchy-pkg-add", "tigervnc"}));
+        QCOMPARE(installCmd.args, (QStringList{"/usr/bin/omarchy-pkg-add", "freerdp"}));
 
-        backend.setToolFinder(fakeTools({"vncviewer"}));
-        QCOMPARE(backend.availableTools().value("vnc").toBool(), true);
+        backend.setToolFinder(fakeTools({"sdl-freerdp3"}));
+        QCOMPARE(backend.availableTools().value("rdp").toBool(), true);
         QVERIFY(toolsSignalCount >= 1);
     }
 
@@ -1059,6 +1070,8 @@ Host app-internal
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
+        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
@@ -1334,26 +1347,36 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
-        // Missing VNC client alert displays the one-click Install tigervnc CTA button.
+        // Built-in VNC is always available; missing external client alert applies to RDP/SSH/Web.
+        backend.setToolFinder(fakeTools({}));
+        QVERIFY(backend.availableTools().value("vnc").toBool());
+        QVERIFY(!backend.availableTools().value("rdp").toBool());
+
+        // Missing RDP client alert displays the one-click Install freerdp CTA button.
         QMetaObject::invokeMethod(unreachDlg, "openLaunchError",
-                                  Q_ARG(QVariant, QString("h8")),
-                                  Q_ARG(QVariant, QString("rack-kvm-01")),
-                                  Q_ARG(QVariant, QString("vnc")),
-                                  Q_ARG(QVariant, QString("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).")));
+                                  Q_ARG(QVariant, QString("h3")),
+                                  Q_ARG(QVariant, QString("win-erp-01")),
+                                  Q_ARG(QVariant, QString("rdp")),
+                                  Q_ARG(QVariant, QString("No RDP client installed — run: omarchy pkg add freerdp.")));
         QTRY_VERIFY(unreachDlg->property("opened").toBool());
         auto *installBtn = window->findChild<QObject *>("installClientButton");
         QVERIFY(installBtn);
         QTRY_VERIFY(installBtn->property("visible").toBool());
-        maybeSave("dialog-missing-vnc");
+        maybeSave("dialog-missing-rdp");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
-        // Select VNC host without VNC client installed to verify & capture polished inspector card.
-        backend.setSelectedId("h8");
+        // Select RDP host without FreeRDP installed to verify & capture polished inspector card.
+        backend.setSelectedId("h3");
         auto *inspBanner = item(window->contentItem(), "inspectorMissingToolBanner");
         QVERIFY(inspBanner);
         QTRY_VERIFY(inspBanner->isVisible());
-        maybeSave("inspector-missing-vnc");
+        maybeSave("inspector-missing-rdp");
+
+        // VNC host never shows missing-client banner because libvncclient is built in.
+        backend.setSelectedId("h8");
+        QTRY_VERIFY(!inspBanner->isVisible());
+        backend.setToolFinder(fakeTools({"ssh", "omarchy-launch-tui", "sdl-freerdp3", "omarchy-launch-webapp"}));
         backend.setSelectedId("h1");
 
         // Accordion sorting modes (Group and Protocol) render section headers and toggle cleanly.
@@ -1437,6 +1460,144 @@ Host app-internal
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void builtinVncSessionConnectsRendersAndHandlesAuth() {
+        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
+
+        QTcpServer probePort;
+        QVERIFY(probePort.listen(QHostAddress::LocalHost, 0));
+        const int port = probePort.serverPort();
+        probePort.close();
+
+        char prog[] = "reach_test_vnc";
+        char *argv[] = {prog, nullptr};
+        int argc = 1;
+        rfbScreenInfoPtr screen = rfbGetScreen(&argc, argv, 160, 120, 8, 3, 4);
+        QVERIFY(screen);
+        screen->desktopName = "ReachTestVNC";
+        screen->port = port;
+        screen->ipv6port = 0;
+        screen->listenInterface = htonl(INADDR_LOOPBACK);
+        screen->frameBuffer = static_cast<char *>(std::malloc(160 * 120 * 4));
+        QVERIFY(screen->frameBuffer);
+        for (int i = 0; i < 160 * 120; ++i) {
+            // Little-endian xRGB for screen (serverFormat defaults to RGBX/LE).
+            auto *px = reinterpret_cast<uint8_t *>(screen->frameBuffer) + i * 4;
+            px[0] = 0x22;
+            px[1] = 0xaa;
+            px[2] = 0x44;
+            px[3] = 0xff;
+        }
+        screen->serverFormat.redShift = 0;
+        screen->serverFormat.greenShift = 8;
+        screen->serverFormat.blueShift = 16;
+
+        static const char *passwords[] = {"secret123", nullptr};
+        std::atomic<bool> requirePassword{false};
+        screen->authPasswdData = static_cast<void *>(passwords);
+        screen->passwordCheck = [](rfbClientPtr cl, const char *response, int len) -> rfbBool {
+            return rfbCheckPasswordByList(cl, response, len);
+        };
+        // Start with open access first, then toggle password check.
+        rfbPasswordCheckProcPtr checkFn = screen->passwordCheck;
+        screen->passwordCheck = nullptr;
+        screen->authPasswdData = nullptr;
+
+        rfbInitServer(screen);
+        QVERIFY(screen->listenSock >= 0);
+
+        std::atomic<bool> serverStop{false};
+        std::thread serverThread([&]() {
+            while (!serverStop.load())
+                rfbProcessEvents(screen, 10000);
+        });
+
+        auto stopServer = qScopeGuard([&]() {
+            serverStop.store(true);
+            if (serverThread.joinable())
+                serverThread.join();
+            rfbShutdownServer(screen, TRUE);
+            std::free(screen->frameBuffer);
+            rfbScreenCleanup(screen);
+        });
+
+        // 1. Open VNC connection receives framebuffer and renders pixels.
+        VncSession openSession("h-vnc", "rack-kvm-01", "127.0.0.1", port, {}, {}, false, false);
+        openSession.start();
+        QTRY_COMPARE_WITH_TIMEOUT(openSession.state(), QStringLiteral("connected"), 5000);
+        QCOMPARE(openSession.remoteWidth(), 160);
+        QCOMPARE(openSession.remoteHeight(), 120);
+
+        QImage painted(160, 120, QImage::Format_RGB32);
+        painted.fill(Qt::black);
+        QPainter p(&painted);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            openSession.paintTo(&p, QRectF(0, 0, 160, 120), false);
+            return painted.pixelColor(80, 60) == QColor(0x22, 0xaa, 0x44);
+        })(), 5000);
+        p.end();
+        openSession.disconnectSession();
+        QCOMPARE(openSession.state(), QStringLiteral("disconnected"));
+
+        // 2. Password-protected VNC triggers auth_required when empty or wrong, then succeeds on retry.
+        requirePassword.store(true);
+        screen->authPasswdData = static_cast<void *>(passwords);
+        screen->passwordCheck = checkFn;
+
+        VncSession authSession("h-vnc-auth", "kvm-auth", "127.0.0.1", port, {}, {}, false, true);
+        authSession.start();
+        QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("auth_required"), 5000);
+
+        authSession.retryWithCredentials({}, QStringLiteral("wrongpass"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("auth_required"), 5000);
+        QVERIFY(!authSession.errorMessage().isEmpty());
+
+        // 3. VncViewerWindow.qml loads cleanly with zero QML warnings across auth, connected, and disconnected states.
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/lang");
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
+            for (const QQmlError &err : errs)
+                warnings << err.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+
+        QQmlComponent comp(&engine, QUrl(QStringLiteral("qrc:/VncViewerWindow.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        auto *vncWin = qobject_cast<QQuickWindow *>(comp.create());
+        QVERIFY(vncWin);
+        vncWin->setProperty("session", QVariant::fromValue(&authSession));
+        QTRY_VERIFY(vncWin->findChild<QObject *>("vncAuthOverlay")->property("visible").toBool());
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QDir().mkpath(auditDir);
+            QTest::qWait(80);
+            vncWin->grabWindow().save(auditDir + "/vnc-viewer-auth.png");
+        }
+
+        authSession.retryWithCredentials({}, QStringLiteral("secret123"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("connected"), 5000);
+        QTRY_VERIFY(vncWin->findChild<QObject *>("vncFitButton") != nullptr);
+
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QDir().mkpath(auditDir);
+            QTest::qWait(80);
+            vncWin->grabWindow().save(auditDir + "/vnc-viewer-connected.png");
+        }
+
+        authSession.disconnectSession();
+        QTRY_COMPARE(authSession.state(), QStringLiteral("disconnected"));
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QTest::qWait(80);
+            vncWin->grabWindow().save(auditDir + "/vnc-viewer-disconnected.png");
+        }
+
+        delete vncWin;
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 };
 

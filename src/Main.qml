@@ -190,6 +190,19 @@ ApplicationWindow {
         function onRdpErrorDialog(id, name, reason, certError) {
             unreachableDialog.openLaunchError(id, name, "rdp", reason)
         }
+        function onVncSessionRequested(session) {
+            const comp = Qt.createComponent("qrc:/VncViewerWindow.qml")
+            if (comp.status !== Component.Ready) {
+                console.warn("VncViewerWindow load error:", comp.errorString())
+                return
+            }
+            const viewer = comp.createObject(null, { session: session }) as Window
+            if (viewer) {
+                viewer.show()
+                viewer.raise()
+                viewer.requestActivate()
+            }
+        }
     }
 
     function missingClientTitle(proto) {

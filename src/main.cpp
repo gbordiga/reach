@@ -18,6 +18,7 @@
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
+#include "vncviewer.h"
 
 int main(int argc, char *argv[]) {
     QStringList rawArgs;
@@ -41,6 +42,10 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("reach"), QIcon(QStringLiteral(":/reach.svg"))));
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
+
+    qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
+    qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession",
+                                           QStringLiteral("VncSession is created by Backend"));
 
     Translator translator;
     app.installTranslator(&translator);

@@ -17,7 +17,7 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hyp
 - **Four protocols, native launchers:**
   - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so auth or host errors stay readable
   - **RDP** via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`) with `/cert:tofu`, `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, and keyring passwords piped over an anonymous stdin pipe (`/from-stdin:force`)
-  - **VNC** via `vncviewer` / `xtigervncviewer` / `gvncviewer` / `remmina`
+  - **VNC** via built-in native Qt Quick viewer powered by `libvncserver` (`libvncclient`), with fit/1:1 scaling, view-only toggle, clipboard sync, `Ctrl+Alt+Del`, and OS keyring password prompts
   - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports cleanly as `web` `/ui/`)
 - **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
 - **Responsive layout with accordion grouping:** sort by `Group` or `Protocol` to fold/unfold collapsible sections cleanly, resize either side column via draggable dividers (saved per workspace; double-click to reset), and shrink down smoothly to compact split widths.
@@ -70,9 +70,9 @@ All commands also accept `--config <file>` to operate on a single workspace file
 
 ### Dependencies (Arch / Omarchy)
 
-- Build: `base-devel`, `cmake`, `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`
-- Runtime (included in Omarchy base): `openssh` (SSH), `libsecret` (`secret-tool` keyring), `xdg-desktop-portal`
-- Optional protocol clients (`omarchy pkg add freerdp tigervnc`): `freerdp` (RDP), `tigervnc` / `remmina` / `krdc` (VNC)
+- Build: `base-devel`, `cmake`, `pkgconf`, `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`, `libvncserver`
+- Runtime (included in Omarchy base + Reach): `libvncserver` (built-in VNC), `openssh` (SSH), `libsecret` (`secret-tool` keyring), `xdg-desktop-portal`
+- Optional protocol clients (`omarchy pkg add freerdp`): `freerdp` (RDP)
 
 ### Commands
 

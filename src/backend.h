@@ -10,6 +10,7 @@
 #include <functional>
 
 #include "connection.h"
+#include "vncviewer.h"
 
 class FilePicker;
 class Keyring;
@@ -200,6 +201,7 @@ signals:
                       const QString &reason);
     void rdpLoginRequested(const QString &id, const QVariantMap &promptInfo);
     void rdpErrorDialog(const QString &id, const QString &name, const QString &reason, bool certError);
+    void vncSessionRequested(VncSession *session);
     void statusChanged();
 
 private:
@@ -278,6 +280,11 @@ private:
                                    const QString &errorMessage = {}) const;
     void watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
                            const ResolvedCredential &resolved, const QString &wsId);
+    void storeSecretForHostOrCredential(const QString &hostId, const QString &username,
+                                        const QString &domain, const QString &password,
+                                        bool saveToKeyring);
+    void openVncSession(const Connection &conn, const ResolvedCredential &resolved,
+                        const QString &password);
     void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
                             const QString &password, bool forceStdin = false);
 
