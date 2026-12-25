@@ -22,6 +22,7 @@ class VncSession : public QObject {
     Q_PROPERTY(QString targetDisplay READ targetDisplay CONSTANT)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString diagnosticLog READ diagnosticLog NOTIFY stateChanged)
     Q_PROPERTY(QString desktopName READ desktopName NOTIFY desktopInfoChanged)
     Q_PROPERTY(int remoteWidth READ remoteWidth NOTIFY desktopInfoChanged)
     Q_PROPERTY(int remoteHeight READ remoteHeight NOTIFY desktopInfoChanged)
@@ -57,6 +58,7 @@ public:
     QString targetDisplay() const;
     QString state() const { return m_state; }
     QString errorMessage() const { return m_errorMessage; }
+    QString diagnosticLog() const { return m_diagnosticLog; }
     QString desktopName() const { return m_desktopName; }
     int remoteWidth() const { return m_remoteWidth; }
     int remoteHeight() const { return m_remoteHeight; }
@@ -96,7 +98,8 @@ signals:
 private:
     void runWorker(quint64 generation);
     void stopWorker();
-    void setSessionState(const QString &state, const QString &error = {}, bool needsUsername = false);
+    void setSessionState(const QString &state, const QString &error = {},
+                         bool needsUsername = false, const QString &diagnostic = {});
     void enqueueEvent(OutgoingEvent ev);
 
     // LibVNCClient static trampolines.
@@ -120,6 +123,7 @@ private:
 
     QString m_state = QStringLiteral("connecting");
     QString m_errorMessage;
+    QString m_diagnosticLog;
     QString m_desktopName;
     int m_remoteWidth = 0;
     int m_remoteHeight = 0;

@@ -687,6 +687,34 @@ ApplicationWindow {
                                 : qsTr("The connection to %1 was closed.").arg(session ? session.targetDisplay : "")
                         }
 
+                        Rectangle {
+                            visible: session !== null && session.diagnosticLog !== ""
+                            Layout.fillWidth: true
+                            implicitHeight: Math.min(110, diagScroll.implicitHeight + 12)
+                            radius: Math.min(4, theme.radius)
+                            color: vncWin.subtleBg
+                            border.width: 1
+                            border.color: vncWin.borderColor
+
+                            ScrollView {
+                                id: diagScroll
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                clip: true
+                                TextArea {
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    padding: 0
+                                    background: null
+                                    font.pixelSize: 10
+                                    font.family: "monospace"
+                                    color: vncWin.mutedColor
+                                    text: session ? session.diagnosticLog : ""
+                                }
+                            }
+                        }
+
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8

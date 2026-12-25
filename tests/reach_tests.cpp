@@ -1597,6 +1597,46 @@ Host app-internal
         }
 
         delete vncWin;
+
+        // 4. Main.qml's onVncSessionRequested actually instantiates and shows VncViewerWindow.
+        {
+            Backend liveBackend(dir.path() + "/live_ws.json", nullptr, nullptr, &translator);
+            const QString vncHostId = liveBackend.addConnection({
+                {"name", "live-kvm"},
+                {"protocol", "vnc"},
+                {"host", "127.0.0.1"},
+                {"port", port},
+            });
+            liveBackend.setPrecheckEnabled(false);
+
+            QQmlApplicationEngine mainEngine;
+            QStringList mainWarnings;
+            QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
+                for (const QQmlError &err : errs)
+                    mainWarnings << err.toString();
+            });
+            mainEngine.rootContext()->setContextProperty("translator", &translator);
+            mainEngine.rootContext()->setContextProperty("theme", &theme);
+            mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
+            mainEngine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!mainEngine.rootObjects().isEmpty());
+
+            liveBackend.connectById(vncHostId);
+            QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::topLevelWindows().size() >= 2, 5000);
+            mainEngine.collectGarbage();
+            QCoreApplication::processEvents();
+            QWindow *openedViewer = nullptr;
+            for (QWindow *w : QGuiApplication::topLevelWindows()) {
+                if (w->objectName() == QStringLiteral("vncViewerWindow"))
+                    openedViewer = w;
+            }
+            QVERIFY2(openedViewer, "Main.qml did not open VncViewerWindow");
+            QVERIFY(openedViewer->isVisible());
+            openedViewer->close();
+            QCoreApplication::processEvents();
+            QVERIFY2(mainWarnings.isEmpty(), qPrintable(mainWarnings.join('\n')));
+        }
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 };

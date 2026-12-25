@@ -14,6 +14,8 @@ ApplicationWindow {
     color: theme.background
     onActiveChanged: if (active) backend.refreshTools()
 
+    property var openVncWindows: []
+
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
     Material.background: theme.background
@@ -197,11 +199,17 @@ ApplicationWindow {
                 return
             }
             const viewer = comp.createObject(null, { session: session }) as Window
-            if (viewer) {
-                viewer.show()
-                viewer.raise()
-                viewer.requestActivate()
+            if (!viewer) {
+                console.warn("VncViewerWindow createObject returned null")
+                return
             }
+            win.openVncWindows = win.openVncWindows.concat([viewer])
+            viewer.closing.connect(function() {
+                win.openVncWindows = win.openVncWindows.filter(function(w) { return w !== viewer })
+            })
+            viewer.show()
+            viewer.raise()
+            viewer.requestActivate()
         }
     }
 

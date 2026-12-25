@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHoverEvent>
@@ -27,26 +28,41 @@ namespace {
 int kSessionTag = 0;
 
 thread_local QString t_lastVncError;
+thread_local QStringList t_vncLogLines;
 
-void captureVncLog(const char *format, ...) {
+void appendVncLogLine(bool isError, const char *format, va_list args) {
     char buf[1024];
-    va_list args;
-    va_start(args, format);
     std::vsnprintf(buf, sizeof(buf), format, args);
-    va_end(args);
     const QString line = QString::fromUtf8(buf).trimmed();
-    if (!line.isEmpty())
+    if (line.isEmpty())
+        return;
+    if (t_vncLogLines.size() >= 30)
+        t_vncLogLines.removeFirst();
+    t_vncLogLines.append(line);
+    if (isError)
         t_lastVncError = line;
 }
 
-void noopVncLog(const char *, ...) {}
+void captureVncInfo(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    appendVncLogLine(false, format, args);
+    va_end(args);
+}
+
+void captureVncErr(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    appendVncLogLine(true, format, args);
+    va_end(args);
+}
 
 void installVncLoggersOnce() {
     static std::once_flag flag;
     std::call_once(flag, []() {
         rfbEnableClientLogging = TRUE;
-        rfbClientLog = noopVncLog;
-        rfbClientErr = captureVncLog;
+        rfbClientLog = captureVncInfo;
+        rfbClientErr = captureVncErr;
     });
 }
 
@@ -269,12 +285,15 @@ void VncSession::stopWorker() {
     m_outgoing.clear();
 }
 
-void VncSession::setSessionState(const QString &state, const QString &error, bool needsUsername) {
-    if (m_state == state && m_errorMessage == error && m_needsUsername == needsUsername)
+void VncSession::setSessionState(const QString &state, const QString &error,
+                                 bool needsUsername, const QString &diagnostic) {
+    if (m_state == state && m_errorMessage == error
+        && m_needsUsername == needsUsername && m_diagnosticLog == diagnostic)
         return;
     m_state = state;
     m_errorMessage = error;
     m_needsUsername = needsUsername;
+    m_diagnosticLog = diagnostic;
     emit stateChanged();
 }
 
@@ -369,6 +388,7 @@ void VncSession::onBell(rfbClient *client) {
 
 void VncSession::runWorker(quint64 generation) {
     t_lastVncError.clear();
+    t_vncLogLines.clear();
 
     rfbClient *client = rfbGetClient(8, 3, 4);
     if (!client) {
@@ -443,20 +463,28 @@ void VncSession::runWorker(quint64 generation) {
         const bool needsUser = m_authUsernameRequired.load();
         const bool wrongPass = authNeeded && m_hadPasswordForAttempt.load();
         const QString errLog = t_lastVncError;
+        const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
 
-        QMetaObject::invokeMethod(this, [this, generation, authNeeded, needsUser, wrongPass, errLog]() {
+        if (!authNeeded || wrongPass) {
+            qWarning().noquote() << "Reach VNC error for" << targetDisplay() << ":"
+                                 << (errLog.isEmpty() ? fullDiag : errLog);
+        }
+
+        QMetaObject::invokeMethod(this, [this, generation, authNeeded, needsUser, wrongPass, errLog, fullDiag]() {
             if (m_generation.load() != generation)
                 return;
             if (authNeeded) {
                 const QString msg = wrongPass
-                    ? tr("Authentication failed — check your VNC password.")
+                    ? (errLog.isEmpty()
+                           ? tr("Authentication failed — check your VNC password.")
+                           : tr("Authentication failed — check your VNC password.") + QStringLiteral(" (") + errLog + QStringLiteral(")"))
                     : QString();
-                setSessionState(QStringLiteral("auth_required"), msg, needsUser);
+                setSessionState(QStringLiteral("auth_required"), msg, needsUser, fullDiag);
             } else {
                 const QString msg = errLog.isEmpty()
                     ? tr("Failed to connect to VNC server %1:%2.").arg(m_host).arg(m_port)
                     : errLog;
-                setSessionState(QStringLiteral("error"), msg);
+                setSessionState(QStringLiteral("error"), msg, false, fullDiag);
             }
         }, Qt::QueuedConnection);
         return;
@@ -465,7 +493,8 @@ void VncSession::runWorker(quint64 generation) {
     const int w = client->width;
     const int h = client->height;
     const QString desktop = client->desktopName ? QString::fromUtf8(client->desktopName) : QString();
-    QMetaObject::invokeMethod(this, [this, generation, w, h, desktop]() {
+    const QString initDiag = t_vncLogLines.join(QLatin1Char('\n'));
+    QMetaObject::invokeMethod(this, [this, generation, w, h, desktop, initDiag]() {
         if (m_generation.load() != generation)
             return;
         m_remoteWidth = w;
@@ -473,7 +502,7 @@ void VncSession::runWorker(quint64 generation) {
         if (!desktop.isEmpty())
             m_desktopName = desktop;
         emit desktopInfoChanged();
-        setSessionState(QStringLiteral("connected"));
+        setSessionState(QStringLiteral("connected"), {}, false, initDiag);
     }, Qt::QueuedConnection);
 
     while (!m_stopRequested.load()) {
@@ -515,13 +544,15 @@ void VncSession::runWorker(quint64 generation) {
         if (waitRes < 0) {
             if (!m_stopRequested.load()) {
                 const QString errLog = t_lastVncError;
-                QMetaObject::invokeMethod(this, [this, generation, errLog]() {
+                const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
+                qWarning().noquote() << "Reach VNC connection lost for" << targetDisplay() << ":" << errLog;
+                QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
                     if (m_generation.load() != generation)
                         return;
                     const QString msg = errLog.isEmpty()
                         ? tr("VNC connection lost.")
                         : errLog;
-                    setSessionState(QStringLiteral("error"), msg);
+                    setSessionState(QStringLiteral("error"), msg, false, fullDiag);
                 }, Qt::QueuedConnection);
             }
             break;
@@ -530,13 +561,15 @@ void VncSession::runWorker(quint64 generation) {
             if (!HandleRFBServerMessage(client)) {
                 if (!m_stopRequested.load()) {
                     const QString errLog = t_lastVncError;
-                    QMetaObject::invokeMethod(this, [this, generation, errLog]() {
+                    const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
+                    qWarning().noquote() << "Reach VNC closed for" << targetDisplay() << ":" << errLog;
+                    QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
                         if (m_generation.load() != generation)
                             return;
                         const QString msg = errLog.isEmpty()
                             ? tr("Remote VNC server closed the connection.")
                             : errLog;
-                        setSessionState(QStringLiteral("disconnected"), msg);
+                        setSessionState(QStringLiteral("disconnected"), msg, false, fullDiag);
                     }, Qt::QueuedConnection);
                 }
                 break;
