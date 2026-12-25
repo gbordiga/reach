@@ -30,13 +30,13 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
         QCoreApplication app(argc, argv);
         app.setApplicationName(QStringLiteral("reach"));
-        app.setApplicationVersion(QStringLiteral("0.2.1"));
+        app.setApplicationVersion(QStringLiteral("0.3.0"));
         return runCli(rawArgs);
     }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("reach"));
-    app.setApplicationVersion(QStringLiteral("0.2.1"));
+    app.setApplicationVersion(QStringLiteral("0.3.0"));
     app.setDesktopFileName(QStringLiteral("reach"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("reach"), QIcon(QStringLiteral(":/reach.svg"))));
 

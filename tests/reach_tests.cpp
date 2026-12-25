@@ -493,7 +493,7 @@ Host app-internal
 
         auto [verCode, verOut] = run({"--version"});
         QCOMPARE(verCode, 0);
-        QVERIFY(verOut.contains("0.2.1"));
+        QVERIFY(verOut.contains("0.3.0"));
 
         auto [credCode, credOut] = run({"credentials", "add", "--config", cfg, "--name", "Ops Key",
                                         "--kind", "ssh-key", "--user", "ops", "--key", "~/.ssh/id_ed25519", "--json"});
@@ -682,11 +682,39 @@ Host app-internal
         QTest::keyClick(window, 'n');
         auto *credDlg = window->findChild<QObject *>("credentialDialog");
         QTRY_VERIFY(credDlg->property("opened").toBool());
+        // Ctrl+N and Ctrl+Z must not stack a dialog or undo backend while a modal is open.
+        QTest::keyClick(window, 'i', Qt::ControlModifier);
+        auto *impGuard = window->findChild<QObject *>("importExportPopup");
+        QVERIFY(!impGuard->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!credDlg->property("visible").toBool());
 
+        // Delete credential dialog opens and cancels cleanly.
+        auto *delDlg = window->findChild<QObject *>("deleteDialog");
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(delDlg->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!delDlg->property("visible").toBool());
+
         QTest::keyClick(window, 'v');
         QCOMPARE(backend.viewMode(), QString("hosts"));
+
+        // Down/Up navigation keeps selection moving smoothly.
+        const QString firstId = backend.selectedId();
+        QTest::keyClick(window, Qt::Key_Down);
+        QVERIFY(backend.selectedId() != firstId);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(backend.selectedId(), firstId);
+
+        // Search clears cleanly via backend.clearFilters() and stays synced.
+        backend.setSearchQuery("prod-db");
+        QCOMPARE(backend.filteredCount(), 1);
+        auto *sf = item(window->contentItem(), "searchField");
+        QVERIFY(sf);
+        QCOMPARE(sf->property("text").toString(), QString("prod-db"));
+        backend.clearFilters();
+        QCOMPARE(sf->property("text").toString(), QString(""));
+        QCOMPARE(backend.filteredCount(), 9);
 
         // Import format chooser opens with I and closes with Escape.
         auto *imp = window->findChild<QObject *>("importExportPopup");

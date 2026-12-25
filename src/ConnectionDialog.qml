@@ -26,7 +26,6 @@ Dialog {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property string currentProtocol: protoBox.currentValue || "ssh"
-    readonly property bool usesCredentials: currentProtocol !== "web" || selectedCredMode === "linked" || selectedCredMode === "custom"
 
     title: editing ? qsTr("Edit host") : qsTr("New host")
 
@@ -132,8 +131,9 @@ Dialog {
             favorite: favCheck.checked,
             notes: notesField.text
         }
+        const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && selectedCredMode !== "custom")
         if (editing)
-            backend.updateConnection(editId, payload, passwordField.text, clearPasswordChecked)
+            backend.updateConnection(editId, payload, passwordField.text, removePwd)
         else
             backend.addConnection(payload, passwordField.text)
         passwordField.text = ""

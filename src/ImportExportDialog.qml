@@ -157,6 +157,7 @@ size: 16
                     id: choiceMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         popup.close()
                         if (popup.isExport)

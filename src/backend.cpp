@@ -557,6 +557,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
 
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
+    m_probeQueue.clear();
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -616,6 +617,7 @@ bool Backend::deleteWorkspace(const QString &id) {
         QFile::remove(removed.filePath);
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
+    m_probeQueue.clear();
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -636,6 +638,7 @@ void Backend::switchWorkspace(const QString &id) {
     if (idx < 0 || idx == m_activeWorkspaceIndex)
         return;
     m_activeWorkspaceIndex = idx;
+    m_probeQueue.clear();
     m_undoStack.clear();
     m_redoStack.clear();
     m_groupFilter = QStringLiteral("__all__");
@@ -1205,6 +1208,7 @@ void Backend::probeVisible() {
 }
 
 void Backend::startNextProbes() {
+    const QString wsId = currentWorkspace().meta.id;
     while (m_probingCount < kMaxConcurrentProbes && !m_probeQueue.isEmpty()) {
         const QString id = m_probeQueue.takeFirst();
         const int idx = hostIndexById(id);
@@ -1229,7 +1233,7 @@ void Backend::startNextProbes() {
         auto finished = std::make_shared<bool>(false);
         timer->setSingleShot(true);
 
-        auto complete = [this, socket, elapsed, finished, id, name](bool online) {
+        auto complete = [this, socket, elapsed, finished, id, name, wsId](bool online) {
             if (*finished)
                 return;
             *finished = true;
@@ -1237,8 +1241,13 @@ void Backend::startNextProbes() {
             delete elapsed;
             socket->abort();
             socket->deleteLater();
-            m_probes.insert(id, {online ? ProbeState::Online : ProbeState::Offline, ms});
             --m_probingCount;
+            // Drop stale status updates if the user switched workspaces mid-probe.
+            if (currentWorkspace().meta.id != wsId) {
+                emit probeChanged();
+                return;
+            }
+            m_probes.insert(id, {online ? ProbeState::Online : ProbeState::Offline, ms});
             emit probeChanged();
             rebuildView();
             if (m_probingCount == 0 && m_probeQueue.isEmpty()) {

@@ -7,7 +7,7 @@ ApplicationWindow {
     id: win
     width: 1180
     height: 730
-    minimumWidth: 820
+    minimumWidth: 860
     minimumHeight: 520
     visible: true
     title: "Reach"
@@ -29,10 +29,12 @@ ApplicationWindow {
     readonly property color warnColor: theme.colors.orange || "#b15c00"
 
     readonly property bool isCredView: backend.viewMode === "credentials"
-    readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus
-        || connectionDialog.opened || credentialDialog.opened || workspaceDialog.opened
-        || deleteDialog.opened || groupCredDialog.opened || importExportPopup.opened
+    readonly property bool compactWidth: win.width < 1040
+    readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
+        || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
+    readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || help.opened
+    readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
 
     readonly property var selected: backend.selectedConnection
     readonly property bool hasSelection: !!selected && !!selected.id
@@ -133,10 +135,60 @@ ApplicationWindow {
         return ""
     }
 
+    // Keep search inputs synced when backend resets queries (workspace switch / Reset filters).
+    Connections {
+        target: backend
+        function onFilterChanged() {
+            if (searchField.text !== backend.searchQuery)
+                searchField.text = backend.searchQuery
+            if (credSearchField.text !== backend.credentialSearchQuery)
+                credSearchField.text = backend.credentialSearchQuery
+        }
+        function onSelectionChanged() {
+            const items = backend.connections
+            for (let i = 0; i < items.length; ++i) {
+                if (items[i].id === backend.selectedId) {
+                    listView.positionViewAtIndex(i, ListView.Contain)
+                    break
+                }
+            }
+        }
+        function onCredentialSelectionChanged() {
+            const items = backend.credentials
+            for (let i = 0; i < items.length; ++i) {
+                if (items[i].id === backend.selectedCredentialId) {
+                    credListView.positionViewAtIndex(i, ListView.Contain)
+                    break
+                }
+            }
+        }
+    }
+
+    function hostOptionsSummary(conn) {
+        if (!conn) return ""
+        const parts = []
+        if (conn.protocol === "rdp") {
+            if (conn.fullscreen) parts.push(qsTr("Fullscreen"))
+            if (conn.audio) parts.push(qsTr("Audio"))
+            if (conn.dynamicRes === false) parts.push(qsTr("Fixed resolution"))
+            if (conn.ignoreCert) parts.push(qsTr("Cert: ignore"))
+        } else if (conn.protocol === "ssh" && conn.extraArgs) {
+            parts.push(conn.extraArgs)
+        } else if ((conn.protocol === "web" || conn.protocol === "vmware") && conn.useTls === false) {
+            parts.push(qsTr("HTTP"))
+        }
+        return parts.join(" · ")
+    }
+
+    function contrastOn(c) {
+        const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+        return lum > 0.55 ? "#000000" : "#ffffff"
+    }
+
     // Shortcuts.
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Ctrl+?"; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "F1"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Ctrl+?"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut {
@@ -151,6 +203,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+N"
+        enabled: !win.modalOpen
         onActivated: win.isCredView ? credentialDialog.openNew() : connectionDialog.openNew(backend.groupFilter)
     }
     Shortcut {
@@ -160,12 +213,12 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+E"
-        enabled: win.isCredView ? win.hasCredSelection : win.hasSelection
+        enabled: !win.modalOpen && (win.isCredView ? win.hasCredSelection : win.hasSelection)
         onActivated: win.isCredView ? credentialDialog.openEdit(win.selectedCred) : connectionDialog.openEdit(win.selected)
     }
     Shortcut { sequence: "I"; enabled: !win.typing; onActivated: importExportPopup.openImport() }
-    Shortcut { sequence: "Ctrl+I"; onActivated: importExportPopup.openImport() }
-    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: importExportPopup.openExport() }
+    Shortcut { sequence: "Ctrl+I"; enabled: !win.modalOpen; onActivated: importExportPopup.openImport() }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: !win.modalOpen; onActivated: importExportPopup.openExport() }
     Shortcut {
         sequence: "/"
         enabled: !win.typing
@@ -173,6 +226,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+F"
+        enabled: !win.modalOpen
         onActivated: win.isCredView ? credSearchField.forceActiveFocus() : searchField.forceActiveFocus()
     }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
@@ -195,8 +249,8 @@ ApplicationWindow {
         enabled: !win.typing && (win.isCredView ? win.hasCredSelection : win.hasSelection)
         onActivated: win.isCredView ? deleteDialog.openForCredential(win.selectedCred) : deleteDialog.openForHost(win.selected)
     }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: !searchField.activeFocus && !credSearchField.activeFocus; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: !searchField.activeFocus && !credSearchField.activeFocus; onActivated: backend.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.typing; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.typing; onActivated: backend.redo() }
     Shortcut { sequence: "1"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("all") }
     Shortcut { sequence: "2"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("ssh") }
     Shortcut { sequence: "3"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("rdp") }
@@ -205,6 +259,7 @@ ApplicationWindow {
     Shortcut { sequence: "6"; enabled: !win.typing && !win.isCredView; onActivated: backend.setProtocolFilter("vmware") }
     Shortcut {
         sequence: "Escape"
+        enabled: !win.dialogOpen
         onActivated: {
             if (help.opened) {
                 help.close()
@@ -242,7 +297,7 @@ ApplicationWindow {
 
                 // === LEFT NAVIGATION RAIL ===
                 Rectangle {
-                    Layout.preferredWidth: 244
+                    Layout.preferredWidth: win.compactWidth ? 204 : 244
                     Layout.fillHeight: true
                     color: win.sidebarColor
 
@@ -303,6 +358,7 @@ size: 14
                             }
 
                             MouseArea {
+                                cursorShape: Qt.PointingHandCursor
                                 id: wsMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
@@ -347,6 +403,7 @@ size: 13
                                         }
                                     }
                                     MouseArea {
+                                        cursorShape: Qt.PointingHandCursor
                                         anchors.fill: parent
                                         onClicked: backend.setViewMode("hosts")
                                     }
@@ -375,6 +432,7 @@ size: 13
                                         }
                                     }
                                     MouseArea {
+                                        cursorShape: Qt.PointingHandCursor
                                         anchors.fill: parent
                                         onClicked: backend.setViewMode("credentials")
                                     }
@@ -435,6 +493,7 @@ size: 14
                                             }
                                         }
                                         MouseArea {
+                                            cursorShape: Qt.PointingHandCursor
                                             anchors.fill: parent
                                             onClicked: backend.setGroupFilter(modelData.key)
                                         }
@@ -490,6 +549,7 @@ size: 12
                                                 color: win.mutedColor
                                             }
                                             MouseArea {
+                                                cursorShape: Qt.PointingHandCursor
                                                 anchors.fill: parent
                                                 enabled: modelData.hasChildren
                                                 onClicked: backend.toggleGroupExpanded(modelData.path)
@@ -528,6 +588,7 @@ size: 11
                                     }
 
                                     MouseArea {
+                                        cursorShape: Qt.PointingHandCursor
                                         anchors.fill: parent
                                         anchors.leftMargin: modelData.hasChildren ? 24 + modelData.depth * 14 : 0
                                         onClicked: backend.setGroupFilter(modelData.path)
@@ -716,10 +777,12 @@ size: 15
                                         objectName: "searchField"
                                         Layout.fillWidth: true
                                         color: theme.foreground
+                                        selectionColor: theme.colors.selection || theme.accent
+                                        selectedTextColor: theme.foreground
+                                        selectByMouse: true
                                         font.pixelSize: 13
                                         verticalAlignment: TextInput.AlignVCenter
                                         clip: true
-                                        text: backend.searchQuery
                                         onTextChanged: backend.setSearchQuery(text)
                                         onAccepted: {
                                             searchField.focus = false
@@ -729,6 +792,8 @@ size: 15
 
                                         Label {
                                             anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width
+                                            elide: Text.ElideRight
                                             visible: searchField.text === ""
                                             text: qsTr("Search hosts, users, groups, or credentials…")
                                             font.pixelSize: 13
@@ -811,6 +876,7 @@ size: 15
                                             }
                                         }
                                         MouseArea {
+                                            cursorShape: Qt.PointingHandCursor
                                             anchors.fill: parent
                                             onClicked: backend.setProtocolFilter(modelData.key)
                                         }
@@ -854,6 +920,7 @@ size: 15
                                         }
                                     }
                                     MouseArea {
+                                        cursorShape: Qt.PointingHandCursor
                                         id: grpCredMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
@@ -895,6 +962,7 @@ size: 15
                                     focusPolicy: Qt.NoFocus
                                     textRole: "text"
                                     valueRole: "value"
+                                    currentIndex: Math.max(0, ["name", "recent", "protocol", "group"].indexOf(backend.sortMode))
                                     model: [
                                         { text: qsTr("Name"), value: "name" },
                                         { text: qsTr("Recent"), value: "recent" },
@@ -1008,7 +1076,7 @@ size: 11
                                                     }
 
                                                     Label {
-                                                        visible: modelData.group !== "" && backend.groupFilter !== modelData.group
+                                                        visible: !win.compactWidth && modelData.group !== "" && backend.groupFilter !== modelData.group
                                                         text: modelData.group
                                                         font.pixelSize: 10
                                                         color: win.mutedColor
@@ -1052,6 +1120,7 @@ size: 14
                                                     color: modelData.favorite ? theme.accent : Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.45)
                                                 }
                                                 MouseArea {
+                                                    cursorShape: Qt.PointingHandCursor
                                                     anchors.fill: parent
                                                     onClicked: backend.toggleFavorite(modelData.id)
                                                 }
@@ -1059,6 +1128,7 @@ size: 14
                                         }
 
                                         MouseArea {
+                                            cursorShape: Qt.PointingHandCursor
                                             id: rowMouse
                                             anchors.fill: parent
                                             anchors.rightMargin: 36
@@ -1176,18 +1246,53 @@ size: 15
                                         id: credSearchField
                                         Layout.fillWidth: true
                                         color: theme.foreground
+                                        selectionColor: theme.colors.selection || theme.accent
+                                        selectedTextColor: theme.foreground
+                                        selectByMouse: true
                                         font.pixelSize: 13
                                         verticalAlignment: TextInput.AlignVCenter
                                         clip: true
-                                        text: backend.credentialSearchQuery
                                         onTextChanged: backend.setCredentialSearchQuery(text)
+                                        onAccepted: credSearchField.focus = false
 
                                         Label {
                                             anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width
+                                            elide: Text.ElideRight
                                             visible: credSearchField.text === ""
                                             text: qsTr("Search credentials…")
                                             font.pixelSize: 13
                                             color: win.mutedColor
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: credSearchField.text === "" && !credSearchField.activeFocus
+                                        implicitWidth: 22
+                                        implicitHeight: 20
+                                        radius: 3
+                                        color: win.subtleBg
+                                        border.width: 1
+                                        border.color: win.borderColor
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: "/"
+                                            font.pixelSize: 11
+                                            color: win.mutedColor
+                                        }
+                                    }
+
+                                    Button {
+                                        visible: credSearchField.text !== ""
+                                        flat: true
+                                        implicitWidth: 26
+                                        implicitHeight: 26
+                                        padding: 0
+                                        Material.roundedScale: theme.radius
+                                        focusPolicy: Qt.NoFocus
+                                        onClicked: backend.setCredentialSearchQuery("")
+                                        contentItem: Item {
+                                            IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: win.mutedColor }
                                         }
                                     }
                                 }
@@ -1296,6 +1401,7 @@ size: 11
                                         }
 
                                         MouseArea {
+                                            cursorShape: Qt.PointingHandCursor
                                             id: cRowMouse
                                             anchors.fill: parent
                                             hoverEnabled: true
@@ -1361,7 +1467,7 @@ size: 28
 
                 // === RIGHT INSPECTOR PANE ===
                 Rectangle {
-                    Layout.preferredWidth: 336
+                    Layout.preferredWidth: win.compactWidth ? 276 : 336
                     Layout.fillHeight: true
                     color: win.panelColor
 
@@ -1546,10 +1652,14 @@ size: 15
                                                 }
                                                 MenuItem {
                                                     text: qsTr("Duplicate")
+                                                    LayoutMirroring.enabled: win.rightToLeft
+                                                    LayoutMirroring.childrenInherit: true
                                                     onTriggered: backend.duplicateConnection(win.selected.id)
                                                 }
                                                 MenuItem {
                                                     text: qsTr("Delete")
+                                                    LayoutMirroring.enabled: win.rightToLeft
+                                                    LayoutMirroring.childrenInherit: true
                                                     onTriggered: deleteDialog.openForHost(win.selected)
                                                 }
                                             }
@@ -1626,7 +1736,22 @@ size: 13
                                                     color: theme.accent
                                                     MouseArea {
                                                         anchors.fill: parent
+                                                        anchors.margins: -6
+                                                        cursorShape: Qt.PointingHandCursor
                                                         onClicked: backend.jumpToCredential(credCard.res.credentialId)
+                                                    }
+                                                }
+                                                Label {
+                                                    visible: credCard.res.sourceKind === "missing"
+                                                    text: qsTr("Fix")
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                    color: win.dangerColor
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        anchors.margins: -6
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: connectionDialog.openEdit(win.selected)
                                                     }
                                                 }
                                             }
@@ -1708,6 +1833,9 @@ size: 13
 
                                             Label { text: qsTr("Last used"); font.pixelSize: 11; color: win.mutedColor }
                                             Label { Layout.fillWidth: true; font.pixelSize: 12; text: win.formatLastConnected(win.selected.lastConnected); wrapMode: Text.Wrap }
+
+                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; text: qsTr("Options"); font.pixelSize: 11; color: win.mutedColor }
+                                            Label { visible: win.hostOptionsSummary(win.selected) !== ""; Layout.fillWidth: true; font.pixelSize: 12; text: win.hostOptionsSummary(win.selected); wrapMode: Text.Wrap }
                                         }
                                     }
 
@@ -1819,7 +1947,13 @@ size: 13
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
                                             onClicked: backend.duplicateCredential(win.selectedCred.id)
-                                            contentItem: Label { text: qsTr("Duplicate"); font.pixelSize: 12; color: theme.foreground; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                            contentItem: RowLayout {
+                                                spacing: 6
+                                                Item { Layout.fillWidth: true }
+                                                IconGlyph { name: "duplicate"; size: 13; color: theme.foreground }
+                                                Label { text: qsTr("Duplicate"); font.pixelSize: 12; color: theme.foreground }
+                                                Item { Layout.fillWidth: true }
+                                            }
                                         }
                                         Button {
                                             Layout.fillWidth: true
@@ -1828,7 +1962,13 @@ size: 13
                                             Material.roundedScale: theme.radius
                                             focusPolicy: Qt.NoFocus
                                             onClicked: deleteDialog.openForCredential(win.selectedCred)
-                                            contentItem: Label { text: qsTr("Delete"); font.pixelSize: 12; color: win.dangerColor; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                                            contentItem: RowLayout {
+                                                spacing: 6
+                                                Item { Layout.fillWidth: true }
+                                                IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
+                                                Label { text: qsTr("Delete"); font.pixelSize: 12; color: win.dangerColor }
+                                                Item { Layout.fillWidth: true }
+                                            }
                                         }
                                     }
 
@@ -1908,6 +2048,7 @@ size: 13
                                                     Label { Layout.fillWidth: true; text: modelData; font.pixelSize: 12; elide: Text.ElideRight }
                                                 }
                                                 MouseArea {
+                                                    cursorShape: Qt.PointingHandCursor
                                                     anchors.fill: parent
                                                     onClicked: backend.setGroupFilter(modelData)
                                                 }
@@ -1931,6 +2072,7 @@ size: 13
                                                     Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: 12; elide: Text.ElideRight }
                                                 }
                                                 MouseArea {
+                                                    cursorShape: Qt.PointingHandCursor
                                                     anchors.fill: parent
                                                     onClicked: backend.jumpToHost(modelData.id)
                                                 }
@@ -1987,7 +2129,9 @@ size: 13
                     }
 
                     Label {
-                        text: qsTr("V Credentials · / Search · N New · ↵ Connect · ? Shortcuts")
+                        text: win.compactWidth
+                            ? qsTr("? Shortcuts")
+                            : qsTr("V Credentials · / Search · N New · ↵ Connect · ? Shortcuts")
                         font.pixelSize: 11
                         color: win.mutedColor
                     }
@@ -2000,7 +2144,7 @@ size: 13
     Popup {
         id: workspacePopup
         objectName: "workspacePopup"
-        x: 12
+        x: win.rightToLeft ? (win.width - width - 12) : 12
         y: 62
         width: 268
         modal: true
@@ -2243,12 +2387,14 @@ size: 13
         property string targetId: ""
         property string targetName: ""
         property int usageCount: 0
+        property int resolvedHostCount: 0
 
         function openForHost(conn) {
             deleteKind = "host"
             targetId = conn.id || ""
             targetName = conn.name || ""
             usageCount = 0
+            resolvedHostCount = 0
             open()
         }
 
@@ -2257,6 +2403,7 @@ size: 13
             targetId = cred.id || ""
             targetName = cred.name || ""
             usageCount = cred.usageCount || 0
+            resolvedHostCount = cred.resolvedHostCount || 0
             open()
         }
 
@@ -2265,6 +2412,7 @@ size: 13
             targetId = ws.id || ""
             targetName = ws.name || ""
             usageCount = ws.hostCount || 0
+            resolvedHostCount = ws.hostCount || 0
             open()
         }
 
@@ -2281,8 +2429,8 @@ size: 13
                 text: deleteDialog.deleteKind === "workspace"
                     ? qsTr("Permanently delete workspace \"%1\" and its %2 host entries? This cannot be undone.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
                     : (deleteDialog.deleteKind === "credential"
-                       ? (deleteDialog.usageCount > 0
-                          ? qsTr("Remove \"%1\"? %2 hosts or groups currently reference it.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
+                       ? (deleteDialog.resolvedHostCount > 0 || deleteDialog.usageCount > 0
+                          ? qsTr("Remove \"%1\"? It is referenced by %2 direct assignment(s) and %3 host(s).").arg(deleteDialog.targetName).arg(deleteDialog.usageCount).arg(deleteDialog.resolvedHostCount)
                           : qsTr("Remove credential \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
                        : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
             }
@@ -2298,8 +2446,11 @@ size: 13
             Button {
                 id: confirmDeleteBtn
                 text: qsTr("Delete")
-                highlighted: true
                 Material.roundedScale: theme.radius
+                background: Rectangle {
+                    color: win.dangerColor
+                    radius: theme.radius
+                }
                 onClicked: {
                     if (deleteDialog.deleteKind === "workspace")
                         backend.deleteWorkspace(deleteDialog.targetId)
@@ -2313,7 +2464,7 @@ size: 13
                     text: confirmDeleteBtn.text
                     font.pixelSize: 13
                     font.bold: true
-                    color: theme.accentForeground
+                    color: win.contrastOn(win.dangerColor)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
