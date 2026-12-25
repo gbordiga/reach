@@ -1489,7 +1489,12 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.args = {QStringLiteral("-c"), QStringLiteral("vnc://%1:%2").arg(targetHost).arg(p)};
             return cmd;
         }
-        cmd.error = trConn("No VNC client found (install tigervnc or remmina).");
+        if (const QString krdc = findTool(QStringLiteral("krdc")); !krdc.isEmpty()) {
+            cmd.program = krdc;
+            cmd.args = {QStringLiteral("vnc://%1:%2").arg(targetHost).arg(p)};
+            return cmd;
+        }
+        cmd.error = trConn("No VNC client found (install tigervnc, remmina, or krdc).");
         return cmd;
     }
 

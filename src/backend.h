@@ -192,6 +192,8 @@ signals:
     void launchingChanged();
     void launchUnreachable(const QString &id, const QString &name, const QString &protocol,
                            const QString &targetDisplay, const QString &reason);
+    void launchFailed(const QString &id, const QString &name, const QString &protocol,
+                      const QString &reason);
     void rdpLoginRequested(const QString &id, const QVariantMap &promptInfo);
     void rdpErrorDialog(const QString &id, const QString &name, const QString &reason, bool certError);
     void statusChanged();

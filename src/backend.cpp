@@ -373,7 +373,8 @@ QVariantMap Backend::availableTools() const {
     const bool hasVnc = !m_toolFinder(QStringLiteral("vncviewer")).isEmpty()
         || !m_toolFinder(QStringLiteral("xtigervncviewer")).isEmpty()
         || !m_toolFinder(QStringLiteral("gvncviewer")).isEmpty()
-        || !m_toolFinder(QStringLiteral("remmina")).isEmpty();
+        || !m_toolFinder(QStringLiteral("remmina")).isEmpty()
+        || !m_toolFinder(QStringLiteral("krdc")).isEmpty();
     const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
         || !m_toolFinder(QStringLiteral("omarchy-launch-browser")).isEmpty()
         || !m_toolFinder(QStringLiteral("xdg-open")).isEmpty();
@@ -1538,7 +1539,17 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
     const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
     const LaunchCommand checkCmd = buildLaunchCommand(conn, resolved, false, m_toolFinder);
     if (!checkCmd.isValid()) {
-        setRawError(checkCmd.error);
+        QString reason = checkCmd.error;
+        if (conn.protocol == QStringLiteral("vnc"))
+            reason = tr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).");
+        else if (conn.protocol == QStringLiteral("rdp"))
+            reason = tr("No RDP client installed — run: omarchy pkg add freerdp.");
+        else if (conn.protocol == QStringLiteral("ssh"))
+            reason = tr("SSH client not installed — run: omarchy pkg add openssh.");
+        else if (conn.protocol == QStringLiteral("web"))
+            reason = tr("No browser launcher found — run: omarchy install browser chromium.");
+        setRawError(reason);
+        emit launchFailed(conn.id, conn.name, conn.protocol, reason);
         return;
     }
 
@@ -1802,6 +1813,7 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
     const LaunchCommand cmd = buildLaunchCommand(conn, resolved, useStdin, m_toolFinder);
     if (!cmd.isValid()) {
         setRawError(cmd.error);
+        emit launchFailed(conn.id, conn.name, conn.protocol, cmd.error);
         return;
     }
 
@@ -1812,11 +1824,13 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
         QString logPath;
         if (!launchDetachedWatchable(cmd.program, cmd.args, payload, &monitorFd, &logPath, &err)) {
             setRawError(err);
+            emit launchFailed(conn.id, conn.name, conn.protocol, err);
             return;
         }
         watchEarlyRdpExit(monitorFd, logPath, conn, resolved, currentWorkspace().meta.id);
     } else if (!m_launchRunner(cmd, payload, &err)) {
         setRawError(err);
+        emit launchFailed(conn.id, conn.name, conn.protocol, err);
         return;
     }
 

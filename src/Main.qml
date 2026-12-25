@@ -180,11 +180,24 @@ ApplicationWindow {
         function onLaunchUnreachable(id, name, protocol, targetDisplay, reason) {
             unreachableDialog.openUnreachable(id, name, protocol, targetDisplay, reason)
         }
+        function onLaunchFailed(id, name, protocol, reason) {
+            unreachableDialog.openLaunchError(id, name, protocol, reason)
+        }
         function onRdpLoginRequested(id, promptInfo) {
             rdpLoginDialog.openFor(promptInfo)
         }
         function onRdpErrorDialog(id, name, reason, certError) {
             unreachableDialog.openLaunchError(id, name, "rdp", reason)
+        }
+    }
+
+    function missingClientHint(proto) {
+        switch (proto) {
+        case "vnc": return qsTr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).")
+        case "rdp": return qsTr("No RDP client installed — run: omarchy pkg add freerdp.")
+        case "ssh": return qsTr("SSH client not installed — run: omarchy pkg add openssh.")
+        case "web": return qsTr("No browser launcher found — run: omarchy install browser chromium.")
+        default: return ""
         }
     }
 
@@ -2111,6 +2124,31 @@ size: 15
                                                 color: theme.accentForeground
                                             }
                                             Item { Layout.fillWidth: true }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: win.hasSelection && backend.availableTools[win.selected.protocol || "ssh"] === false
+                                        Layout.fillWidth: true
+                                        implicitHeight: toolWarnRow.implicitHeight + 14
+                                        radius: Math.min(6, theme.radius)
+                                        color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.12)
+                                        border.width: 1
+                                        border.color: Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.42)
+
+                                        RowLayout {
+                                            id: toolWarnRow
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            spacing: 7
+                                            IconGlyph { name: "alert"; size: 13; color: win.warnColor }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.Wrap
+                                                font.pixelSize: 11
+                                                color: theme.foreground
+                                                text: win.missingClientHint(win.selected.protocol || "")
+                                            }
                                         }
                                     }
 

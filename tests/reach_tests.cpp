@@ -557,6 +557,25 @@ Host app-internal
         backend.connectById(webId);
         QTRY_COMPARE(launches, 2);
         QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
+
+        // Missing client binary emits launchFailed so the UI shows a visible dialog (never silent).
+        QString failedProto;
+        QString failedReason;
+        connect(&backend, &Backend::launchFailed, this, [&](const QString &, const QString &, const QString &proto, const QString &reason) {
+            failedProto = proto;
+            failedReason = reason;
+        });
+        backend.setToolFinder(fakeTools({}));
+        QCOMPARE(backend.availableTools().value("vnc").toBool(), false);
+        const QString vncId = backend.addConnection({
+            {"name", "kvm-01"},
+            {"protocol", "vnc"},
+            {"host", "127.0.0.1"},
+            {"port", port},
+        });
+        backend.connectById(vncId);
+        QTRY_COMPARE(failedProto, QString("vnc"));
+        QVERIFY(failedReason.contains("VNC", Qt::CaseInsensitive));
     }
 
     void groupHierarchyCrudAndEmptyFolders() {
