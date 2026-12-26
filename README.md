@@ -8,6 +8,8 @@ Uplink organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hy
 
 ![Uplink centralized credentials](docs/credentials.png)
 
+![Uplink settings dialog](docs/settings.png)
+
 ## Features
 
 - **Multi-workspace organization:** keep clients, sites, or environments separated in standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`.
@@ -94,6 +96,8 @@ cmake --install build --prefix ~/.local
 Run `uplink --demo` to explore sample workspaces, groups, and credentials without touching your config.
 
 ## Omarchy Bar Plugin
+
+![Uplink bar plugin](share/omarchy-plugin/io.github.gbordiga.uplink-panel/preview.png)
 
 Uplink ships a matching Omarchy bar widget (`io.github.gbordiga.uplink-panel`) under `share/omarchy-plugin/io.github.gbordiga.uplink-panel/` and installs it to `/usr/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel` (or `~/.local/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel`).
 
