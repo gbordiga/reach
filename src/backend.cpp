@@ -1723,11 +1723,9 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
         return;
     }
 
-    // SSH handles ProxyJump inside its terminal; built-in VNC connects directly so
-    // embedded/PLC servers with single-connection backlogs never reject a rapid precheck+connect pair.
+    // SSH handles ProxyJump bastions and interactive diagnostics inside its own terminal.
     const bool needsPrecheck = m_precheckEnabled && !force
-        && conn.protocol != QStringLiteral("ssh")
-        && conn.protocol != QStringLiteral("vnc");
+        && conn.protocol != QStringLiteral("ssh");
     if (!needsPrecheck) {
         proceedAfterPrecheck(conn, forcePrompt);
         return;

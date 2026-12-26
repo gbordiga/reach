@@ -692,6 +692,30 @@ Host app-internal
         QTRY_COMPARE(launches, 2);
         QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
 
+        // VNC also honors reachability pre-check when the host is unavailable.
+        server.close();
+        unreachableId.clear();
+        const QString vncId = backend.addConnection({
+            {"name", "rack-kvm"},
+            {"protocol", "vnc"},
+            {"host", "127.0.0.1"},
+            {"port", port},
+        });
+        backend.connectById(vncId);
+        QTRY_COMPARE(unreachableId, vncId);
+        QCOMPARE(launches, 2);
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("offline"));
+
+        // "Open anyway" bypasses the pre-check for VNC too.
+        backend.connectById(vncId, true);
+        QCOMPARE(launches, 3);
+
+        // Once listening, VNC passes pre-check and launches normally.
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        backend.connectById(vncId);
+        QTRY_COMPARE(launches, 4);
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
+
         // Missing client binary emits launchFailed so the UI shows a visible dialog (never silent).
         QString failedProto;
         QString failedReason;

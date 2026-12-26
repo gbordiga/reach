@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHoverEvent>
@@ -464,6 +465,8 @@ void VncSession::runWorker(quint64 generation) {
         char *argv[] = {progName, nullptr};
         int argc = 1;
 
+        QElapsedTimer attemptTimer;
+        attemptTimer.start();
         if (rfbInitClient(client, &argc, argv)) {
             connectedOk = true;
             break;
@@ -473,8 +476,10 @@ void VncSession::runWorker(quint64 generation) {
         if (m_stopRequested.load() || m_authPromptTriggered.load())
             break;
         // Embedded/PLC VNC servers may refuse an immediate reconnect within ~50ms
-        // after a prior socket closed; retry once after a short cooldown.
-        if (!t_lastVncError.contains(QStringLiteral("ConnectClientToTcpAddr"), Qt::CaseInsensitive))
+        // after a prior socket closed; retry once after a short cooldown — never
+        // after a multi-second timeout to an unreachable host.
+        if (attemptTimer.elapsed() > 1500
+            || !t_lastVncError.contains(QStringLiteral("ConnectClientToTcpAddr"), Qt::CaseInsensitive))
             break;
     }
 
