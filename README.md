@@ -2,9 +2,9 @@
 
 ![Uplink remote access launcher](docs/screenshot.png)
 
-A minimal, keyboard-first remote access launcher built natively for [Omarchy](https://omarchy.org) with C++17 and Qt 6 Quick — inspired by Royal TS and Termius, without Electron or bloated vaults.
+A native remote access launcher for [Omarchy](https://omarchy.org), written in C++17 and Qt 6 Quick and inspired by Royal TS and Termius.
 
-Uplink organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hypervisors such as ESXi/Proxmox) with **centralized, inheritable credentials** stored cleanly in your OS keyring, in one sharp window that follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language live (`en`, `it`, `da`, plus RTL mirroring).
+Uplink organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (such as ESXi or Proxmox) with **centralized, inheritable credentials** stored in the OS keyring. Everything can be driven from the keyboard, and the window follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language (`en`, `it`, `da`, plus RTL mirroring) live.
 
 ![Uplink centralized credentials](docs/credentials.png)
 
@@ -12,70 +12,36 @@ Uplink organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hy
 
 ## Features
 
-- **Multi-workspace organization:** keep clients, sites, or environments separated in standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`.
-- **Open standard file format (`uplink.workspace/v2`):** git-friendly JSON validated by [`schemas/uplink-workspace.schema.json`](schemas/uplink-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` and `reach.workspace/v2` files migrate automatically.
-- **Centralized credentials & inheritance:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace and resolve them per host via `inherit` (group hierarchy → workspace default), `linked`, `custom`, or `none`. Secrets stay strictly in your OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
-- **Open interoperability + optional Royal TS import:** import/export Uplink Workspace JSON and standard OpenSSH `~/.ssh/config` blocks. Unencrypted Royal TS `.rtsz` XML import is available as an optional migration option and automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
-- **Four protocols, native launchers:**
-  - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so auth or host errors stay readable
-  - **RDP** via built-in native Qt Quick viewer powered by `libfreerdp3`, with Display Control dynamic resolution (adapting automatically to tiled or `F11`/`Super+F` fullscreen layouts without grabbing compositor shortcuts), bidirectional clipboard, optional audio playback, TOFU + changed-certificate verification, and OS keyring credentials
-  - **VNC** via built-in native Qt Quick viewer powered by `libvncserver` (`libvncclient`), with fit/1:1 scaling, view-only toggle, clipboard sync, `Ctrl+Alt+Del`, and OS keyring password prompts
-  - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports cleanly as `web` `/ui/`)
-- **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
-- **Responsive layout with accordion grouping:** sort by `Group` or `Protocol` to fold/unfold collapsible sections cleanly, resize either side column via draggable dividers (saved per workspace; double-click to reset), and shrink down smoothly to compact split widths.
-- **Full keyboard workflow & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`5`), `V` toggle between Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
-- **Native desktop dialogs:** Import/Export use `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
-- **Headless CLI:** JSON-capable workspace, credential, import/export, and reachability commands with no display required.
-
-## Keyboard shortcuts
-
-| Keys | Action |
-| --- | --- |
-| **Navigation** | |
-| `↑` / `↓` / `J` / `K` | Move selection |
-| `/` / `Ctrl+F` | Search current view |
-| `V` | Switch between **Hosts** and **Credentials** views |
-| `1` – `5` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`) |
-| `Esc` | Close popup/dialog or clear search |
-| **Actions** | |
-| `Return` / `Space` | Connect to selected host |
-| `N` / `Ctrl+N` | New host or credential |
-| `E` / `Ctrl+E` | Edit selected item |
-| `P` / `Shift+P` | Check selected / visible hosts |
-| `F` | Toggle favorite |
-| `C` | Copy target URL or `ssh` command |
-| `D` | Duplicate selected item |
-| `Delete` | Delete selected item (with usage warning for credentials) |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
-| **App & window** | |
-| `I` / `Ctrl+I` | Open Import chooser (JSON, OpenSSH config, optional `.rtsz`) |
-| `Ctrl+Shift+E` | Open Export chooser (JSON or OpenSSH config) |
-| `Ctrl+,` | Open or close Settings (standard connection defaults) |
-| `?` / `F1` / `Ctrl+?` | Show or hide keyboard shortcuts |
-| `Q` / `Ctrl+Q` / `Ctrl+W` | Quit |
-| **Settings & viewers** | |
-| `Ctrl+1` – `5` | Switch Settings category (`General`, `RDP`, `SSH`, `VNC`, `Web`) |
-| `Ctrl+S` | Save Settings |
-| `F11` | Toggle RDP / VNC viewer fullscreen |
-| `Ctrl+Shift+W` | Close RDP / VNC viewer (keeps `Ctrl+W` for remote sessions) |
-
-Single-key shortcuts pause automatically while typing in any search field or dialog.
+- **Workspaces:** separate clients, sites, or environments into color-tagged JSON files under `~/.config/uplink/workspaces/<slug>.json`.
+- **Open file format (`uplink.workspace/v2`):** git-friendly JSON validated by [`schemas/uplink-workspace.schema.json`](schemas/uplink-workspace.schema.json) (see [`docs/format.md`](docs/format.md)). Legacy v1 `connections.json` and `reach.workspace/v2` files migrate automatically.
+- **Centralized credentials & inheritance:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace and resolve them per host via `inherit` (group hierarchy → workspace default), `linked`, `custom`, or `none`. Secrets stay in the OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
+- **Import & export:** open JSON workspaces and OpenSSH `~/.ssh/config` blocks. Optional unencrypted Royal TS `.rtsz` XML import strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
+- **Four protocols:**
+  - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so errors remain readable
+  - **RDP** via built-in Qt Quick viewer (`libfreerdp3`) with dynamic resolution (adapts to tiled or `F11`/`Super+F` fullscreen without grabbing compositor shortcuts), HiDPI scaling, bidirectional clipboard, optional audio playback, TOFU + changed-certificate checks, and keyring credentials
+  - **VNC** via built-in Qt Quick viewer (`libvncserver` / `libvncclient`) with fit/1:1 scaling, view-only mode, clipboard sync, `Ctrl+Alt+Del`, and keyring password prompts
+  - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports as `web` `/ui/`)
+- **On-demand TCP reachability checks:** parallel async probes with latency badges and unreachable markers. No background polling.
+- **Responsive layout & grouping:** group by `Group` or `Protocol` with collapsible sections, resize side columns via draggable dividers (saved per workspace; double-click to reset), and scale down cleanly to narrow splits.
+- **Full keyboard control & undo/redo:** instant search, collapsible group tree, single-key navigation, protocol filters (`1`–`5`), `V` to toggle Hosts and Credentials, and multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo.
+- **Native dialogs & headless CLI:** file pickers use `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`); workspaces, hosts, credentials, import/export, and reachability checks are also scriptable via CLI with `--json`.
 
 ## Headless CLI
 
 ```bash
+uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]
 uplink workspaces list|create|remove [--color <c>] [--json]
 uplink credentials list|add|remove [--workspace <name>] [--json]
-uplink list [--workspace <name>] [--protocol ssh|rdp|vnc|web] [--group <path>] [--search <text>] [--json]
+uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--group <path>] [--search <text>] [--json]
 uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--json]
 uplink remove <id> [--workspace <name>] [--json]
 uplink import <file> [--format auto|json|ssh|rtsz] [--workspace <name>] [--json]
 uplink export <file> [--format json|ssh] [--workspace <name>] [--json]
-uplink check [<id>] [--timeout <ms>] [--workspace <name>] [--json]
+uplink check [<id>] [--timeout <ms>] [--workspace <name> | --all-workspaces] [--favorites] [--json]
 uplink --help | --version
 ```
 
-All commands also accept `--config <file>` to operate on a single workspace file directly.
+Workspace-scoped commands also accept `--config <file>` to operate on a single workspace file directly.
 
 ## Build, test, and install
 
