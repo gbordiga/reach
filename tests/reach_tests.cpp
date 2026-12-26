@@ -1000,6 +1000,43 @@ Host app-internal
         QCOMPARE(favArr[1].toObject().value("workspaceName").toString(), QStringLiteral("Beta"));
         QCOMPARE(favArr[1].toObject().value("id").toString(), QStringLiteral("fav-b"));
         QVERIFY(!favArr[0].toObject().contains("password"));
+
+        // `reach check --all-workspaces --favorites --json` probes favorites in parallel and returns online/offline + reason.
+        QTcpServer probeServer;
+        QVERIFY(probeServer.listen(QHostAddress::LocalHost, 0));
+        WorkspaceData wsCheck;
+        wsCheck.meta.id = QStringLiteral("ws-chk");
+        wsCheck.meta.name = QStringLiteral("CheckWS");
+        wsCheck.meta.color = QStringLiteral("cyan");
+        Connection onlineFav;
+        onlineFav.id = QStringLiteral("chk-online");
+        onlineFav.name = QStringLiteral("online-host");
+        onlineFav.protocol = QStringLiteral("rdp");
+        onlineFav.host = QStringLiteral("127.0.0.1");
+        onlineFav.port = probeServer.serverPort();
+        onlineFav.favorite = true;
+        Connection offlineFav = onlineFav;
+        offlineFav.id = QStringLiteral("chk-offline");
+        offlineFav.name = QStringLiteral("offline-host");
+        offlineFav.port = 1; // closed port on localhost
+        wsCheck.hosts = {onlineFav, offlineFav};
+        QTemporaryDir chkXdg;
+        QDir().mkpath(chkXdg.filePath("reach/workspaces"));
+        QVERIFY(saveWorkspaceFile(chkXdg.filePath("reach/workspaces/checkws.json"), wsCheck, nullptr));
+
+        QProcess chkProc;
+        QProcessEnvironment chkEnv = QProcessEnvironment::systemEnvironment();
+        chkEnv.insert(QStringLiteral("XDG_CONFIG_HOME"), chkXdg.path());
+        chkProc.setProcessEnvironment(chkEnv);
+        chkProc.start(bin, {"check", "--all-workspaces", "--favorites", "--timeout", "1000", "--json"});
+        QVERIFY(chkProc.waitForFinished(5000));
+        QCOMPARE(chkProc.exitCode(), 1); // exit 1 because one favorite is offline
+        const QJsonArray chkArr = QJsonDocument::fromJson(chkProc.readAllStandardOutput()).array();
+        QCOMPARE(chkArr.size(), 2);
+        QCOMPARE(chkArr[0].toObject().value("online").toBool(), true);
+        QCOMPARE(chkArr[0].toObject().value("workspaceSlug").toString(), QStringLiteral("checkws"));
+        QCOMPARE(chkArr[1].toObject().value("online").toBool(), false);
+        QVERIFY(!chkArr[1].toObject().value("reason").toString().isEmpty());
     }
 
     void themeFallsBack() {

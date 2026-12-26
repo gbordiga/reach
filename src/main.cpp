@@ -93,15 +93,26 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("translator"), &translator);
     engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+
+    // When invoked with `--connect <id>` (e.g., from the Omarchy bar plugin), open only
+    // the connection viewer window (or launch SSH/Web and exit) without showing Main.qml.
+    if (!openConnectId.isEmpty()) {
+        app.setQuitOnLastWindowClosed(false);
+        engine.load(QUrl(QStringLiteral("qrc:/SessionHost.qml")));
+        if (engine.rootObjects().isEmpty())
+            return 1;
+        QTimer::singleShot(0, &backend, [&backend, openWorkspaceArg, openConnectId]() {
+            if (!backend.openConnectionTarget(openWorkspaceArg, openConnectId)) {
+                fprintf(stderr, "Connection not found: %s\n", openConnectId.toUtf8().constData());
+                QCoreApplication::exit(1);
+            }
+        });
+        return app.exec();
+    }
+
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
-
-    if (!openConnectId.isEmpty()) {
-        QTimer::singleShot(0, &backend, [&backend, openWorkspaceArg, openConnectId]() {
-            backend.openConnectionTarget(openWorkspaceArg, openConnectId);
-        });
-    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

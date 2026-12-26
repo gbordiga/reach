@@ -56,6 +56,26 @@ function protocolColorHex(protocol) {
   }
 }
 
+function probeColorHex(state) {
+  switch (String(state || "")) {
+  case "online": return "#587539"
+  case "offline": return "#e0265c"
+  case "checking": return "#2a74d8"
+  default: return "#808080"
+  }
+}
+
+function probeKey(item) {
+  if (!item) return ""
+  var ws = String(item.workspaceSlug || item.workspaceId || item.workspaceName || "")
+  return ws + ":" + String(item.id || "")
+}
+
+function hasProxyJump(item) {
+  if (!item || safeProtocol(item.protocol) !== "ssh") return false
+  return /(-J\b|ProxyJump)/i.test(String(item.extraArgs || ""))
+}
+
 function sanitizeFavorites(rawList) {
   if (!Array.isArray(rawList)) return []
   var out = []
@@ -74,6 +94,7 @@ function sanitizeFavorites(rawList) {
       host: plainText(item.host, 128),
       port: Math.max(0, Math.min(65535, parseInt(String(item.port || 0), 10) || 0)),
       group: plainText(item.group, 80),
+      extraArgs: plainText(item.extraArgs, 160),
       displayTarget: plainText(item.displayTarget || item.host, 128),
       workspaceId: plainText(item.workspaceId, 128),
       workspaceSlug: wsSlug,
@@ -166,6 +187,14 @@ function hostMeta(item) {
   var group = plainText(item.group, 48)
   if (group !== "") parts.push(group)
   return parts.join(" · ")
+}
+
+function targetEndpoint(item) {
+  if (!item) return ""
+  var h = plainText(item.host, 128)
+  var p = parseInt(String(item.port || 0), 10) || 0
+  if (h !== "" && p > 0) return h + ":" + String(p)
+  return h
 }
 
 function tooltip(count, wsCount, baseTitle, emptyLabel, summaryLabel) {

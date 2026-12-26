@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.gbordiga.reach-panel",
   "name": "reach-panel",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "author": "gbordiga",
   "license": "MIT",
   "description": "Quick-launch favorite SSH, RDP, VNC, and web connections across all Reach workspaces from the Omarchy bar.",

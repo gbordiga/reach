@@ -16,11 +16,12 @@ Panel {
   readonly property var panelFlick: loadedPanel ? loadedPanel.panelFlick : null
   readonly property var rowsColumn: loadedPanel ? loadedPanel.rowsColumn : null
 
-  // Look-tool overrides: `omarchy agent look plugin ... --set preview=true --set opened=true`
+  // Look-tool overrides: `omarchy agent look plugin ... --set preview=true`
   property bool preview: false
 
   property string workspaceFilter: "__all__"
   property string searchQuery: ""
+  property string connectError: ""
   property bool cursorActive: false
   property int hostIndex: 0
 
@@ -79,11 +80,37 @@ Panel {
     }
   ]
 
+  readonly property var previewProbes: ({
+    "production:11111111-1111-1111-1111-111111111111": { state: "online", latencyMs: 12, reason: "" },
+    "production:22222222-2222-2222-2222-222222222222": { state: "offline", latencyMs: -1, reason: "Timed out reaching erp.internal.example:3389" },
+    "homelab:33333333-3333-3333-3333-333333333333": { state: "online", latencyMs: 4, reason: "" },
+    "homelab:44444444-4444-4444-4444-444444444444": { state: "online", latencyMs: 9, reason: "" }
+  })
+
   readonly property var allFavorites: preview ? previewData : reachSvc.favorites
+  readonly property var activeProbes: preview ? previewProbes : reachSvc.probeStates
   readonly property var workspaces: Model.collectWorkspaces(allFavorites)
   readonly property var filteredFavorites: Model.filterFavorites(allFavorites, workspaceFilter, searchQuery)
   readonly property var groupedRows: Model.buildRows(filteredFavorites)
   readonly property bool showWorkspaceChips: workspaces.length > 1
+
+  readonly property int onlineCount: {
+    var n = 0
+    for (var i = 0; i < allFavorites.length; i++) {
+      var p = probeFor(allFavorites[i])
+      if (p.state === "online") n += 1
+    }
+    return n
+  }
+
+  readonly property int offlineCount: {
+    var n = 0
+    for (var i = 0; i < allFavorites.length; i++) {
+      var p = probeFor(allFavorites[i])
+      if (p.state === "offline") n += 1
+    }
+    return n
+  }
 
   readonly property var barHost: bar
   readonly property var styleFont: Style.font
@@ -100,6 +127,7 @@ Panel {
   }
 
   readonly property string errorText: {
+    if (connectError !== "") return connectError
     if (preview || reachSvc.lastError === "") return ""
     if (reachSvc.lastError === "reach_missing") return Model.plainText(strings.t("error.missing"), 180)
     if (reachSvc.lastError === "parse_error") return Model.plainText(strings.t("error.parse"), 180)
@@ -123,6 +151,15 @@ Panel {
     if (!preview && reachSvc.refreshing && !reachSvc.ready) return Model.plainText(strings.t("meta.loading"), 120)
     if (errorText !== "" && allFavorites.length === 0) return Model.plainText(strings.t("meta.error"), 120)
     if (allFavorites.length === 0) return Model.plainText(strings.t("meta.empty"), 120)
+    if (!preview && reachSvc.checking) return Model.plainText(strings.t("meta.checking"), 120)
+    if (onlineCount + offlineCount > 0) {
+      return Model.plainText(
+        strings.tn("meta.reachable", allFavorites.length)
+          .arg(Commons.I18n.formatNumber(onlineCount))
+          .arg(Commons.I18n.formatNumber(allFavorites.length)),
+        120
+      )
+    }
     if (workspaces.length > 1) {
       return Model.plainText(
         strings.tn("meta.summary", allFavorites.length)
@@ -138,12 +175,34 @@ Panel {
     )
   }
 
+  function probeFor(item) {
+    var k = Model.probeKey(item)
+    return (k !== "" && activeProbes && activeProbes[k]) ? activeProbes[k] : { state: "unknown", latencyMs: -1, reason: "" }
+  }
+
+  function showUnreachableError(item, reason) {
+    var label = Model.plainText(item ? item.name : "", 64)
+    var endpoint = Model.targetEndpoint(item)
+    var cleanReason = Model.plainText(reason, 120)
+    if (endpoint !== "") {
+      connectError = cleanReason !== "" && cleanReason !== "timeout"
+        ? Model.plainText(strings.t("error.unreachableDetail").arg(label).arg(endpoint).arg(cleanReason), 220)
+        : Model.plainText(strings.t("error.unreachable").arg(label).arg(endpoint), 200)
+    } else {
+      connectError = Model.plainText(strings.t("error.unreachableSimple").arg(label), 180)
+    }
+  }
+
   function wsAccent(colorName) {
     return Qt.color(Model.workspaceColorHex(colorName))
   }
 
   function protoAccent(protocol) {
     return Qt.color(Model.protocolColorHex(protocol))
+  }
+
+  function probeAccent(state) {
+    return Qt.color(Model.probeColorHex(state))
   }
 
   function ensureCursor() {
@@ -163,8 +222,17 @@ Panel {
 
   function launchItem(item) {
     if (!item) return
-    if (!preview) reachSvc.connectHost(item)
-    close()
+    connectError = ""
+    if (preview) {
+      var p = probeFor(item)
+      if (p.state === "offline") {
+        showUnreachableError(item, p.reason)
+        return
+      }
+      close()
+      return
+    }
+    reachSvc.requestConnect(item)
   }
 
   function launchSelected() {
@@ -199,6 +267,7 @@ Panel {
   onOpenedChanged: if (opened) {
     cursorActive = false
     hostIndex = 0
+    connectError = ""
     if (panelFlick) panelFlick.contentY = 0
     if (!preview) reachSvc.refresh()
     Qt.callLater(function() {
@@ -212,6 +281,10 @@ Panel {
 
   Service {
     id: reachSvc
+    onConnectApproved: root.close()
+    onConnectDenied: function(item, reason) {
+      root.showUnreachableError(item, reason)
+    }
   }
 
   Commons.ShellIpc {
@@ -231,6 +304,12 @@ Panel {
     property int hostIdx: 0
     readonly property string proto: hostItem ? Model.safeProtocol(hostItem.protocol) : "ssh"
     readonly property color pColor: root.protoAccent(proto)
+    readonly property var probe: root.probeFor(hostItem)
+    readonly property string probeState: probe ? String(probe.state || "unknown") : "unknown"
+    readonly property bool isOffline: probeState === "offline"
+    readonly property bool isOnline: probeState === "online"
+    readonly property bool isChecking: probeState === "checking" || (!root.preview && reachSvc.pendingCheckKey !== "" && reachSvc.pendingCheckKey === Model.probeKey(hostItem))
+    readonly property color stColor: root.probeAccent(isChecking ? "checking" : probeState)
     readonly property string metaText: Model.hostMeta(hostItem)
 
     hasCursor: root.cursorActive && root.hostIndex === hostIdx
@@ -255,16 +334,29 @@ Panel {
       }
     }
 
-    BorderSurface {
-      id: protoBadge
+    Rectangle {
+      id: statusDot
       anchors.left: parent.left
       anchors.leftMargin: Style.space(8)
       anchors.verticalCenter: parent.verticalCenter
-      width: Style.space(38)
+      width: Style.space(7)
+      height: Style.space(7)
+      radius: width / 2
+      color: hostRow.stColor
+      opacity: hostRow.probeState === "unknown" && !hostRow.isChecking ? 0.35 : 1.0
+    }
+
+    BorderSurface {
+      id: protoBadge
+      anchors.left: statusDot.right
+      anchors.leftMargin: Style.space(7)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(36)
       height: Style.space(20)
       radius: Math.min(Style.space(4), Style.cornerRadius)
       color: Qt.rgba(hostRow.pColor.r, hostRow.pColor.g, hostRow.pColor.b, 0.16)
       borderSpec: Border.flat(Qt.rgba(hostRow.pColor.r, hostRow.pColor.g, hostRow.pColor.b, 0.48), Style.normalBorderWidth)
+      opacity: hostRow.isOffline ? 0.65 : 1.0
 
       Text {
         anchors.centerIn: parent
@@ -280,7 +372,7 @@ Panel {
     Column {
       id: hostContent
       anchors.left: protoBadge.right
-      anchors.right: connectBtn.left
+      anchors.right: probePill.visible ? probePill.left : connectBtn.left
       anchors.verticalCenter: parent.verticalCenter
       anchors.leftMargin: Style.space(9)
       anchors.rightMargin: Style.space(6)
@@ -291,6 +383,7 @@ Panel {
         textFormat: Text.PlainText
         text: Model.plainText(hostRow.hostItem ? hostRow.hostItem.name : "", 80)
         color: root.foreground
+        opacity: hostRow.isOffline ? 0.72 : 1.0
         font.family: root.fontFamily
         font.pixelSize: root.styleFont.body
         font.bold: hostRow.hasCursor
@@ -309,14 +402,43 @@ Panel {
       }
     }
 
+    BorderSurface {
+      id: probePill
+      visible: hostRow.isOnline || hostRow.isOffline || hostRow.isChecking
+      anchors.right: connectBtn.left
+      anchors.rightMargin: Style.space(4)
+      anchors.verticalCenter: parent.verticalCenter
+      width: probeLabel.implicitWidth + Style.space(10)
+      height: Style.space(18)
+      radius: Math.min(Style.space(4), Style.cornerRadius)
+      color: Qt.rgba(hostRow.stColor.r, hostRow.stColor.g, hostRow.stColor.b, 0.14)
+      borderSpec: Border.flat(Qt.rgba(hostRow.stColor.r, hostRow.stColor.g, hostRow.stColor.b, 0.36), Style.normalBorderWidth)
+
+      Text {
+        id: probeLabel
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: {
+          if (hostRow.isChecking) return "…"
+          if (hostRow.isOffline) return strings.t("status.offline")
+          const ms = hostRow.probe && hostRow.probe.latencyMs >= 0 ? hostRow.probe.latencyMs : 0
+          return strings.t("status.latency").arg(Commons.I18n.formatNumber(ms))
+        }
+        color: hostRow.stColor
+        font.family: root.fontFamily
+        font.pixelSize: Style.space(9)
+        font.bold: true
+      }
+    }
+
     PanelActionButton {
       id: connectBtn
       anchors.right: parent.right
       anchors.rightMargin: Style.space(6)
       anchors.verticalCenter: parent.verticalCenter
-      iconText: "󰐊"
-      tooltipText: Model.plainText(strings.t("action.connect"), 80)
-      foreground: root.foreground
+      iconText: hostRow.isOffline ? "󰀨" : "󰐊"
+      tooltipText: Model.plainText(hostRow.isOffline ? strings.t("status.offline") : strings.t("action.connect"), 80)
+      foreground: hostRow.isOffline ? root.probeAccent("offline") : root.foreground
       fontFamily: root.fontFamily
       hasCursor: false
       onHovered: function(on) {
@@ -366,8 +488,8 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: root.loadedPanel
-    contentWidth: panel.fittedContentWidth(Style.space(420))
-    contentHeight: panel.fittedContentHeight(Math.min(Style.space(520), panel.loadedContentHeight))
+    contentWidth: panel.fittedContentWidth(Style.space(440))
+    contentHeight: panel.fittedContentHeight(Math.min(Style.space(540), panel.loadedContentHeight))
 
     content: PanelKeyCatcher {
       id: keyCatcher
@@ -449,8 +571,11 @@ Panel {
                   tooltipText: Model.plainText(strings.t("action.refresh"), 80)
                   foreground: root.foreground
                   fontFamily: root.fontFamily
-                  enabled: root.preview || !reachSvc.refreshing
-                  onClicked: if (!root.preview) reachSvc.refresh()
+                  enabled: root.preview || (!reachSvc.refreshing && !reachSvc.checking)
+                  onClicked: {
+                    root.connectError = ""
+                    if (!root.preview) reachSvc.refresh()
+                  }
                 }
 
                 Button {

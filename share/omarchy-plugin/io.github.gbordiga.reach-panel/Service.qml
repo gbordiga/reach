@@ -7,12 +7,26 @@ Item {
   id: root
 
   property var favorites: []
+  property var probeStates: ({})
   property bool ready: false
   property bool ok: true
   property bool refreshing: false
+  property bool checking: false
+  property string pendingCheckKey: ""
+  property var pendingItem: null
   property string lastError: ""
   property string _output: ""
   property string _stderr: ""
+  property string _checkOutput: ""
+  property string _singleOutput: ""
+
+  signal connectDenied(var item, string reason)
+  signal connectApproved(var item)
+
+  function probeFor(item) {
+    var k = Model.probeKey(item)
+    return (k !== "" && probeStates && probeStates[k]) ? probeStates[k] : { state: "unknown", latencyMs: -1, reason: "" }
+  }
 
   function refresh() {
     if (listProcess.running) return
@@ -24,8 +38,92 @@ Item {
     listProcess.running = true
   }
 
+  function checkAllFavorites() {
+    if (checkProcess.running) return
+    if (!favorites || favorites.length === 0) {
+      probeStates = ({})
+      checking = false
+      return
+    }
+    var initial = {}
+    for (var i = 0; i < favorites.length; i++) {
+      var k = Model.probeKey(favorites[i])
+      if (k !== "")
+        initial[k] = { state: "checking", latencyMs: -1, reason: "" }
+    }
+    probeStates = initial
+    checking = true
+    _checkOutput = ""
+    checkWatchdog.restart()
+    checkProcess.command = ["reach", "check", "--all-workspaces", "--favorites", "--timeout", "1200", "--json"]
+    checkProcess.running = true
+  }
+
+  function applyCheckResults(raw) {
+    var parsed
+    try {
+      parsed = JSON.parse(String(raw || "").trim())
+    } catch (e) {
+      return
+    }
+    if (!Array.isArray(parsed)) return
+    var next = {}
+    for (var oldKey in probeStates) {
+      if (Object.prototype.hasOwnProperty.call(probeStates, oldKey))
+        next[oldKey] = probeStates[oldKey]
+    }
+    for (var i = 0; i < parsed.length; i++) {
+      var r = parsed[i]
+      if (!r || !r.id) continue
+      var k = String(r.workspaceSlug || r.workspaceId || r.workspaceName || "") + ":" + String(r.id)
+      next[k] = {
+        state: r.online === true ? "online" : "offline",
+        latencyMs: typeof r.latencyMs === "number" ? Math.round(r.latencyMs) : -1,
+        reason: Model.plainText(r.reason, 160)
+      }
+    }
+    probeStates = next
+  }
+
   function clearError() {
     lastError = ""
+  }
+
+  function requestConnect(item) {
+    if (!item || !Model.safeId(item.id)) return
+    // SSH with ProxyJump may not be directly reachable via TCP probe.
+    if (Model.hasProxyJump(item)) {
+      connectHost(item)
+      connectApproved(item)
+      return
+    }
+    var p = probeFor(item)
+    if (p.state === "offline") {
+      connectDenied(item, p.reason || "")
+      return
+    }
+    if (p.state === "online") {
+      connectHost(item)
+      connectApproved(item)
+      return
+    }
+    // Probe is still running or unknown: perform a quick single-host check before launching.
+    if (singleCheckProcess.running) return
+    pendingItem = item
+    pendingCheckKey = Model.probeKey(item)
+    _singleOutput = ""
+    var args = ["reach", "check"]
+    if (item.workspaceSlug && Model.safeSlug(item.workspaceSlug)) {
+      args.push("--workspace")
+      args.push(String(item.workspaceSlug))
+    }
+    args.push(String(item.id))
+    args.push("--timeout")
+    args.push("1500")
+    args.push("--json")
+    singleWatchdog.restart()
+    singleCheckProcess.command = args
+    singleCheckProcess.running = true
   }
 
   function connectHost(item) {
@@ -59,6 +157,31 @@ Item {
     }
   }
 
+  Timer {
+    id: checkWatchdog
+    interval: 6000
+    repeat: false
+    onTriggered: {
+      if (!checkProcess.running) return
+      checkProcess.running = false
+      root.checking = false
+    }
+  }
+
+  Timer {
+    id: singleWatchdog
+    interval: 4000
+    repeat: false
+    onTriggered: {
+      if (!singleCheckProcess.running) return
+      singleCheckProcess.running = false
+      var item = root.pendingItem
+      root.pendingItem = null
+      root.pendingCheckKey = ""
+      if (item) root.connectDenied(item, "timeout")
+    }
+  }
+
   Process {
     id: listProcess
     running: false
@@ -79,6 +202,7 @@ Item {
       if (raw === "") {
         root.ok = true
         root.favorites = []
+        root.probeStates = ({})
         root.lastError = ""
         return
       }
@@ -87,9 +211,72 @@ Item {
         root.favorites = Model.sanitizeFavorites(parsed)
         root.ok = true
         root.lastError = ""
+        root.checkAllFavorites()
       } catch (e) {
         root.ok = false
         root.lastError = "parse_error"
+      }
+    }
+  }
+
+  Process {
+    id: checkProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: checkStdout; waitForEnd: true; onStreamFinished: root._checkOutput = text }
+    onExited: function(exitCode) {
+      checkWatchdog.stop()
+      root.checking = false
+      // `reach check` returns exit code 1 when any host is offline while still emitting JSON.
+      var raw = String(checkStdout.text || root._checkOutput || "").trim()
+      if (raw !== "") root.applyCheckResults(raw)
+    }
+  }
+
+  Process {
+    id: singleCheckProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: singleStdout; waitForEnd: true; onStreamFinished: root._singleOutput = text }
+    onExited: function(exitCode) {
+      singleWatchdog.stop()
+      var item = root.pendingItem
+      var key = root.pendingCheckKey
+      root.pendingItem = null
+      root.pendingCheckKey = ""
+      if (!item) return
+      var raw = String(singleStdout.text || root._singleOutput || "").trim()
+      var online = false
+      var latencyMs = -1
+      var reason = ""
+      try {
+        var parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          online = parsed[0].online === true
+          latencyMs = typeof parsed[0].latencyMs === "number" ? Math.round(parsed[0].latencyMs) : -1
+          reason = Model.plainText(parsed[0].reason, 160)
+        }
+      } catch (e) {
+        online = false
+      }
+      var next = {}
+      for (var oldKey in root.probeStates) {
+        if (Object.prototype.hasOwnProperty.call(root.probeStates, oldKey))
+          next[oldKey] = root.probeStates[oldKey]
+      }
+      if (key !== "") {
+        next[key] = {
+          state: online ? "online" : "offline",
+          latencyMs: latencyMs,
+          reason: reason
+        }
+        root.probeStates = next
+      }
+      if (online) {
+        root.connectHost(item)
+        root.connectApproved(item)
+      } else {
+        root.connectDenied(item, reason)
       }
     }
   }

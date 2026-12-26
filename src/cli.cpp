@@ -1,6 +1,7 @@
 #include "cli.h"
 
 #include <algorithm>
+#include <memory>
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -60,7 +61,7 @@ QString helpText() {
         "  reach remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  reach import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
         "  reach export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach check [<id>] [--timeout <ms>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  reach check [<id>] [--timeout <ms>] [--workspace <name> | --all-workspaces] [--favorites] [--config <file>] [--json]\n"
         "  reach --help | --version\n");
 }
 
@@ -75,33 +76,6 @@ QString resolveTargetPath(const QString &configArg, const QString &workspaceArg)
     if (!files.isEmpty())
         return files.first().filePath();
     return workspaceSlugPath(wsDir, QStringLiteral("personal"));
-}
-
-bool probeTcpBlocking(const QString &host, int port, int timeoutMs, int *latencyMs) {
-    QTcpSocket socket;
-    QEventLoop loop;
-    QTimer timer;
-    QElapsedTimer elapsed;
-    bool online = false;
-
-    timer.setSingleShot(true);
-    QObject::connect(&socket, &QTcpSocket::connected, &loop, [&]() {
-        online = true;
-        loop.quit();
-    });
-    QObject::connect(&socket, &QTcpSocket::errorOccurred, &loop, [&](QAbstractSocket::SocketError) {
-        loop.quit();
-    });
-    QObject::connect(&timer, &QTimer::timeout, &loop, [&]() { loop.quit(); });
-
-    elapsed.start();
-    timer.start(timeoutMs);
-    socket.connectToHost(host, static_cast<quint16>(port));
-    loop.exec();
-    if (latencyMs)
-        *latencyMs = online ? static_cast<int>(elapsed.elapsed()) : -1;
-    socket.abort();
-    return online;
 }
 
 } // namespace
@@ -289,6 +263,156 @@ int runCli(const QStringList &rawArgs) {
         else if (!lines.isEmpty())
             writeOut(lines.join(QLatin1Char('\n')));
         return 0;
+    }
+
+    if (cmd == QStringLiteral("check")) {
+        const bool allWorkspaces = takeFlag(args, QStringLiteral("--all-workspaces"));
+        const bool favoritesOnly = takeFlag(args, QStringLiteral("--favorites"));
+        const QString timeoutStr = takeOption(args, QStringLiteral("--timeout"));
+        const int timeoutMs = timeoutStr.toInt() > 0 ? timeoutStr.toInt() : 1500;
+        const QString filterId = args.isEmpty() ? QString() : args.first();
+
+        struct CheckTarget {
+            Connection conn;
+            QString workspaceId;
+            QString workspaceSlug;
+            QString workspaceName;
+        };
+        QList<CheckTarget> targets;
+        auto collect = [&](const WorkspaceData &source, const QString &wsSlug) {
+            for (const Connection &c : source.hosts) {
+                if (favoritesOnly && !c.favorite)
+                    continue;
+                if (!filterId.isEmpty() && c.id != filterId && !c.id.startsWith(filterId))
+                    continue;
+                targets.append({c, source.meta.id, wsSlug, source.meta.name});
+            }
+        };
+
+        if (allWorkspaces && configArg.isEmpty()) {
+            const QString wsDir = defaultWorkspacesDir();
+            QList<QPair<QString, WorkspaceData>> loaded;
+            for (const QFileInfo &fi : QDir(wsDir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+                WorkspaceData item;
+                if (loadWorkspaceFile(fi.filePath(), &item, nullptr))
+                    loaded.append({fi.completeBaseName(), item});
+            }
+            std::sort(loaded.begin(), loaded.end(), [](const auto &a, const auto &b) {
+                return a.second.meta.name.compare(b.second.meta.name, Qt::CaseInsensitive) < 0;
+            });
+            for (const auto &entry : loaded)
+                collect(entry.second, entry.first);
+        } else {
+            const QString checkPath = resolveTargetPath(configArg, workspaceArg);
+            WorkspaceData singleWs;
+            QString loadErr;
+            if (!loadWorkspaceFile(checkPath, &singleWs, &loadErr)) {
+                writeErr(loadErr);
+                return 1;
+            }
+            collect(singleWs, QFileInfo(checkPath).completeBaseName());
+        }
+
+        if (!filterId.isEmpty() && targets.isEmpty()) {
+            writeErr(QStringLiteral("Connection not found: %1").arg(filterId));
+            return 1;
+        }
+
+        struct CheckResult {
+            bool online = false;
+            int latencyMs = -1;
+            QString reason;
+        };
+        QList<CheckResult> checkResults(targets.size());
+        if (!targets.isEmpty()) {
+            QEventLoop loop;
+            auto remaining = std::make_shared<int>(targets.size());
+            for (int i = 0; i < targets.size(); ++i) {
+                const QString host = targets[i].conn.probeHost();
+                const int port = targets[i].conn.effectivePort();
+                if (host.isEmpty() || port <= 0) {
+                    checkResults[i] = {false, -1, QStringLiteral("Invalid host or port")};
+                    if (--(*remaining) == 0)
+                        loop.quit();
+                    continue;
+                }
+                auto *socket = new QTcpSocket();
+                auto *timer = new QTimer(socket);
+                auto *elapsed = new QElapsedTimer();
+                auto done = std::make_shared<bool>(false);
+                timer->setSingleShot(true);
+
+                auto finish = [socket, elapsed, done, remaining, &loop, &checkResults, i](bool online, const QString &reason) {
+                    if (*done)
+                        return;
+                    *done = true;
+                    const int ms = online ? static_cast<int>(elapsed->elapsed()) : -1;
+                    delete elapsed;
+                    socket->abort();
+                    socket->deleteLater();
+                    checkResults[i] = {online, ms, reason};
+                    if (--(*remaining) == 0)
+                        loop.quit();
+                };
+
+                QObject::connect(socket, &QTcpSocket::connected, &loop, [finish]() { finish(true, {}); });
+                QObject::connect(socket, &QTcpSocket::errorOccurred, &loop, [finish, socket, host, port](QAbstractSocket::SocketError err) {
+                    QString reason;
+                    if (err == QAbstractSocket::HostNotFoundError)
+                        reason = QStringLiteral("Could not resolve host \"%1\"").arg(host);
+                    else if (err == QAbstractSocket::ConnectionRefusedError)
+                        reason = QStringLiteral("Connection refused on port %1").arg(port);
+                    else
+                        reason = socket->errorString();
+                    finish(false, reason);
+                });
+                QObject::connect(timer, &QTimer::timeout, &loop, [finish, host, port]() {
+                    finish(false, QStringLiteral("Timed out reaching %1:%2").arg(host).arg(port));
+                });
+
+                elapsed->start();
+                timer->start(timeoutMs);
+                socket->connectToHost(host, static_cast<quint16>(port));
+            }
+            if (*remaining > 0)
+                loop.exec();
+        }
+
+        QJsonArray results;
+        QStringList lines;
+        bool allOnline = true;
+        for (int i = 0; i < targets.size(); ++i) {
+            const CheckTarget &t = targets[i];
+            const CheckResult &r = checkResults[i];
+            if (!r.online)
+                allOnline = false;
+            QJsonObject obj{
+                {QStringLiteral("id"), t.conn.id},
+                {QStringLiteral("name"), t.conn.name},
+                {QStringLiteral("host"), t.conn.probeHost()},
+                {QStringLiteral("port"), t.conn.effectivePort()},
+                {QStringLiteral("online"), r.online},
+                {QStringLiteral("latencyMs"), r.latencyMs},
+                {QStringLiteral("reason"), r.reason},
+            };
+            if (allWorkspaces) {
+                obj.insert(QStringLiteral("workspaceId"), t.workspaceId);
+                obj.insert(QStringLiteral("workspaceSlug"), t.workspaceSlug);
+                obj.insert(QStringLiteral("workspaceName"), t.workspaceName);
+            }
+            results.append(obj);
+            lines << QStringLiteral("%1  %2:%3  %4")
+                         .arg(r.online ? QStringLiteral("ONLINE ") : QStringLiteral("OFFLINE"),
+                              t.conn.probeHost())
+                         .arg(t.conn.effectivePort())
+                         .arg(r.online ? QStringLiteral("%1 ms").arg(r.latencyMs) : r.reason);
+        }
+
+        if (jsonOut)
+            writeOut(QString::fromUtf8(QJsonDocument(results).toJson(QJsonDocument::Compact)));
+        else if (!lines.isEmpty())
+            writeOut(lines.join(QLatin1Char('\n')));
+        return allOnline ? 0 : 1;
     }
 
     const QString targetPath = resolveTargetPath(configArg, workspaceArg);
@@ -510,50 +634,6 @@ int runCli(const QStringList &rawArgs) {
             writeOut(QStringLiteral("Exported workspace %1 to %2").arg(ws.meta.name, args.first()));
         }
         return 0;
-    }
-
-    if (cmd == QStringLiteral("check")) {
-        const QString timeoutStr = takeOption(args, QStringLiteral("--timeout"));
-        const int timeoutMs = timeoutStr.toInt() > 0 ? timeoutStr.toInt() : 1500;
-        const QString filterId = args.isEmpty() ? QString() : args.first();
-
-        QJsonArray results;
-        QStringList lines;
-        bool allOnline = true;
-        int checked = 0;
-
-        for (const Connection &c : ws.hosts) {
-            if (!filterId.isEmpty() && c.id != filterId && !c.id.startsWith(filterId))
-                continue;
-            ++checked;
-            int ms = -1;
-            const bool online = probeTcpBlocking(c.probeHost(), c.effectivePort(), timeoutMs, &ms);
-            if (!online)
-                allOnline = false;
-            results.append(QJsonObject{
-                {QStringLiteral("id"), c.id},
-                {QStringLiteral("name"), c.name},
-                {QStringLiteral("host"), c.probeHost()},
-                {QStringLiteral("port"), c.effectivePort()},
-                {QStringLiteral("online"), online},
-                {QStringLiteral("latencyMs"), ms},
-            });
-            lines << QStringLiteral("%1  %2:%3  %4")
-                         .arg(online ? QStringLiteral("ONLINE ") : QStringLiteral("OFFLINE"),
-                              c.probeHost())
-                         .arg(c.effectivePort())
-                         .arg(online ? QStringLiteral("%1 ms").arg(ms) : QString());
-        }
-
-        if (!filterId.isEmpty() && checked == 0) {
-            writeErr(QStringLiteral("Connection not found: %1").arg(filterId));
-            return 1;
-        }
-        if (jsonOut)
-            writeOut(QString::fromUtf8(QJsonDocument(results).toJson(QJsonDocument::Compact)));
-        else if (!lines.isEmpty())
-            writeOut(lines.join(QLatin1Char('\n')));
-        return allOnline ? 0 : 1;
     }
 
     writeErr(QStringLiteral("Unknown command: %1").arg(cmd));

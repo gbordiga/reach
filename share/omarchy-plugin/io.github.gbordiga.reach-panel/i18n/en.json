@@ -6,8 +6,13 @@
     "other": "Reach · %1 favorites across %2 workspaces"
   },
   "meta.loading": "Loading favorites…",
+  "meta.checking": "Checking reachability…",
   "meta.error": "Could not load favorites",
   "meta.empty": "No favorite hosts",
+  "meta.reachable": {
+    "one": "%1/%2 reachable",
+    "other": "%1/%2 reachable"
+  },
   "meta.summary": {
     "one": "%1 favorite · %2 workspaces",
     "other": "%1 favorites · %2 workspaces"
@@ -16,6 +21,8 @@
     "one": "%1 favorite",
     "other": "%1 favorites"
   },
+  "status.offline": "Offline",
+  "status.latency": "%1 ms",
   "action.connect": "Connect",
   "action.refresh": "Refresh favorites",
   "action.openApp": "Open Reach",
@@ -26,5 +33,8 @@
   "empty.body": "Star hosts in any Reach workspace to launch them quickly from the bar.",
   "error.missing": "The reach command was not found in PATH.",
   "error.parse": "Could not parse the favorites list returned by reach.",
-  "error.timeout": "Timed out while loading favorites from reach."
+  "error.timeout": "Timed out while loading favorites from reach.",
+  "error.unreachable": "%1 (%2) is unreachable. Check your network or VPN connection.",
+  "error.unreachableDetail": "%1 (%2) is unreachable: %3",
+  "error.unreachableSimple": "%1 is unreachable."
 }

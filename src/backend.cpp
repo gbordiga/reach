@@ -2118,6 +2118,8 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
         setRawError(err);
         emit launchFailed(conn.id, conn.name, conn.protocol, err);
         return;
+    } else {
+        emit launchSucceeded(conn.id, conn.protocol);
     }
 
     const int idx = hostIndexById(conn.id);
