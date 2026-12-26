@@ -34,7 +34,7 @@ Item {
     _stderr = ""
     refreshing = true
     pollWatchdog.restart()
-    listProcess.command = ["reach", "list", "--all-workspaces", "--favorites", "--json"]
+    listProcess.command = ["uplink", "list", "--all-workspaces", "--favorites", "--json"]
     listProcess.running = true
   }
 
@@ -55,7 +55,7 @@ Item {
     checking = true
     _checkOutput = ""
     checkWatchdog.restart()
-    checkProcess.command = ["reach", "check", "--all-workspaces", "--favorites", "--timeout", "1200", "--json"]
+    checkProcess.command = ["uplink", "check", "--all-workspaces", "--favorites", "--timeout", "1200", "--json"]
     checkProcess.running = true
   }
 
@@ -112,7 +112,7 @@ Item {
     pendingItem = item
     pendingCheckKey = Model.probeKey(item)
     _singleOutput = ""
-    var args = ["reach", "check"]
+    var args = ["uplink", "check"]
     if (item.workspaceSlug && Model.safeSlug(item.workspaceSlug)) {
       args.push("--workspace")
       args.push(String(item.workspaceSlug))
@@ -128,7 +128,7 @@ Item {
 
   function connectHost(item) {
     if (!item || !Model.safeId(item.id)) return false
-    var args = ["reach", "open"]
+    var args = ["uplink", "open"]
     if (item.workspaceSlug && Model.safeSlug(item.workspaceSlug)) {
       args.push("--workspace")
       args.push(String(item.workspaceSlug))
@@ -140,7 +140,7 @@ Item {
   }
 
   function openApp() {
-    Quickshell.execDetached(["reach"])
+    Quickshell.execDetached(["uplink"])
   }
 
   Timer {
@@ -195,7 +195,7 @@ Item {
       if (exitCode !== 0) {
         root.ok = false
         var errText = Model.plainText(listStderr.text || root._stderr, 160)
-        root.lastError = errText !== "" ? errText : "reach_missing"
+        root.lastError = errText !== "" ? errText : "uplink_missing"
         return
       }
       var raw = String(listStdout.text || root._output || "").trim()
@@ -227,7 +227,7 @@ Item {
     onExited: function(exitCode) {
       checkWatchdog.stop()
       root.checking = false
-      // `reach check` returns exit code 1 when any host is offline while still emitting JSON.
+      // `uplink check` returns exit code 1 when any host is offline while still emitting JSON.
       var raw = String(checkStdout.text || root._checkOutput || "").trim()
       if (raw !== "") root.applyCheckResults(raw)
     }

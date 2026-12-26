@@ -377,9 +377,9 @@ QVariantMap Backend::selectedCredential() const {
 }
 
 QVariantMap Backend::availableTools() const {
-    const bool hasFreeRdp = true; // Built-in libfreerdp3 viewer is compiled directly into reach.
+    const bool hasFreeRdp = true; // Built-in libfreerdp3 viewer is compiled directly into uplink.
     const bool hasSsh = !m_toolFinder(QStringLiteral("ssh")).isEmpty();
-    const bool hasVnc = true; // Built-in libvncclient viewer is compiled directly into reach.
+    const bool hasVnc = true; // Built-in libvncclient viewer is compiled directly into uplink.
     const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
         || !m_toolFinder(QStringLiteral("omarchy-launch-browser")).isEmpty()
         || !m_toolFinder(QStringLiteral("xdg-open")).isEmpty();
@@ -422,15 +422,15 @@ void Backend::installClientForProtocol(const QString &protocol) {
         cmd.args = {pkgAdd, pkg};
     } else {
         const QString script = !pkgAdd.isEmpty()
-            ? QStringLiteral("\"$1\" \"$2\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[reach] installer exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"")
-            : QStringLiteral("sudo pacman -S --needed \"$1\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[reach] pacman exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"");
+            ? QStringLiteral("\"$1\" \"$2\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[uplink] installer exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"")
+            : QStringLiteral("sudo pacman -S --needed \"$1\"; code=$?; if [ \"$code\" -ne 0 ]; then printf '\\n[uplink] pacman exited with status %s — press Enter to close ' \"$code\"; IFS= read -r _ || true; fi; exit \"$code\"");
         const QStringList innerArgs = !pkgAdd.isEmpty()
             ? QStringList{QStringLiteral("sh"), QStringLiteral("-c"), script, QStringLiteral("_"), pkgAdd, pkg}
             : QStringList{QStringLiteral("sh"), QStringLiteral("-c"), script, QStringLiteral("_"), pkg};
 
         if (const QString tui = m_toolFinder(QStringLiteral("omarchy-launch-tui")); !tui.isEmpty()) {
             cmd.program = tui;
-            cmd.args = {QStringLiteral("--app-id=org.omarchy.reach.install"), QStringLiteral("--title=Install %1").arg(pkg)};
+            cmd.args = {QStringLiteral("--app-id=org.omarchy.uplink.install"), QStringLiteral("--title=Install %1").arg(pkg)};
             cmd.args.append(innerArgs);
         } else if (const QString term = m_toolFinder(QStringLiteral("xdg-terminal-exec")); !term.isEmpty()) {
             cmd.program = term;
@@ -438,7 +438,7 @@ void Backend::installClientForProtocol(const QString &protocol) {
             cmd.args.append(innerArgs);
         } else if (const QString foot = m_toolFinder(QStringLiteral("foot")); !foot.isEmpty()) {
             cmd.program = foot;
-            cmd.args = {QStringLiteral("--app-id=org.omarchy.reach.install"), QStringLiteral("-T"), QStringLiteral("Install %1").arg(pkg)};
+            cmd.args = {QStringLiteral("--app-id=org.omarchy.uplink.install"), QStringLiteral("-T"), QStringLiteral("Install %1").arg(pkg)};
             cmd.args.append(innerArgs);
         } else {
             const QString msg = tr("No terminal launcher found — run: omarchy install terminal foot.");
@@ -2247,7 +2247,7 @@ void Backend::openExportPicker(const QString &format) {
     const QString slug = WorkspaceMeta::sanitizeSlug(currentWorkspace().meta.name);
     const QString fileName = (format == QStringLiteral("ssh"))
         ? QStringLiteral("%1-ssh-config").arg(slug)
-        : QStringLiteral("%1.reach.json").arg(slug);
+        : QStringLiteral("%1.uplink.json").arg(slug);
     m_picker->saveExport(QUrl::fromLocalFile(QDir::home().filePath(fileName)), format);
 }
 

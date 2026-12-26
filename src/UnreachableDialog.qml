@@ -131,7 +131,7 @@ Dialog {
                 font.pixelSize: theme.fontPx(11)
                 color: dlg.mutedColor
                 text: dlg.isWebProto
-                    ? qsTr("Reach skipped opening a blank browser window while this host is offline. Check your network or VPN connection.")
+                    ? qsTr("Uplink skipped opening a blank browser window while this host is offline. Check your network or VPN connection.")
                     : qsTr("Verify that you are connected to the right network or VPN before launching the client.")
             }
         }

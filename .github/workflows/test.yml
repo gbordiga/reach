@@ -25,7 +25,7 @@ jobs:
 
       - name: Install the package's dependencies
         # Reads the package's PKGBUILD from omacom/omarchy-pkgs once landed there,
-        # falling back to Reach's Arch package list until the upstream recipe merges.
+        # falling back to Uplink's Arch package list until the upstream recipe merges.
         run: |
           if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
             source "$RUNNER_TEMP/PKGBUILD"

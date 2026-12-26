@@ -1,4 +1,4 @@
-// reach — minimal remote access launcher for Omarchy.
+// uplink — minimal remote access launcher for Omarchy.
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -31,24 +31,24 @@ int main(int argc, char *argv[]) {
     if (isCliInvocation(rawArgs)) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
         QCoreApplication app(argc, argv);
-        app.setApplicationName(QStringLiteral("reach"));
-        app.setApplicationVersion(QStringLiteral(REACH_VERSION));
+        app.setApplicationName(QStringLiteral("uplink"));
+        app.setApplicationVersion(QStringLiteral(UPLINK_VERSION));
         return runCli(rawArgs);
     }
 
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("reach"));
-    app.setApplicationVersion(QStringLiteral(REACH_VERSION));
-    app.setDesktopFileName(QStringLiteral("reach"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("reach"), QIcon(QStringLiteral(":/reach.svg"))));
+    app.setApplicationName(QStringLiteral("uplink"));
+    app.setApplicationVersion(QStringLiteral(UPLINK_VERSION));
+    app.setDesktopFileName(QStringLiteral("uplink"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("uplink"), QIcon(QStringLiteral(":/uplink.svg"))));
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
-    qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
-    qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession",
+    qmlRegisterType<VncCanvasItem>("Uplink", 1, 0, "VncCanvasItem");
+    qmlRegisterUncreatableType<VncSession>("Uplink", 1, 0, "VncSession",
                                            QStringLiteral("VncSession is created by Backend"));
-    qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
-    qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession",
+    qmlRegisterType<RdpCanvasItem>("Uplink", 1, 0, "RdpCanvasItem");
+    qmlRegisterUncreatableType<RdpSession>("Uplink", 1, 0, "RdpSession",
                                            QStringLiteral("RdpSession is created by Backend"));
 
     Translator translator;

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
-import Reach 1.0
+import Uplink 1.0
 
 ApplicationWindow {
     id: vncWin
@@ -12,7 +12,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: 360
     minimumHeight: 480
-    title: (session ? session.title : qsTr("VNC")) + " — Reach"
+    title: (session ? session.title : qsTr("VNC")) + " — Uplink"
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark

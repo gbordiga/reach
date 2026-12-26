@@ -1,23 +1,23 @@
-# Reach Workspace Format (`reach.workspace/v2`)
+# Uplink Workspace Format (`uplink.workspace/v2`)
 
-Reach stores each collection of hosts, groups, and credential definitions as a
+Uplink stores each collection of hosts, groups, and credential definitions as a
 plain, git-friendly, secret-free JSON file under:
 
 ```text
-~/.config/reach/workspaces/<slug>.json
+~/.config/uplink/workspaces/<slug>.json
 ```
 
-Active UI selection is persisted separately in `~/.config/reach/state.json`.
-Legacy single-file v1 inventories (`~/.config/reach/connections.json`) are
-still readable and migrate automatically to `workspaces/default.json` on first
-launch.
+Active UI selection is persisted separately in `~/.config/uplink/state.json`.
+Legacy single-file v1 inventories (`~/.config/uplink/connections.json`) and
+legacy `reach.workspace/v2` workspace files are still readable and migrate
+automatically when saved.
 
 ## Design principles
 
 1. **Zero secrets on disk:** passwords and passphrases are never written to
    JSON. Only `hasKeyringPassword: true` is recorded; the secret itself lives
    in the OS keyring (`secret-tool` / `org.freedesktop.secrets`) keyed by
-   `app=reach, id=<uuid>`.
+   `app=uplink, id=<uuid>`.
 2. **Centralized credentials & inheritance:** reusable `credentials` entries
    are defined once per workspace and resolved for every host according to
    `credentialMode`:
@@ -32,8 +32,8 @@ launch.
    `magenta`) to distinguish environments such as Production, Staging, Lab, or
    separate clients.
 4. **Open interoperability:**
-   - Primary format: `reach.workspace/v2` JSON (validated against
-     [`schemas/reach-workspace.schema.json`](../schemas/reach-workspace.schema.json)).
+   - Primary format: `uplink.workspace/v2` JSON (validated against
+     [`schemas/uplink-workspace.schema.json`](../schemas/uplink-workspace.schema.json)).
    - Standard SSH interop: import and export OpenSSH `~/.ssh/config` blocks
      (`Host`, `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump`).
    - Optional migration: unencrypted Royal TS `.rtsz` XML import (all embedded
@@ -44,8 +44,8 @@ launch.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/gbordiga/reach/master/schemas/reach-workspace.schema.json",
-  "schema": "reach.workspace/v2",
+  "$schema": "https://raw.githubusercontent.com/gbordiga/uplink/master/schemas/uplink-workspace.schema.json",
+  "schema": "uplink.workspace/v2",
   "workspace": {
     "id": "ws-homelab",
     "name": "Homelab",

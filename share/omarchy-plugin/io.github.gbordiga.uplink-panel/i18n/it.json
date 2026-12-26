@@ -1,9 +1,9 @@
 {
-  "title": "Reach",
+  "title": "Uplink",
   "tooltip.empty": "Nessun preferito",
   "tooltip.summary": {
-    "one": "Reach · %1 preferito in %2 workspace",
-    "other": "Reach · %1 preferiti in %2 workspace"
+    "one": "Uplink · %1 preferito in %2 workspace",
+    "other": "Uplink · %1 preferiti in %2 workspace"
   },
   "meta.loading": "Caricamento preferiti…",
   "meta.checking": "Verifica raggiungibilità…",
@@ -25,15 +25,15 @@
   "status.latency": "%1 ms",
   "action.connect": "Connetti",
   "action.refresh": "Aggiorna preferiti",
-  "action.openApp": "Apri Reach",
+  "action.openApp": "Apri Uplink",
   "filter.all": "Tutti",
   "search.placeholder": "Filtra preferiti…",
   "search.empty": "Nessun preferito corrispondente",
   "empty.title": "Nessuna connessione preferita",
-  "empty.body": "Aggiungi la stella agli host nei tuoi workspace Reach per avviarli rapidamente dalla barra.",
-  "error.missing": "Il comando reach non è stato trovato nel PATH.",
-  "error.parse": "Impossibile leggere l'elenco preferiti restituito da reach.",
-  "error.timeout": "Timeout durante il caricamento dei preferiti da reach.",
+  "empty.body": "Aggiungi la stella agli host nei tuoi workspace Uplink per avviarli rapidamente dalla barra.",
+  "error.missing": "Il comando uplink non è stato trovato nel PATH.",
+  "error.parse": "Impossibile leggere l'elenco preferiti restituito da uplink.",
+  "error.timeout": "Timeout durante il caricamento dei preferiti da uplink.",
   "error.unreachable": "%1 (%2) non è raggiungibile. Verifica la connessione di rete o VPN.",
   "error.unreachableDetail": "%1 (%2) non è raggiungibile: %3",
   "error.unreachableSimple": "%1 non è raggiungibile."

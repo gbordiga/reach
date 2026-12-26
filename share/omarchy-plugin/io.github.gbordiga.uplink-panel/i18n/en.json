@@ -1,9 +1,9 @@
 {
-  "title": "Reach",
+  "title": "Uplink",
   "tooltip.empty": "No favorites yet",
   "tooltip.summary": {
-    "one": "Reach · %1 favorite across %2 workspaces",
-    "other": "Reach · %1 favorites across %2 workspaces"
+    "one": "Uplink · %1 favorite across %2 workspaces",
+    "other": "Uplink · %1 favorites across %2 workspaces"
   },
   "meta.loading": "Loading favorites…",
   "meta.checking": "Checking reachability…",
@@ -25,15 +25,15 @@
   "status.latency": "%1 ms",
   "action.connect": "Connect",
   "action.refresh": "Refresh favorites",
-  "action.openApp": "Open Reach",
+  "action.openApp": "Open Uplink",
   "filter.all": "All",
   "search.placeholder": "Filter favorites…",
   "search.empty": "No matching favorites",
   "empty.title": "No favorite connections yet",
-  "empty.body": "Star hosts in any Reach workspace to launch them quickly from the bar.",
-  "error.missing": "The reach command was not found in PATH.",
-  "error.parse": "Could not parse the favorites list returned by reach.",
-  "error.timeout": "Timed out while loading favorites from reach.",
+  "empty.body": "Star hosts in any Uplink workspace to launch them quickly from the bar.",
+  "error.missing": "The uplink command was not found in PATH.",
+  "error.parse": "Could not parse the favorites list returned by uplink.",
+  "error.timeout": "Timed out while loading favorites from uplink.",
   "error.unreachable": "%1 (%2) is unreachable. Check your network or VPN connection.",
   "error.unreachableDetail": "%1 (%2) is unreachable: %3",
   "error.unreachableSimple": "%1 is unreachable."

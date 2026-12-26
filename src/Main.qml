@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 480
     visible: true
-    title: "Reach"
+    title: "Uplink"
     color: theme.background
     onActiveChanged: if (active) backend.refreshTools()
 
@@ -418,7 +418,7 @@ ApplicationWindow {
                             spacing: 6
 
                             Label {
-                                text: "Reach"
+                                text: "Uplink"
                                 font.family: theme.monoFont
                                 font.pixelSize: theme.fontPx(15)
                                 font.bold: true
@@ -451,7 +451,7 @@ ApplicationWindow {
                             border.width: 1
                             border.color: wsMouse.containsMouse ? theme.accent : win.borderColor
                             Accessible.role: Accessible.Button
-                            Accessible.name: backend.activeWorkspace.name || "Reach"
+                            Accessible.name: backend.activeWorkspace.name || "Uplink"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -473,7 +473,7 @@ ApplicationWindow {
 
                                     Label {
                                         Layout.fillWidth: true
-                                        text: backend.activeWorkspace.name || "Reach"
+                                        text: backend.activeWorkspace.name || "Uplink"
                                         font.pixelSize: theme.fontPx(13)
                                         font.bold: true
                                         elide: Text.ElideRight
@@ -629,7 +629,7 @@ ApplicationWindow {
                                         DropArea {
                                             id: ungrpDrop
                                             anchors.fill: parent
-                                            keys: ["reach/host"]
+                                            keys: ["uplink/host"]
                                             enabled: modelData.key === "__all__"
                                             onDropped: function(drop) {
                                                 if (drop.source === hostDragProxy && hostDragProxy.hostId !== "")
@@ -744,7 +744,7 @@ ApplicationWindow {
                                     DropArea {
                                         id: grpDrop
                                         anchors.fill: parent
-                                        keys: ["reach/host"]
+                                        keys: ["uplink/host"]
                                         onDropped: function(drop) {
                                             if (drop.source === hostDragProxy && hostDragProxy.hostId !== "")
                                                 backend.moveConnectionToGroup(hostDragProxy.hostId, modelData.path)
@@ -1808,7 +1808,7 @@ size: 13
                                         color: win.mutedColor
                                         font.pixelSize: 12
                                         text: backend.totalCount === 0
-                                            ? qsTr("Add your first host or import a Reach JSON workspace, OpenSSH config, or optional Royal TS XML file.")
+                                            ? qsTr("Add your first host or import an Uplink JSON workspace, OpenSSH config, or optional Royal TS XML file.")
                                             : (emptyStateCol.emptyFolder
                                                ? qsTr("Add a host here, drag hosts from another view, or create a subfolder.")
                                                : qsTr("Try clearing your search or protocol filter."))
@@ -3171,7 +3171,7 @@ size: 28
             radius: Math.min(6, theme.radius)
             color: theme.accent
             Drag.active: false
-            Drag.keys: ["reach/host"]
+            Drag.keys: ["uplink/host"]
             Drag.hotSpot: Qt.point(width / 2, height / 2)
 
             RowLayout {

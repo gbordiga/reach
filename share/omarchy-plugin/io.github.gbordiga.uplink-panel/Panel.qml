@@ -8,8 +8,8 @@ import "Model.js" as Model
 
 Panel {
   id: root
-  moduleName: "io.github.gbordiga.reach-panel"
-  ipcTarget: "io.github.gbordiga.reach-panel"
+  moduleName: "io.github.gbordiga.uplink-panel"
+  ipcTarget: "io.github.gbordiga.uplink-panel"
   manageIpc: false
 
   readonly property var loadedPanel: panel.loadedContent
@@ -87,8 +87,8 @@ Panel {
     "homelab:44444444-4444-4444-4444-444444444444": { state: "online", latencyMs: 9, reason: "" }
   })
 
-  readonly property var allFavorites: preview ? previewData : reachSvc.favorites
-  readonly property var activeProbes: preview ? previewProbes : reachSvc.probeStates
+  readonly property var allFavorites: preview ? previewData : uplinkSvc.favorites
+  readonly property var activeProbes: preview ? previewProbes : uplinkSvc.probeStates
   readonly property var workspaces: Model.collectWorkspaces(allFavorites)
   readonly property var filteredFavorites: Model.filterFavorites(allFavorites, workspaceFilter, searchQuery)
   readonly property var groupedRows: Model.buildRows(filteredFavorites)
@@ -128,15 +128,15 @@ Panel {
 
   readonly property string errorText: {
     if (connectError !== "") return connectError
-    if (preview || reachSvc.lastError === "") return ""
-    if (reachSvc.lastError === "reach_missing") return Model.plainText(strings.t("error.missing"), 180)
-    if (reachSvc.lastError === "parse_error") return Model.plainText(strings.t("error.parse"), 180)
-    if (reachSvc.lastError === "timeout") return Model.plainText(strings.t("error.timeout"), 180)
-    return Model.plainText(reachSvc.lastError, 180)
+    if (preview || uplinkSvc.lastError === "") return ""
+    if (uplinkSvc.lastError === "uplink_missing") return Model.plainText(strings.t("error.missing"), 180)
+    if (uplinkSvc.lastError === "parse_error") return Model.plainText(strings.t("error.parse"), 180)
+    if (uplinkSvc.lastError === "timeout") return Model.plainText(strings.t("error.timeout"), 180)
+    return Model.plainText(uplinkSvc.lastError, 180)
   }
 
   readonly property string tooltipText: {
-    if (!preview && !reachSvc.ready) return Model.plainText(strings.t("title"), 64)
+    if (!preview && !uplinkSvc.ready) return Model.plainText(strings.t("title"), 64)
     if (allFavorites.length === 0)
       return Model.tooltip(0, 0, strings.t("title"), strings.t("tooltip.empty"), "")
     return Model.plainText(
@@ -148,10 +148,10 @@ Panel {
   }
 
   readonly property string heroMeta: {
-    if (!preview && reachSvc.refreshing && !reachSvc.ready) return Model.plainText(strings.t("meta.loading"), 120)
+    if (!preview && uplinkSvc.refreshing && !uplinkSvc.ready) return Model.plainText(strings.t("meta.loading"), 120)
     if (errorText !== "" && allFavorites.length === 0) return Model.plainText(strings.t("meta.error"), 120)
     if (allFavorites.length === 0) return Model.plainText(strings.t("meta.empty"), 120)
-    if (!preview && reachSvc.checking) return Model.plainText(strings.t("meta.checking"), 120)
+    if (!preview && uplinkSvc.checking) return Model.plainText(strings.t("meta.checking"), 120)
     if (onlineCount + offlineCount > 0) {
       return Model.plainText(
         strings.tn("meta.reachable", allFavorites.length)
@@ -232,7 +232,7 @@ Panel {
       close()
       return
     }
-    reachSvc.requestConnect(item)
+    uplinkSvc.requestConnect(item)
   }
 
   function launchSelected() {
@@ -269,7 +269,7 @@ Panel {
     hostIndex = 0
     connectError = ""
     if (panelFlick) panelFlick.contentY = 0
-    if (!preview) reachSvc.refresh()
+    if (!preview) uplinkSvc.refresh()
     Qt.callLater(function() {
       if (loadedPanel) loadedPanel.forceActiveFocus()
     })
@@ -280,7 +280,7 @@ Panel {
   onHostIndexChanged: scrollCursorIntoView()
 
   Service {
-    id: reachSvc
+    id: uplinkSvc
     onConnectApproved: root.close()
     onConnectDenied: function(item, reason) {
       root.showUnreachableError(item, reason)
@@ -294,8 +294,8 @@ Panel {
     function show(): void { root.open() }
     function hide(): void { root.close() }
     function toggle(): void { root.toggle() }
-    function refresh(): string { reachSvc.refresh(); return "ok" }
-    function openApp(): string { reachSvc.openApp(); return "ok" }
+    function refresh(): string { uplinkSvc.refresh(); return "ok" }
+    function openApp(): string { uplinkSvc.openApp(); return "ok" }
   }
 
   component HostRow: CursorSurface {
@@ -308,7 +308,7 @@ Panel {
     readonly property string probeState: probe ? String(probe.state || "unknown") : "unknown"
     readonly property bool isOffline: probeState === "offline"
     readonly property bool isOnline: probeState === "online"
-    readonly property bool isChecking: probeState === "checking" || (!root.preview && reachSvc.pendingCheckKey !== "" && reachSvc.pendingCheckKey === Model.probeKey(hostItem))
+    readonly property bool isChecking: probeState === "checking" || (!root.preview && uplinkSvc.pendingCheckKey !== "" && uplinkSvc.pendingCheckKey === Model.probeKey(hostItem))
     readonly property color stColor: root.probeAccent(isChecking ? "checking" : probeState)
     readonly property string metaText: Model.hostMeta(hostItem)
 
@@ -472,9 +472,9 @@ Panel {
     }
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) {
-        if (!root.preview) reachSvc.openApp()
+        if (!root.preview) uplinkSvc.openApp()
       } else if (buttonCode === Qt.MiddleButton) {
-        if (!root.preview) reachSvc.refresh()
+        if (!root.preview) uplinkSvc.refresh()
       } else {
         root.toggle()
       }
@@ -571,10 +571,10 @@ Panel {
                   tooltipText: Model.plainText(strings.t("action.refresh"), 80)
                   foreground: root.foreground
                   fontFamily: root.fontFamily
-                  enabled: root.preview || (!reachSvc.refreshing && !reachSvc.checking)
+                  enabled: root.preview || (!uplinkSvc.refreshing && !uplinkSvc.checking)
                   onClicked: {
                     root.connectError = ""
-                    if (!root.preview) reachSvc.refresh()
+                    if (!root.preview) uplinkSvc.refresh()
                   }
                 }
 
@@ -585,7 +585,7 @@ Panel {
                   foreground: root.foreground
                   fontFamily: root.fontFamily
                   onClicked: {
-                    if (!root.preview) reachSvc.openApp()
+                    if (!root.preview) uplinkSvc.openApp()
                     root.close()
                   }
                 }
@@ -744,7 +744,7 @@ Panel {
           }
 
           Column {
-            visible: root.allFavorites.length === 0 && !reachSvc.refreshing
+            visible: root.allFavorites.length === 0 && !uplinkSvc.refreshing
             width: parent.width
             spacing: Style.space(8)
 
@@ -777,7 +777,7 @@ Panel {
               foreground: root.foreground
               fontFamily: root.fontFamily
               onClicked: {
-                if (!root.preview) reachSvc.openApp()
+                if (!root.preview) uplinkSvc.openApp()
                 root.close()
               }
             }

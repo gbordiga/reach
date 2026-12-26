@@ -1,9 +1,9 @@
 {
-  "title": "Reach",
+  "title": "Uplink",
   "tooltip.empty": "Ingen favoritter endnu",
   "tooltip.summary": {
-    "one": "Reach · %1 favorit på tværs af %2 arbejdsområder",
-    "other": "Reach · %1 favoritter på tværs af %2 arbejdsområder"
+    "one": "Uplink · %1 favorit på tværs af %2 arbejdsområder",
+    "other": "Uplink · %1 favoritter på tværs af %2 arbejdsområder"
   },
   "meta.loading": "Indlæser favoritter…",
   "meta.checking": "Tjekker tilgængelighed…",
@@ -25,15 +25,15 @@
   "status.latency": "%1 ms",
   "action.connect": "Forbind",
   "action.refresh": "Opdatér favoritter",
-  "action.openApp": "Åbn Reach",
+  "action.openApp": "Åbn Uplink",
   "filter.all": "Alle",
   "search.placeholder": "Filtrér favoritter…",
   "search.empty": "Ingen matchende favoritter",
   "empty.title": "Ingen favoritforbindelser endnu",
-  "empty.body": "Markér værter med stjerne i dine Reach-arbejdsområder for at starte dem hurtigt fra linjen.",
-  "error.missing": "Kommandoen reach blev ikke fundet i PATH.",
-  "error.parse": "Kunne ikke fortolke favoritlisten fra reach.",
-  "error.timeout": "Timeout under indlæsning af favoritter fra reach.",
+  "empty.body": "Markér værter med stjerne i dine Uplink-arbejdsområder for at starte dem hurtigt fra linjen.",
+  "error.missing": "Kommandoen uplink blev ikke fundet i PATH.",
+  "error.parse": "Kunne ikke fortolke favoritlisten fra uplink.",
+  "error.timeout": "Timeout under indlæsning af favoritter fra uplink.",
   "error.unreachable": "%1 (%2) kan ikke nås. Tjek dit netværk eller din VPN-forbindelse.",
   "error.unreachableDetail": "%1 (%2) kan ikke nås: %3",
   "error.unreachableSimple": "%1 kan ikke nås."

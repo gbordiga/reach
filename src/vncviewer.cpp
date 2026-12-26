@@ -460,7 +460,7 @@ void VncSession::runWorker(quint64 generation) {
         client->GotXCutTextUTF8 = &VncSession::onGotXCutTextUtf8;
         client->Bell = &VncSession::onBell;
 
-        char progName[] = "reach";
+        char progName[] = "uplink";
         char *argv[] = {progName, nullptr};
         int argc = 1;
 
@@ -489,7 +489,7 @@ void VncSession::runWorker(quint64 generation) {
         const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
 
         if (!authNeeded || wrongPass) {
-            qWarning().noquote() << "Reach VNC error for" << targetDisplay() << ":"
+            qWarning().noquote() << "Uplink VNC error for" << targetDisplay() << ":"
                                  << (errLog.isEmpty() ? fullDiag : errLog);
         }
 
@@ -568,7 +568,7 @@ void VncSession::runWorker(quint64 generation) {
             if (!m_stopRequested.load()) {
                 const QString errLog = t_lastVncError;
                 const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
-                qWarning().noquote() << "Reach VNC connection lost for" << targetDisplay() << ":" << errLog;
+                qWarning().noquote() << "Uplink VNC connection lost for" << targetDisplay() << ":" << errLog;
                 QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
                     if (m_generation.load() != generation)
                         return;
@@ -585,7 +585,7 @@ void VncSession::runWorker(quint64 generation) {
                 if (!m_stopRequested.load()) {
                     const QString errLog = t_lastVncError;
                     const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
-                    qWarning().noquote() << "Reach VNC closed for" << targetDisplay() << ":" << errLog;
+                    qWarning().noquote() << "Uplink VNC closed for" << targetDisplay() << ":" << errLog;
                     QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
                         if (m_generation.load() != generation)
                             return;

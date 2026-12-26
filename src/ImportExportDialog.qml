@@ -35,7 +35,7 @@ Popup {
         {
             fmt: "json",
             icon: "file",
-            title: qsTr("Reach Workspace (.json)"),
+            title: qsTr("Uplink Workspace (.json)"),
             subtitle: qsTr("Open standard v2 JSON with hosts, groups, and credential links (no secrets).")
         },
         {
@@ -48,7 +48,7 @@ Popup {
         {
             fmt: "json",
             icon: "file",
-            title: qsTr("Reach Workspace (.json)"),
+            title: qsTr("Uplink Workspace (.json)"),
             subtitle: qsTr("Primary open format: restores hosts, groups, and centralized credentials.")
         },
         {

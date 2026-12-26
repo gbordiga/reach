@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.gbordiga.uplink-panel",
+  "name": "uplink-panel",
+  "version": "0.9.4",
+  "author": "gbordiga",
+  "license": "MIT",
+  "description": "Quick-launch favorite SSH, RDP, VNC, and web connections across all Uplink workspaces from the Omarchy bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Uplink",
+    "description": "Quick access to favorite connections grouped by workspace in Uplink.",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

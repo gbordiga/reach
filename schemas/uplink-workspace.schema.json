@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/gbordiga/reach/master/schemas/reach-workspace.schema.json",
-  "title": "Reach Workspace",
+  "$id": "https://raw.githubusercontent.com/gbordiga/uplink/master/schemas/uplink-workspace.schema.json",
+  "title": "Uplink Workspace",
   "description": "Portable, secret-free remote access workspace format (hosts, groups, and centralized credential references).",
   "type": "object",
   "required": ["schema", "workspace", "credentials", "groups", "hosts"],
   "properties": {
     "$schema": { "type": "string" },
-    "schema": { "const": "reach.workspace/v2" },
+    "schema": { "const": "uplink.workspace/v2" },
     "workspace": {
       "type": "object",
       "required": ["id", "name"],

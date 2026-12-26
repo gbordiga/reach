@@ -53,16 +53,16 @@ void writeErr(const QString &text) {
 QString helpText() {
     return QStringLiteral(
         "Usage:\n"
-        "  reach [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
-        "  reach workspaces list|create|remove [--json]\n"
-        "  reach credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
-        "  reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach remove <id> [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach check [<id>] [--timeout <ms>] [--workspace <name> | --all-workspaces] [--favorites] [--config <file>] [--json]\n"
-        "  reach --help | --version\n");
+        "  uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
+        "  uplink workspaces list|create|remove [--json]\n"
+        "  uplink credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
+        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink remove <id> [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink check [<id>] [--timeout <ms>] [--workspace <name> | --all-workspaces] [--favorites] [--config <file>] [--json]\n"
+        "  uplink --help | --version\n");
 }
 
 QString resolveTargetPath(const QString &configArg, const QString &workspaceArg) {
@@ -112,7 +112,7 @@ int runCli(const QStringList &rawArgs) {
         return 0;
     }
     if (cmd == QStringLiteral("-v") || cmd == QStringLiteral("--version")) {
-        writeOut(QStringLiteral("reach %1").arg(QStringLiteral(REACH_VERSION)));
+        writeOut(QStringLiteral("uplink %1").arg(QStringLiteral(UPLINK_VERSION)));
         return 0;
     }
 

@@ -115,7 +115,7 @@ void verifyViewerToolbar(QQuickWindow *window, const QString &protocol, QObject 
     QVERIFY(fit && viewOnly && clipboard);
     QVERIFY(fits(close));
 
-    if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+    if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
         QDir().mkpath(auditDir);
         window->grabWindow().save(auditDir + "/" + protocol + "-viewer-narrow-menu.png");
     }
@@ -320,12 +320,12 @@ ToolFinder fakeTools(const QStringList &present) {
 
 } // namespace
 
-class ReachTests : public QObject {
+class UplinkTests : public QObject {
     Q_OBJECT
 
 private slots:
     void initTestCase() {
-        QCoreApplication::setApplicationVersion(QStringLiteral(REACH_VERSION));
+        QCoreApplication::setApplicationVersion(QStringLiteral(UPLINK_VERSION));
         QQuickStyle::setStyle("Material");
     }
 
@@ -392,7 +392,7 @@ private slots:
         const QByteArray raw = file.readAll();
         QVERIFY(!raw.contains("GroupSecret!"));
         const QJsonObject root = QJsonDocument::fromJson(raw).object();
-        QCOMPARE(root.value("schema").toString(), QString("reach.workspace/v2"));
+        QCOMPARE(root.value("schema").toString(), QString("uplink.workspace/v2"));
         QCOMPARE(root.value("credentials").toArray().size(), 2);
         QCOMPARE(root.value("hosts").toArray().size(), 2);
 
@@ -596,7 +596,7 @@ Host app-internal
         rdp.fullscreen = true;
         const LaunchCommand rdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({}));
         QVERIFY(rdpCmd.isValid());
-        QCOMPARE(rdpCmd.program, QStringLiteral("reach-internal-rdp"));
+        QCOMPARE(rdpCmd.program, QStringLiteral("uplink-internal-rdp"));
         QCOMPARE(rdpCmd.args.first(), QStringLiteral("10.0.0.5:3390"));
         QVERIFY(rdpCmd.needsStdinPassword);
         QVERIFY(rdpCmd.args.contains("/u:admin"));
@@ -611,7 +611,7 @@ Host app-internal
         vnc.port = 5901;
         const LaunchCommand vncCmd = buildLaunchCommand(vnc, {}, false, fakeTools({}));
         QVERIFY(vncCmd.isValid());
-        QCOMPARE(vncCmd.program, QStringLiteral("reach-internal-vnc"));
+        QCOMPARE(vncCmd.program, QStringLiteral("uplink-internal-vnc"));
         QCOMPARE(vncCmd.args, (QStringList{"10.0.0.9:5901"}));
 
         Connection web;
@@ -820,7 +820,7 @@ Host app-internal
             {"credentialMode", "none"},
         });
 
-        // Precheck passes -> opens native Reach RDP login dialog instead of launching bare sdl-freerdp3.
+        // Precheck passes -> opens native Uplink RDP login dialog instead of launching bare sdl-freerdp3.
         backend.connectById(rdpId);
         QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
         QCOMPARE(launches, 0);
@@ -830,7 +830,7 @@ Host app-internal
                                      QStringLiteral("Secret123!"), true);
         QCOMPARE(launches, 1);
         QCOMPARE(lastStdin, QByteArray("Secret123!\n"));
-        QCOMPARE(lastCmd.program, QStringLiteral("reach-internal-rdp"));
+        QCOMPARE(lastCmd.program, QStringLiteral("uplink-internal-rdp"));
         QVERIFY(lastCmd.args.contains("/u:alice"));
         QVERIFY(lastCmd.args.contains("/d:CORP"));
         QVERIFY(lastCmd.args.contains("+dynamic-resolution"));
@@ -910,7 +910,7 @@ Host app-internal
     void cliWorkflowWorksHeadless() {
         QTemporaryDir dir;
         const QString cfg = dir.filePath("cli.json");
-        const QString bin = QCoreApplication::applicationDirPath() + "/reach";
+        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
         QVERIFY(QFile::exists(bin));
 
         auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
@@ -922,7 +922,7 @@ Host app-internal
 
         auto [verCode, verOut] = run({"--version"});
         QCOMPARE(verCode, 0);
-        QVERIFY(verOut.contains(REACH_VERSION));
+        QVERIFY(verOut.contains(UPLINK_VERSION));
 
         auto [credCode, credOut] = run({"credentials", "add", "--config", cfg, "--name", "Ops Key",
                                         "--kind", "ssh-key", "--user", "ops", "--key", "~/.ssh/id_ed25519", "--json"});
@@ -951,7 +951,7 @@ Host app-internal
 
         // --all-workspaces --favorites returns only favorited hosts across workspaces with workspace metadata.
         QTemporaryDir xdgDir;
-        const QString wsDir = xdgDir.filePath("reach/workspaces");
+        const QString wsDir = xdgDir.filePath("uplink/workspaces");
         QDir().mkpath(wsDir);
         WorkspaceData wsA;
         wsA.meta.id = QStringLiteral("ws-a");
@@ -1002,7 +1002,7 @@ Host app-internal
         QCOMPARE(favArr[1].toObject().value("id").toString(), QStringLiteral("fav-b"));
         QVERIFY(!favArr[0].toObject().contains("password"));
 
-        // `reach check --all-workspaces --favorites --json` probes favorites in parallel and returns online/offline + reason.
+        // `uplink check --all-workspaces --favorites --json` probes favorites in parallel and returns online/offline + reason.
         QTcpServer probeServer;
         QVERIFY(probeServer.listen(QHostAddress::LocalHost, 0));
         WorkspaceData wsCheck;
@@ -1022,8 +1022,8 @@ Host app-internal
         offlineFav.port = 1; // closed port on localhost
         wsCheck.hosts = {onlineFav, offlineFav};
         QTemporaryDir chkXdg;
-        QDir().mkpath(chkXdg.filePath("reach/workspaces"));
-        QVERIFY(saveWorkspaceFile(chkXdg.filePath("reach/workspaces/checkws.json"), wsCheck, nullptr));
+        QDir().mkpath(chkXdg.filePath("uplink/workspaces"));
+        QVERIFY(saveWorkspaceFile(chkXdg.filePath("uplink/workspaces/checkws.json"), wsCheck, nullptr));
 
         QProcess chkProc;
         QProcessEnvironment chkEnv = QProcessEnvironment::systemEnvironment();
@@ -1302,10 +1302,10 @@ Host app-internal
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
-        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
-        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
-        qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
-        qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession", QStringLiteral("Test"));
+        qmlRegisterType<VncCanvasItem>("Uplink", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Uplink", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<RdpCanvasItem>("Uplink", 1, 0, "RdpCanvasItem");
+        qmlRegisterUncreatableType<RdpSession>("Uplink", 1, 0, "RdpSession", QStringLiteral("Test"));
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
@@ -1406,13 +1406,13 @@ Host app-internal
         QVERIFY(sidebar);
         auto *verLbl = item(sidebar, "versionLabel");
         QVERIFY(verLbl);
-        QCOMPARE(verLbl->property("text").toString(), QStringLiteral("v") + QStringLiteral(REACH_VERSION));
+        QCOMPARE(verLbl->property("text").toString(), QStringLiteral("v") + QStringLiteral(UPLINK_VERSION));
 
         // Help overlay opens with ? and closes with Escape.
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
-        const QString shotDir = qEnvironmentVariable("REACH_TEST_SHOTS");
+        const QString shotDir = qEnvironmentVariable("UPLINK_TEST_SHOTS");
         auto maybeSave = [&](const QString &name) {
             if (!shotDir.isEmpty()) {
                 QDir().mkpath(shotDir);
@@ -1789,20 +1789,20 @@ Host app-internal
     }
 
     void builtinVncSessionConnectsRendersAndHandlesAuth() {
-        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
-        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<VncCanvasItem>("Uplink", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Uplink", 1, 0, "VncSession", QStringLiteral("Test"));
 
         QTcpServer probePort;
         QVERIFY(probePort.listen(QHostAddress::LocalHost, 0));
         const int port = probePort.serverPort();
         probePort.close();
 
-        char prog[] = "reach_test_vnc";
+        char prog[] = "uplink_test_vnc";
         char *argv[] = {prog, nullptr};
         int argc = 1;
         rfbScreenInfoPtr screen = rfbGetScreen(&argc, argv, 160, 120, 8, 3, 4);
         QVERIFY(screen);
-        screen->desktopName = "ReachTestVNC";
+        screen->desktopName = "UplinkTestVNC";
         screen->port = port;
         screen->ipv6port = 0;
         screen->listenInterface = htonl(INADDR_LOOPBACK);
@@ -1899,7 +1899,7 @@ Host app-internal
         QVERIFY(vncWin);
         vncWin->setProperty("session", QVariant::fromValue(&authSession));
         QTRY_VERIFY(vncWin->findChild<QObject *>("vncAuthOverlay")->property("visible").toBool());
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(80);
             vncWin->grabWindow().save(auditDir + "/vnc-viewer-auth.png");
@@ -1909,7 +1909,7 @@ Host app-internal
         QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("connected"), 5000);
         verifyViewerToolbar(vncWin, QStringLiteral("vnc"), &authSession);
 
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(80);
             vncWin->grabWindow().save(auditDir + "/vnc-viewer-connected.png");
@@ -1917,7 +1917,7 @@ Host app-internal
 
         authSession.disconnectSession();
         QTRY_COMPARE(authSession.state(), QStringLiteral("disconnected"));
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QTest::qWait(80);
             vncWin->grabWindow().save(auditDir + "/vnc-viewer-disconnected.png");
         }
@@ -1995,10 +1995,10 @@ Host app-internal
     }
 
     void builtinRdpSessionConnectsRendersAndHandlesAuth() {
-        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
-        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
-        qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
-        qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession", QStringLiteral("Test"));
+        qmlRegisterType<VncCanvasItem>("Uplink", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Uplink", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<RdpCanvasItem>("Uplink", 1, 0, "RdpCanvasItem");
+        qmlRegisterUncreatableType<RdpSession>("Uplink", 1, 0, "RdpSession", QStringLiteral("Test"));
         // 1. Unit checks for MS-RDPEDISP clamping and XKB/Qt -> RDP scancode mapping.
         QCOMPARE(RdpSession::clampRemoteDimensions(1921, 1081), QSize(1920, 1081));
         QCOMPARE(RdpSession::clampRemoteDimensions(120, 140), QSize(200, 200));
@@ -2239,7 +2239,7 @@ Host app-internal
                  qPrintable(session.state() + " / " + session.errorMessage() + "\n" + session.diagnosticLog()));
         auto *authOverlay = rdpWin->findChild<QObject *>("rdpAuthOverlay");
         QVERIFY(authOverlay && authOverlay->property("visible").toBool());
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(240);
             rdpWin->grabWindow().save(auditDir + "/rdp-viewer-auth.png");
@@ -2272,7 +2272,7 @@ Host app-internal
 
         verifyViewerToolbar(rdpWin, QStringLiteral("rdp"), canvas);
 
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(80);
             rdpWin->grabWindow().save(auditDir + "/rdp-viewer-connected.png");
@@ -2280,7 +2280,7 @@ Host app-internal
 
         session.disconnectSession();
         QTRY_COMPARE(session.state(), QStringLiteral("disconnected"));
-        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(80);
             rdpWin->grabWindow().save(auditDir + "/rdp-viewer-disconnected.png");
@@ -2419,5 +2419,5 @@ Host app-internal
     }
 };
 
-QTEST_MAIN(ReachTests)
-#include "reach_tests.moc"
+QTEST_MAIN(UplinkTests)
+#include "uplink_tests.moc"

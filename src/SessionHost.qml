@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Window
 
-// Minimal headless host used when Reach is invoked with `--connect <id>` (e.g., from the Omarchy bar plugin).
+// Minimal headless host used when Uplink is invoked with `--connect <id>` (e.g., from the Omarchy bar plugin).
 // Never loads Main.qml: opens only the RDP/VNC viewer window, or quits cleanly after launching SSH/Web.
 QtObject {
     id: host

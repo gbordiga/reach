@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
-import Reach 1.0
+import Uplink 1.0
 
 ApplicationWindow {
     id: rdpWin
@@ -45,8 +45,8 @@ ApplicationWindow {
         void translator.language
         const base = session ? (session.hostName || session.host) : qsTr("RDP")
         if (session && session.desktopName.length > 0 && session.desktopName !== base)
-            return base + " — " + session.desktopName + " — Reach"
-        return base + " — Reach"
+            return base + " — " + session.desktopName + " — Uplink"
+        return base + " — Uplink"
     }
 
     Material.theme: theme.light ? Material.Light : Material.Dark

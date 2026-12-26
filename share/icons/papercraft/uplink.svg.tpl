@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <title>Reach</title>
+  <title>Uplink</title>
   <desc>A tactile remote session console seen from the front: a stacked relay card peeking behind a dark console with a chevron prompt, connection bar, and online status beacon, each with a hard shadow.</desc>
   <defs>
     <linearGradient id="prompt" x1="0" y1="0" x2="1" y2="1">

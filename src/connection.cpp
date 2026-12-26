@@ -27,8 +27,8 @@
 
 namespace {
 
-constexpr const char *kWorkspaceSchema = "reach.workspace/v2";
-constexpr const char *kSchemaUrl = "https://raw.githubusercontent.com/gbordiga/reach/master/schemas/reach-workspace.schema.json";
+constexpr const char *kWorkspaceSchema = "uplink.workspace/v2";
+constexpr const char *kSchemaUrl = "https://raw.githubusercontent.com/gbordiga/uplink/master/schemas/uplink-workspace.schema.json";
 
 QString cleanName(const QString &raw, int *nameSecretsSkipped) {
     QString trimmed = raw.trimmed();
@@ -967,7 +967,7 @@ ToolFinder defaultToolFinder() {
 
 QString defaultConfigDir() {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
-    return QDir(dir).filePath(QStringLiteral("reach"));
+    return QDir(dir).filePath(QStringLiteral("uplink"));
 }
 
 QString defaultWorkspacesDir() {
@@ -1016,6 +1016,7 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
     WorkspaceData ws;
     ws.filePath = path;
 
+    // Accepting "hosts" also loads legacy reach.workspace/v2 files transparently.
     if (root.value(QStringLiteral("schema")).toString() == QLatin1String(kWorkspaceSchema)
         || root.contains(QStringLiteral("hosts"))) {
         ws.meta = WorkspaceMeta::fromJson(root.value(QStringLiteral("workspace")).toObject());
@@ -1037,7 +1038,7 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
                 ws.hosts.append(Connection::fromJson(val.toObject()));
         }
     } else {
-        // Legacy Reach v1 connections.json compatibility.
+        // Legacy v1 connections.json compatibility.
         ws.meta.id = Connection::newId();
         ws.meta.name = QStringLiteral("Default");
         for (const QJsonValue &val : root.value(QStringLiteral("connections")).toArray()) {
@@ -1389,7 +1390,7 @@ bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *
     }
 
     QStringList lines;
-    lines << QStringLiteral("# Exported by Reach — workspace: %1").arg(ws.meta.name);
+    lines << QStringLiteral("# Exported by Uplink — workspace: %1").arg(ws.meta.name);
     lines << QString();
 
     for (const Connection &h : ws.hosts) {
@@ -1501,7 +1502,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                 QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
                 if (cacheRoot.isEmpty())
                     cacheRoot = QDir::tempPath();
-                const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("reach/webapp-insecure"));
+                const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("uplink/webapp-insecure"));
                 QDir().mkpath(profileDir);
                 // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
                 // even while the main browser is already running, without weakening normal browsing.
@@ -1546,13 +1547,13 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                         ? targetHost
                         : QStringLiteral("%1@%2").arg(resolved.username, targetHost));
 
-        const QString appId = QStringLiteral("org.omarchy.reach.ssh");
+        const QString appId = QStringLiteral("org.omarchy.uplink.ssh");
         const QString title = connection.name.isEmpty() ? targetHost : connection.name;
         // Keep the terminal open when ssh exits non-zero so auth/network errors stay readable.
         const QStringList keepOpenArgs{
             QStringLiteral("sh"),
             QStringLiteral("-c"),
-            QStringLiteral("status=0; \"$@\" || status=$?; if [ \"$status\" -ne 0 ]; then printf '\\n[reach] ssh exited with status %s — press Enter to close ' \"$status\"; IFS= read -r _ || true; fi; exit \"$status\""),
+            QStringLiteral("status=0; \"$@\" || status=$?; if [ \"$status\" -ne 0 ]; then printf '\\n[uplink] ssh exited with status %s — press Enter to close ' \"$status\"; IFS= read -r _ || true; fi; exit \"$status\""),
             QStringLiteral("_"),
         };
         QStringList wrappedArgs = keepOpenArgs;
@@ -1581,7 +1582,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
     }
 
     if (proto == QStringLiteral("rdp")) {
-        cmd.program = QStringLiteral("reach-internal-rdp");
+        cmd.program = QStringLiteral("uplink-internal-rdp");
         cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
         if (!resolved.username.isEmpty())
             cmd.args << QStringLiteral("/u:%1").arg(resolved.username);
@@ -1599,7 +1600,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
     }
 
     if (proto == QStringLiteral("vnc")) {
-        cmd.program = QStringLiteral("reach-internal-vnc");
+        cmd.program = QStringLiteral("uplink-internal-vnc");
         cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
         return cmd;
     }
@@ -1691,7 +1692,7 @@ bool launchDetachedWatchable(const QString &program, const QStringList &args,
         if (runtimeDir.isEmpty())
             runtimeDir = QDir::tempPath();
         QDir().mkpath(runtimeDir);
-        QTemporaryFile tmp(QDir(runtimeDir).filePath(QStringLiteral("reach-client-XXXXXX.log")));
+        QTemporaryFile tmp(QDir(runtimeDir).filePath(QStringLiteral("uplink-client-XXXXXX.log")));
         tmp.setAutoRemove(false);
         if (tmp.open()) {
             logPath = tmp.fileName();
@@ -1746,7 +1747,7 @@ bool launchDetachedWatchable(const QString &program, const QStringList &args,
             _exit(127);
         }
 
-        // Wait on the remote client from a detached watcher so reach receives the
+        // Wait on the remote client from a detached watcher so uplink receives the
         // exact exit status and never treats a closing FD or clean exit as a failure.
         const pid_t clientPid = fork();
         if (clientPid < 0) {

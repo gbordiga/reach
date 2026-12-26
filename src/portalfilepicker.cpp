@@ -71,7 +71,7 @@ void registerPortalFilterTypes() {
 }
 
 PortalFileFilter jsonFilter() {
-    return {QCoreApplication::translate("PortalFilePicker", "Reach Workspace JSON"), {{0, QStringLiteral("*.json")}}};
+    return {QCoreApplication::translate("PortalFilePicker", "Uplink Workspace JSON"), {{0, QStringLiteral("*.json")}}};
 }
 
 PortalFileFilter sshConfigFilter() {
@@ -87,7 +87,7 @@ PortalFileFilter allFilter() {
 }
 
 QString portalToken() {
-    return QStringLiteral("reach_%1").arg(QRandomGenerator::global()->generate());
+    return QStringLiteral("uplink_%1").arg(QRandomGenerator::global()->generate());
 }
 
 QByteArray portalPathBytes(const QString &path) {

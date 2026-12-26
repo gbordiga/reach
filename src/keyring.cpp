@@ -22,7 +22,7 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
 
     auto *proc = new QProcess(this);
     auto locker = std::make_shared<QEventLoopLocker>();
-    const QString itemLabel = label.isEmpty() ? tr("Reach connection") : tr("Reach: %1").arg(label);
+    const QString itemLabel = label.isEmpty() ? tr("Uplink connection") : tr("Uplink: %1").arg(label);
 
     connect(proc, &QProcess::finished, this,
             [proc, locker, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
@@ -47,7 +47,7 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
     // secret-tool reads the secret from stdin, never from argv.
     proc->start(tool, {QStringLiteral("store"),
                        QStringLiteral("--label=%1").arg(itemLabel),
-                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
     const QByteArray payload = secret.toUtf8();
     proc->write(payload);
@@ -87,7 +87,7 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
             });
 
     proc->start(tool, {QStringLiteral("lookup"),
-                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
 }
 
@@ -122,6 +122,6 @@ void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callb
             });
 
     proc->start(tool, {QStringLiteral("clear"),
-                       QStringLiteral("app"), QStringLiteral("reach"),
+                       QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
 }
