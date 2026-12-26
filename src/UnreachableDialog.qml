@@ -92,7 +92,7 @@ Dialog {
                         Label {
                             Layout.fillWidth: true
                             text: dlg.hostName
-                            font.pixelSize: theme.fontPx(13)
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             elide: Text.ElideRight
                         }
@@ -117,7 +117,7 @@ Dialog {
                 selectByMouse: true
                 activeFocusOnTab: false
                 wrapMode: TextEdit.Wrap
-                font.pixelSize: theme.fontPx(13)
+                font.pixelSize: theme.fontPx(12)
                 color: theme.foreground
                 selectionColor: theme.colors.selection || theme.accent
                 selectedTextColor: theme.foreground
@@ -166,7 +166,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: editBtn.text
-                    font.pixelSize: 12
+                    font.pixelSize: theme.fontPx(12)
                     color: dlg.mutedColor
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -189,7 +189,7 @@ Dialog {
                 onClicked: dlg.close()
                 contentItem: Label {
                     text: closeBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -222,7 +222,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: forceBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -253,7 +253,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: retryBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter
@@ -288,7 +288,7 @@ Dialog {
                     IconGlyph { name: "download"; size: 13; color: theme.accentForeground }
                     Label {
                         text: installBtn.text
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontPx(12)
                         font.bold: true
                         color: theme.accentForeground
                     }

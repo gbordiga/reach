@@ -193,7 +193,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             text: session ? qsTr("Connecting to %1…").arg(session.targetDisplay) : ""
                         }
@@ -225,7 +225,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("VNC authentication required")
-                                font.pixelSize: 14
+                                font.pixelSize: theme.fontPx(15)
                                 font.bold: true
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -252,7 +252,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 8
                                 wrapMode: Text.Wrap
-                                font.pixelSize: 12
+                                font.pixelSize: theme.fontPx(12)
                                 color: vncWin.dangerColor
                                 text: session ? session.errorMessage : ""
                             }
@@ -329,7 +329,7 @@ ApplicationWindow {
                                 onClicked: vncWin.close()
                                 contentItem: Label {
                                     text: qsTr("Cancel")
-                                    font.pixelSize: 13
+                                    font.pixelSize: theme.fontPx(12)
                                     color: theme.foreground
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
@@ -353,7 +353,7 @@ ApplicationWindow {
                                 }
                                 contentItem: Label {
                                     text: qsTr("Connect")
-                                    font.pixelSize: 13
+                                    font.pixelSize: theme.fontPx(12)
                                     font.bold: true
                                     color: theme.accentForeground
                                     horizontalAlignment: Text.AlignHCenter
@@ -391,7 +391,7 @@ ApplicationWindow {
                                 text: session && session.state === "disconnected"
                                     ? qsTr("VNC session ended")
                                     : qsTr("Unable to connect via VNC")
-                                font.pixelSize: 14
+                                font.pixelSize: theme.fontPx(15)
                                 font.bold: true
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -432,7 +432,7 @@ ApplicationWindow {
                                     wrapMode: TextEdit.Wrap
                                     padding: 0
                                     background: null
-                                    font.pixelSize: 10
+                                    font.pixelSize: theme.fontPx(10)
                                     font.family: "monospace"
                                     color: vncWin.mutedColor
                                     text: session ? session.diagnosticLog : ""
@@ -457,7 +457,7 @@ ApplicationWindow {
                                 onClicked: vncWin.close()
                                 contentItem: Label {
                                     text: qsTr("Close")
-                                    font.pixelSize: 13
+                                    font.pixelSize: theme.fontPx(12)
                                     color: theme.foreground
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
@@ -480,7 +480,7 @@ ApplicationWindow {
                                 }
                                 contentItem: Label {
                                     text: qsTr("Reconnect")
-                                    font.pixelSize: 13
+                                    font.pixelSize: theme.fontPx(12)
                                     font.bold: true
                                     color: theme.accentForeground
                                     horizontalAlignment: Text.AlignHCenter

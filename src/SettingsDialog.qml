@@ -21,6 +21,7 @@ Dialog {
         radius: theme.radius
     }
 
+    property int activeTab: 0
     property string defaultProtocol: "ssh"
     property string sshCredMode: "inherit"
     property string rdpCredMode: "inherit"
@@ -29,160 +30,328 @@ Dialog {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
     readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.18 : 0.22)
-    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.65 : 0.62)
-    readonly property color cardBg: theme.colors.lighter_background || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.035 : 0.045)
-    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
+    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.65 : 0.60)
+    readonly property color sidebarBg: theme.colors.lighter_background || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.03 : 0.04)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.07)
+    readonly property color fieldBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.03 : 0.055)
     readonly property color warnColor: theme.colors.yellow || "#e5a00d"
 
-    component SectionCard: Rectangle {
-        id: card
-        property string sectionIcon: ""
-        property string sectionProtocol: ""
-        property string sectionTitle: ""
-        default property alias bodyData: cardCol.data
-        property alias headerRight: headerRightSlot.data
+    readonly property var credModeModel: [
+        { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
+        { text: qsTr("Custom override"), value: "custom" },
+        { text: qsTr("Prompt on connect"), value: "none" }
+    ]
 
-        Layout.fillWidth: true
-        implicitHeight: outerCol.implicitHeight + 24
-        radius: Math.min(8, theme.radius)
-        color: dlg.cardBg
-        border.width: 1
-        border.color: dlg.borderColor
+    readonly property var tabMeta: [
+        { key: "general", title: qsTr("General"), subtitle: qsTr("Default protocol and reachability probes"), icon: "settings", proto: "" },
+        { key: "rdp", title: "RDP", subtitle: qsTr("Default options for new Remote Desktop hosts"), icon: "", proto: "rdp" },
+        { key: "ssh", title: "SSH", subtitle: qsTr("Default port, credentials, and CLI flags for SSH hosts"), icon: "", proto: "ssh" },
+        { key: "vnc", title: "VNC", subtitle: qsTr("Default port and authentication for VNC hosts"), icon: "", proto: "vnc" },
+        { key: "web", title: "Web", subtitle: qsTr("Default TLS behavior for browser consoles"), icon: "", proto: "web" }
+    ]
 
-        ColumnLayout {
-            id: outerCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 12
-            spacing: 10
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                ProtocolBadge {
-                    visible: card.sectionProtocol !== ""
-                    protocol: card.sectionProtocol !== "" ? card.sectionProtocol : "ssh"
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                IconGlyph {
-                    visible: card.sectionProtocol === "" && card.sectionIcon !== ""
-                    name: card.sectionIcon
-                    size: 13
-                    color: theme.accent
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Label {
-                    text: card.sectionTitle
-                    font.pixelSize: 10
-                    font.bold: true
-                    font.letterSpacing: 1.0
-                    color: dlg.mutedColor
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { Layout.fillWidth: true }
-
-                RowLayout {
-                    id: headerRightSlot
-                    spacing: 6
-                    Layout.alignment: Qt.AlignVCenter
-                }
-            }
-
-            ColumnLayout {
-                id: cardCol
-                Layout.fillWidth: true
-                spacing: 10
-            }
+    function protoColor(proto) {
+        switch (proto) {
+        case "ssh": return theme.colors.green || theme.accent
+        case "rdp": return theme.colors.blue || theme.accent
+        case "vnc": return theme.colors.orange || theme.accent
+        case "web": return theme.colors.cyan || theme.accent
+        default: return theme.accent
         }
     }
 
-    component OptionTile: Rectangle {
-        id: tile
-        property string iconName: ""
-        property string labelText: ""
-        property bool checked: false
-        property bool warnWhenChecked: false
-        signal toggled()
+    // Scoped keyboard shortcuts while Settings is open.
+    Shortcut { sequence: "Ctrl+1"; enabled: dlg.opened; onActivated: dlg.activeTab = 0 }
+    Shortcut { sequence: "Ctrl+2"; enabled: dlg.opened; onActivated: dlg.activeTab = 1 }
+    Shortcut { sequence: "Ctrl+3"; enabled: dlg.opened; onActivated: dlg.activeTab = 2 }
+    Shortcut { sequence: "Ctrl+4"; enabled: dlg.opened; onActivated: dlg.activeTab = 3 }
+    Shortcut { sequence: "Ctrl+5"; enabled: dlg.opened; onActivated: dlg.activeTab = 4 }
+    Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened; onActivated: dlg.submit() }
 
-        readonly property color activeTint: warnWhenChecked ? dlg.warnColor : theme.accent
+    component CategoryButton: Rectangle {
+        id: cat
+        property int tabIndex: 0
+        property string labelText: ""
+        property string iconName: ""
+        property string protocol: ""
+        readonly property bool active: dlg.activeTab === tabIndex
+        readonly property color tint: protocol !== "" ? dlg.protoColor(protocol) : theme.accent
 
         Layout.fillWidth: true
-        implicitHeight: 38
+        implicitHeight: 36
         radius: Math.min(6, theme.radius)
-        color: checked
-            ? Qt.rgba(activeTint.r, activeTint.g, activeTint.b, 0.14)
-            : (tileMouse.containsMouse ? dlg.subtleBg : Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.55))
-        border.width: 1
-        border.color: checked
-            ? Qt.rgba(activeTint.r, activeTint.g, activeTint.b, 0.55)
-            : (tile.activeFocus ? theme.accent : dlg.borderColor)
+        color: active
+            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.20)
+            : (catMouse.containsMouse ? dlg.subtleBg : "transparent")
+        border.width: cat.activeFocus ? 1 : 0
+        border.color: theme.accent
 
         activeFocusOnTab: true
-        Accessible.role: Accessible.CheckBox
+        Accessible.role: Accessible.PageTab
         Accessible.name: labelText
-        Accessible.checked: checked
 
-        Keys.onSpacePressed: function(ev) { ev.accepted = true; toggled() }
-        Keys.onReturnPressed: function(ev) { ev.accepted = true; toggled() }
+        Keys.onSpacePressed: function(ev) { ev.accepted = true; dlg.activeTab = cat.tabIndex }
+        Keys.onReturnPressed: function(ev) { ev.accepted = true; dlg.activeTab = cat.tabIndex }
+
+        Rectangle {
+            visible: cat.active
+            width: 3
+            height: 16
+            radius: Math.min(2, theme.radius)
+            color: cat.tint
+            anchors.left: parent.left
+            anchors.leftMargin: 3
+            anchors.verticalCenter: parent.verticalCenter
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 10
+            anchors.leftMargin: 14
             anchors.rightMargin: 10
-            spacing: 8
+            spacing: 10
+
+            Rectangle {
+                visible: cat.protocol !== ""
+                implicitWidth: 8
+                implicitHeight: 8
+                radius: 4
+                color: cat.tint
+                opacity: cat.active ? 1.0 : 0.72
+                Layout.alignment: Qt.AlignVCenter
+            }
 
             IconGlyph {
-                name: tile.iconName
-                size: 13
-                color: tile.checked ? tile.activeTint : dlg.mutedColor
+                visible: cat.protocol === "" && cat.iconName !== ""
+                name: cat.iconName
+                size: 14
+                color: cat.active ? theme.accent : dlg.mutedColor
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Label {
                 Layout.fillWidth: true
-                text: tile.labelText
-                font.pixelSize: 12
-                font.bold: tile.checked
-                color: tile.checked ? theme.foreground : dlg.mutedColor
+                text: cat.labelText
+                font.pixelSize: theme.fontPx(12)
+                font.bold: cat.active
+                color: cat.active ? theme.foreground : dlg.mutedColor
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
-                Layout.alignment: Qt.AlignVCenter
             }
 
-            Rectangle {
-                implicitWidth: 16
-                implicitHeight: 16
-                radius: Math.min(4, theme.radius)
-                color: tile.checked ? tile.activeTint : "transparent"
-                border.width: 1
-                border.color: tile.checked ? tile.activeTint : dlg.borderColor
+            Label {
+                visible: catMouse.containsMouse || cat.active
+                text: "^" + (cat.tabIndex + 1)
+                font.family: theme.monoFont
+                font.pixelSize: theme.fontPx(10)
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, cat.active ? 0.55 : 0.35)
                 Layout.alignment: Qt.AlignVCenter
-
-                IconGlyph {
-                    anchors.centerIn: parent
-                    visible: tile.checked
-                    name: "check"
-                    size: 11
-                    color: tile.warnWhenChecked ? "#141416" : theme.accentForeground
-                }
             }
         }
 
         MouseArea {
-            id: tileMouse
+            id: catMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                tile.forceActiveFocus()
-                tile.toggled()
+                dlg.activeTab = cat.tabIndex
             }
         }
+    }
+
+    component SettingRow: ColumnLayout {
+        id: row
+        property string title: ""
+        property string description: ""
+        property bool showDivider: true
+        default property alias controlData: controlSlot.data
+
+        Layout.fillWidth: true
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 11
+            Layout.bottomMargin: 11
+            spacing: 16
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Layout.alignment: Qt.AlignVCenter
+
+                Label {
+                    Layout.fillWidth: true
+                    text: row.title
+                    font.pixelSize: theme.fontPx(12)
+                    font.weight: Font.Medium
+                    color: theme.foreground
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: row.description !== ""
+                    text: row.description
+                    font.pixelSize: theme.fontPx(11)
+                    color: dlg.mutedColor
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            RowLayout {
+                id: controlSlot
+                spacing: 6
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+
+        Rectangle {
+            visible: row.showDivider
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: dlg.dividerColor
+        }
+    }
+
+    component ToggleSwitch: Item {
+        id: sw
+        property bool checked: false
+        property bool warnWhenChecked: false
+        property string accessibleLabel: ""
+        signal toggled()
+
+        readonly property color activeTint: warnWhenChecked ? dlg.warnColor : theme.accent
+
+        implicitWidth: 40
+        implicitHeight: 22
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: accessibleLabel
+        Accessible.checked: checked
+
+        Keys.onSpacePressed: function(ev) { ev.accepted = true; toggled() }
+        Keys.onReturnPressed: function(ev) { ev.accepted = true; toggled() }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Math.min(11, theme.radius > 0 ? 11 : 0)
+            color: sw.checked
+                ? sw.activeTint
+                : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.16 : 0.22)
+            border.width: sw.activeFocus ? 1.5 : 0
+            border.color: theme.foreground
+
+            Behavior on color { ColorAnimation { duration: 120 } }
+
+            Rectangle {
+                width: 16
+                height: 16
+                radius: Math.min(8, theme.radius > 0 ? 8 : 0)
+                y: 3
+                x: {
+                    const pad = 3
+                    const targetLeft = sw.checked ? (sw.width - width - pad) : pad
+                    return dlg.rightToLeft ? (sw.width - width - targetLeft) : targetLeft
+                }
+                color: sw.checked
+                    ? (sw.warnWhenChecked ? "#141416" : theme.accentForeground)
+                    : (theme.light ? "#ffffff" : theme.foreground)
+
+                Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                sw.forceActiveFocus()
+                sw.toggled()
+            }
+        }
+    }
+
+    component InlineInput: Rectangle {
+        id: box
+        property alias text: input.text
+        property string placeholder: ""
+        property string suffix: ""
+        property bool digitsOnly: false
+        property bool mono: true
+        property string accessibleLabel: ""
+        property int fieldWidth: 108
+        signal accepted()
+
+        Layout.preferredWidth: fieldWidth
+        implicitHeight: 34
+        radius: Math.min(6, theme.radius)
+        color: dlg.fieldBg
+        border.width: input.activeFocus ? 1.5 : 1
+        border.color: input.activeFocus ? theme.accent : dlg.borderColor
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 6
+            LayoutMirroring.enabled: false
+
+            TextInput {
+                id: input
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                color: theme.foreground
+                selectionColor: theme.colors.selection || theme.accent
+                selectedTextColor: theme.foreground
+                font.family: box.mono ? theme.monoFont : dlg.font.family
+                font.pixelSize: theme.fontPx(12)
+                horizontalAlignment: box.digitsOnly ? Text.AlignRight : Text.AlignLeft
+                selectByMouse: true
+                clip: true
+                inputMethodHints: box.digitsOnly ? Qt.ImhDigitsOnly : Qt.ImhNone
+                validator: box.digitsOnly ? digitsValidator : null
+                Accessible.name: box.accessibleLabel
+                onAccepted: box.accepted()
+
+                IntValidator {
+                    id: digitsValidator
+                    bottom: 0
+                    top: 99999
+                }
+
+                Text {
+                    anchors.fill: parent
+                    visible: input.text === "" && box.placeholder !== ""
+                    text: box.placeholder
+                    color: dlg.mutedColor
+                    font: input.font
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: input.horizontalAlignment
+                    elide: Text.ElideRight
+                }
+            }
+
+            Label {
+                visible: box.suffix !== ""
+                text: box.suffix
+                font.family: theme.monoFont
+                font.pixelSize: theme.fontPx(11)
+                color: dlg.mutedColor
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+    }
+
+    component CredModeCombo: ComboBox {
+        Layout.preferredWidth: 256
+        Layout.preferredHeight: 34
+        font.pixelSize: theme.fontPx(12)
+        Material.roundedScale: theme.radius
+        textRole: "text"
+        valueRole: "value"
+        model: dlg.credModeModel
     }
 
     function syncFromDefaults() {
@@ -215,8 +384,14 @@ Dialog {
         open()
     }
 
+    function openSettingsTab(tabIndex) {
+        if (tabIndex !== undefined && tabIndex >= 0 && tabIndex < tabMeta.length)
+            activeTab = tabIndex
+        openSettings()
+    }
+
     function parseBoundedInt(text, minVal, maxVal, fallback) {
-        const parsed = parseInt(text.trim(), 10)
+        const parsed = parseInt(String(text).trim(), 10)
         if (isNaN(parsed))
             return fallback
         return Math.max(minVal, Math.min(maxVal, parsed))
@@ -255,36 +430,36 @@ Dialog {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
-                Layout.rightMargin: 16
-                Layout.topMargin: 16
-                Layout.bottomMargin: 14
+                Layout.rightMargin: 14
+                Layout.topMargin: 14
+                Layout.bottomMargin: 12
                 spacing: 12
 
                 Rectangle {
-                    implicitWidth: 32
-                    implicitHeight: 32
+                    implicitWidth: 30
+                    implicitHeight: 30
                     radius: Math.min(6, theme.radius)
-                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
                     border.width: 1
-                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
+                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
                     Layout.alignment: Qt.AlignVCenter
 
                     IconGlyph {
                         anchors.centerIn: parent
                         name: "settings"
-                        size: 15
+                        size: 14
                         color: theme.accent
                     }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 2
+                    spacing: 1
 
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Settings")
-                        font.pixelSize: 16
+                        font.pixelSize: theme.fontPx(15)
                         font.bold: true
                         elide: Text.ElideRight
                     }
@@ -301,8 +476,8 @@ Dialog {
                 Button {
                     id: headerCloseBtn
                     flat: true
-                    implicitWidth: 32
-                    implicitHeight: 32
+                    implicitWidth: 30
+                    implicitHeight: 30
                     topInset: 0
                     bottomInset: 0
                     padding: 0
@@ -333,308 +508,405 @@ Dialog {
         }
     }
 
-    contentItem: Flickable {
-        id: settingsFlick
-        readonly property bool overflowed: contentHeight > height + 1
-        readonly property real maxViewport: Overlay.overlay ? Math.max(120, Overlay.overlay.height - 210) : 500
-        implicitWidth: 600
-        implicitHeight: Math.min(maxViewport, contentHeight)
-        contentHeight: settingsCol.implicitHeight + 24
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
+    contentItem: Item {
+        id: bodyContainer
+        implicitWidth: Overlay.overlay ? Math.min(700, Math.max(540, Overlay.overlay.width - 48)) : 680
+        implicitHeight: {
+            const cap = Overlay.overlay ? Math.max(240, Overlay.overlay.height - 200) : 420
+            return Math.min(cap, 412)
+        }
         LayoutMirroring.enabled: dlg.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        ColumnLayout {
-            id: settingsCol
-            x: 18
-            y: 12
-            width: settingsFlick.width - 36 - (settingsFlick.overflowed ? 12 : 0)
-            spacing: 12
+        RowLayout {
+            id: bodyRow
+            anchors.fill: parent
+            spacing: 0
 
-            // Section 1: General & Probe behavior.
-            SectionCard {
-                sectionIcon: "activity"
-                sectionTitle: qsTr("GENERAL")
+        // Left category sidebar.
+        Rectangle {
+            Layout.preferredWidth: 168
+            Layout.fillHeight: true
+            color: dlg.sidebarBg
 
-                headerRight: Row {
-                    spacing: 4
-                    Repeater {
-                        model: [
-                            { text: "SSH", value: "ssh" },
-                            { text: "RDP", value: "rdp" },
-                            { text: "VNC", value: "vnc" },
-                            { text: "Web", value: "web" }
-                        ]
-                        delegate: Rectangle {
-                            id: defProtoPill
-                            required property var modelData
-                            readonly property bool active: dlg.defaultProtocol === modelData.value
-                            readonly property color protoColor: {
-                                switch (modelData.value) {
-                                case "ssh": return theme.colors.green || theme.accent
-                                case "rdp": return theme.colors.blue || theme.accent
-                                case "vnc": return theme.colors.magenta || theme.accent
-                                default: return theme.colors.cyan || theme.accent
-                                }
-                            }
-                            implicitWidth: defPillLbl.implicitWidth + 16
-                            implicitHeight: 24
-                            radius: Math.min(4, theme.radius)
-                            color: active
-                                ? Qt.rgba(protoColor.r, protoColor.g, protoColor.b, 0.20)
-                                : (defPillMouse.containsMouse ? dlg.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: active
-                                ? Qt.rgba(protoColor.r, protoColor.g, protoColor.b, 0.65)
-                                : dlg.borderColor
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 4
 
-                            Label {
-                                id: defPillLbl
-                                anchors.centerIn: parent
-                                text: defProtoPill.modelData.text
-                                font.pixelSize: 10
-                                font.bold: true
-                                color: defProtoPill.active ? defProtoPill.protoColor : dlg.mutedColor
-                            }
-                            MouseArea {
-                                id: defPillMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: dlg.defaultProtocol = defProtoPill.modelData.value
-                            }
+                CategoryButton { tabIndex: 0; labelText: qsTr("General"); iconName: "settings" }
+                CategoryButton { tabIndex: 1; labelText: "RDP"; protocol: "rdp" }
+                CategoryButton { tabIndex: 2; labelText: "SSH"; protocol: "ssh" }
+                CategoryButton { tabIndex: 3; labelText: "VNC"; protocol: "vnc" }
+                CategoryButton { tabIndex: 4; labelText: "Web"; protocol: "web" }
+
+                Item { Layout.fillHeight: true }
+
+                Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 6
+                    Layout.bottomMargin: 2
+                    text: "Ctrl+1–5 · Ctrl+S"
+                    font.family: theme.monoFont
+                    font.pixelSize: theme.fontPx(10)
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.45)
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+            color: dlg.dividerColor
+        }
+
+        // Right detail pane.
+        Flickable {
+            id: detailFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: detailCol.implicitHeight + 28
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ColumnLayout {
+                id: detailCol
+                x: 22
+                y: 16
+                width: detailFlick.width - 44 - (detailFlick.contentHeight > detailFlick.height + 1 ? 10 : 0)
+                spacing: 0
+
+                // Active section heading.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 6
+                    spacing: 10
+
+                    ProtocolBadge {
+                        visible: dlg.tabMeta[dlg.activeTab].proto !== ""
+                        protocol: dlg.tabMeta[dlg.activeTab].proto !== "" ? dlg.tabMeta[dlg.activeTab].proto : "ssh"
+                        compact: true
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    IconGlyph {
+                        visible: dlg.tabMeta[dlg.activeTab].proto === ""
+                        name: dlg.tabMeta[dlg.activeTab].icon
+                        size: 15
+                        color: theme.accent
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: dlg.tabMeta[dlg.activeTab].title
+                            font.pixelSize: theme.fontPx(15)
+                            font.bold: true
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: dlg.tabMeta[dlg.activeTab].subtitle
+                            font.pixelSize: theme.fontPx(11)
+                            color: dlg.mutedColor
+                            elide: Text.ElideRight
                         }
                     }
                 }
 
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    spacing: 10
+                    Layout.topMargin: 6
+                    implicitHeight: 1
+                    color: dlg.dividerColor
+                }
 
-                    OptionTile {
-                        id: precheckTile
-                        iconName: "activity"
-                        labelText: qsTr("Pre-check reachability before launch")
-                        onToggled: checked = !checked
+                // Tab 0: General
+                ColumnLayout {
+                    visible: dlg.activeTab === 0
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    SettingRow {
+                        title: qsTr("Default protocol")
+                        description: qsTr("Pre-selected when adding a new host")
+
+                        Row {
+                            spacing: 4
+                            Repeater {
+                                model: [
+                                    { text: "SSH", value: "ssh" },
+                                    { text: "RDP", value: "rdp" },
+                                    { text: "VNC", value: "vnc" },
+                                    { text: "Web", value: "web" }
+                                ]
+                                delegate: Rectangle {
+                                    id: defProtoPill
+                                    required property var modelData
+                                    readonly property bool active: dlg.defaultProtocol === modelData.value
+                                    readonly property color tint: dlg.protoColor(modelData.value)
+                                    implicitWidth: defPillLbl.implicitWidth + 16
+                                    implicitHeight: 28
+                                    radius: Math.min(5, theme.radius)
+                                    color: active
+                                        ? Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.16 : 0.22)
+                                        : (defPillMouse.containsMouse ? dlg.subtleBg : "transparent")
+                                    border.width: 1
+                                    border.color: active
+                                        ? Qt.rgba(tint.r, tint.g, tint.b, 0.65)
+                                        : dlg.borderColor
+
+                                    Label {
+                                        id: defPillLbl
+                                        anchors.centerIn: parent
+                                        text: defProtoPill.modelData.text
+                                        font.family: theme.monoFont
+                                        font.pixelSize: theme.fontPx(10)
+                                        font.bold: true
+                                        color: defProtoPill.active ? defProtoPill.tint : dlg.mutedColor
+                                    }
+
+                                    MouseArea {
+                                        id: defPillMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: dlg.defaultProtocol = defProtoPill.modelData.value
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    TextField {
-                        id: timeoutField
-                        Layout.preferredWidth: 158
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("Timeout (ms)")
-                        inputMethodHints: Qt.ImhDigitsOnly
-                        Accessible.name: qsTr("Timeout (ms)")
-                        onAccepted: dlg.submit()
+                    SettingRow {
+                        title: qsTr("Pre-check reachability before launch")
+                        description: qsTr("Warn before connecting if the TCP port does not respond")
+
+                        ToggleSwitch {
+                            id: precheckTile
+                            accessibleLabel: qsTr("Pre-check reachability before launch")
+                            onToggled: checked = !checked
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Probe timeout")
+                        description: qsTr("Wait time per host check (200–15000 ms)")
+                        showDivider: false
+
+                        InlineInput {
+                            id: timeoutField
+                            fieldWidth: 108
+                            digitsOnly: true
+                            suffix: "ms"
+                            accessibleLabel: qsTr("Probe timeout")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+                }
+
+                // Tab 1: RDP
+                ColumnLayout {
+                    visible: dlg.activeTab === 1
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    SettingRow {
+                        title: qsTr("Default port")
+
+                        InlineInput {
+                            id: rdpPortField
+                            objectName: "settingsRdpPortField"
+                            fieldWidth: 96
+                            digitsOnly: true
+                            accessibleLabel: qsTr("Default port")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Credential mode")
+
+                        CredModeCombo {
+                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.rdpCredMode))
+                            onActivated: dlg.rdpCredMode = currentValue
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Fullscreen")
+                        description: qsTr("Open sessions maximized without toolbar")
+
+                        ToggleSwitch {
+                            id: rdpFullscreenTile
+                            objectName: "settingsRdpFullscreenTile"
+                            accessibleLabel: qsTr("Fullscreen")
+                            onToggled: checked = !checked
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Dynamic resolution")
+                        description: qsTr("Resize the remote desktop when the window changes")
+
+                        ToggleSwitch {
+                            id: rdpDynamicResTile
+                            objectName: "settingsRdpDynamicResTile"
+                            accessibleLabel: qsTr("Dynamic resolution")
+                            onToggled: checked = !checked
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Audio")
+                        description: qsTr("Forward remote sound output to this machine")
+
+                        ToggleSwitch {
+                            id: rdpAudioTile
+                            objectName: "settingsRdpAudioTile"
+                            accessibleLabel: qsTr("Audio")
+                            onToggled: checked = !checked
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Ignore certificate errors")
+                        description: qsTr("Bypass TLS certificate verification by default")
+                        showDivider: false
+
+                        ToggleSwitch {
+                            id: rdpIgnoreCertTile
+                            objectName: "settingsRdpIgnoreCertTile"
+                            warnWhenChecked: true
+                            accessibleLabel: qsTr("Ignore certificate errors")
+                            onToggled: checked = !checked
+                        }
+                    }
+                }
+
+                // Tab 2: SSH
+                ColumnLayout {
+                    visible: dlg.activeTab === 2
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    SettingRow {
+                        title: qsTr("Default port")
+
+                        InlineInput {
+                            id: sshPortField
+                            fieldWidth: 96
+                            digitsOnly: true
+                            accessibleLabel: qsTr("Default port")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Credential mode")
+
+                        CredModeCombo {
+                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.sshCredMode))
+                            onActivated: dlg.sshCredMode = currentValue
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Extra SSH arguments")
+                        description: qsTr("Appended to launched ssh commands")
+                        showDivider: false
+
+                        InlineInput {
+                            id: sshExtraArgsField
+                            fieldWidth: 210
+                            digitsOnly: false
+                            placeholder: qsTr("e.g. -J bastion")
+                            accessibleLabel: qsTr("Extra SSH arguments")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+                }
+
+                // Tab 3: VNC
+                ColumnLayout {
+                    visible: dlg.activeTab === 3
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    SettingRow {
+                        title: qsTr("Default port")
+
+                        InlineInput {
+                            id: vncPortField
+                            fieldWidth: 96
+                            digitsOnly: true
+                            accessibleLabel: qsTr("Default port")
+                            onAccepted: dlg.submit()
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Credential mode")
+
+                        CredModeCombo {
+                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.vncCredMode))
+                            onActivated: dlg.vncCredMode = currentValue
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Ignore certificate errors")
+                        description: qsTr("Bypass TLS certificate verification by default")
+                        showDivider: false
+
+                        ToggleSwitch {
+                            id: vncIgnoreCertTile
+                            warnWhenChecked: true
+                            accessibleLabel: qsTr("Ignore certificate errors")
+                            onToggled: checked = !checked
+                        }
+                    }
+                }
+
+                // Tab 4: Web
+                ColumnLayout {
+                    visible: dlg.activeTab === 4
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    SettingRow {
+                        title: qsTr("Use HTTPS")
+                        description: qsTr("Default new web consoles to https://")
+
+                        ToggleSwitch {
+                            id: webUseTlsTile
+                            accessibleLabel: qsTr("Use HTTPS")
+                            onToggled: checked = !checked
+                        }
+                    }
+
+                    SettingRow {
+                        title: qsTr("Ignore certificate errors")
+                        description: qsTr("Launch in an isolated profile accepting self-signed certs")
+                        showDivider: false
+
+                        ToggleSwitch {
+                            id: webIgnoreCertTile
+                            warnWhenChecked: true
+                            accessibleLabel: qsTr("Ignore certificate errors")
+                            onToggled: checked = !checked
+                        }
                     }
                 }
             }
-
-            // Section 2: Standard RDP connection defaults.
-            SectionCard {
-                sectionProtocol: "rdp"
-                sectionTitle: qsTr("RDP DEFAULTS")
-
-                headerRight: ComboBox {
-                    id: rdpCredCombo
-                    Layout.preferredWidth: 220
-                    Layout.preferredHeight: 32
-                    font.pixelSize: 12
-                    Material.roundedScale: theme.radius
-                    textRole: "text"
-                    valueRole: "value"
-                    currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.rdpCredMode))
-                    model: [
-                        { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
-                        { text: qsTr("Custom override"), value: "custom" },
-                        { text: qsTr("Prompt on connect"), value: "none" }
-                    ]
-                    onActivated: dlg.rdpCredMode = currentValue
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    IconGlyph { name: "server"; size: 13; color: dlg.mutedColor; Layout.alignment: Qt.AlignVCenter }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Default port")
-                        font.pixelSize: 12
-                        color: dlg.mutedColor
-                    }
-                    TextField {
-                        id: rdpPortField
-                        objectName: "settingsRdpPortField"
-                        Layout.preferredWidth: 100
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("Port")
-                        inputMethodHints: Qt.ImhDigitsOnly
-                        onAccepted: dlg.submit()
-                    }
-                }
-
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 8
-                    rowSpacing: 8
-
-                    OptionTile {
-                        id: rdpFullscreenTile
-                        objectName: "settingsRdpFullscreenTile"
-                        iconName: "layers"
-                        labelText: qsTr("Fullscreen")
-                        onToggled: checked = !checked
-                    }
-
-                    OptionTile {
-                        id: rdpDynamicResTile
-                        objectName: "settingsRdpDynamicResTile"
-                        iconName: "refresh"
-                        labelText: qsTr("Dynamic resolution")
-                        onToggled: checked = !checked
-                    }
-
-                    OptionTile {
-                        id: rdpAudioTile
-                        objectName: "settingsRdpAudioTile"
-                        iconName: "activity"
-                        labelText: qsTr("Audio")
-                        onToggled: checked = !checked
-                    }
-
-                    OptionTile {
-                        id: rdpIgnoreCertTile
-                        objectName: "settingsRdpIgnoreCertTile"
-                        iconName: "alert"
-                        labelText: qsTr("Ignore certificate errors")
-                        warnWhenChecked: true
-                        onToggled: checked = !checked
-                    }
-                }
-            }
-
-            // Section 3: Standard SSH connection defaults.
-            SectionCard {
-                sectionProtocol: "ssh"
-                sectionTitle: qsTr("SSH DEFAULTS")
-
-                headerRight: ComboBox {
-                    Layout.preferredWidth: 220
-                    Layout.preferredHeight: 32
-                    font.pixelSize: 12
-                    Material.roundedScale: theme.radius
-                    textRole: "text"
-                    valueRole: "value"
-                    currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.sshCredMode))
-                    model: [
-                        { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
-                        { text: qsTr("Custom override"), value: "custom" },
-                        { text: qsTr("Prompt on connect"), value: "none" }
-                    ]
-                    onActivated: dlg.sshCredMode = currentValue
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    TextField {
-                        id: sshExtraArgsField
-                        Layout.fillWidth: true
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("Extra SSH args (e.g. -J bastion)")
-                        onAccepted: dlg.submit()
-                    }
-
-                    TextField {
-                        id: sshPortField
-                        Layout.preferredWidth: 100
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("Port")
-                        inputMethodHints: Qt.ImhDigitsOnly
-                        onAccepted: dlg.submit()
-                    }
-                }
-            }
-
-            // Section 4: Standard VNC & Web defaults.
-            SectionCard {
-                sectionProtocol: "vnc"
-                sectionTitle: qsTr("VNC & WEB DEFAULTS")
-
-                headerRight: ComboBox {
-                    Layout.preferredWidth: 220
-                    Layout.preferredHeight: 32
-                    font.pixelSize: 12
-                    Material.roundedScale: theme.radius
-                    textRole: "text"
-                    valueRole: "value"
-                    currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.vncCredMode))
-                    model: [
-                        { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
-                        { text: qsTr("Custom override"), value: "custom" },
-                        { text: qsTr("Prompt on connect"), value: "none" }
-                    ]
-                    onActivated: dlg.vncCredMode = currentValue
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    IconGlyph { name: "server"; size: 13; color: dlg.mutedColor; Layout.alignment: Qt.AlignVCenter }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("VNC default port")
-                        font.pixelSize: 12
-                        color: dlg.mutedColor
-                    }
-                    TextField {
-                        id: vncPortField
-                        Layout.preferredWidth: 100
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("Port")
-                        inputMethodHints: Qt.ImhDigitsOnly
-                        onAccepted: dlg.submit()
-                    }
-                }
-
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 8
-                    rowSpacing: 8
-
-                    OptionTile {
-                        id: vncIgnoreCertTile
-                        iconName: "alert"
-                        labelText: qsTr("Ignore certificate errors")
-                        warnWhenChecked: true
-                        onToggled: checked = !checked
-                    }
-
-                    OptionTile {
-                        id: webUseTlsTile
-                        iconName: "lock"
-                        labelText: qsTr("Use HTTPS")
-                        onToggled: checked = !checked
-                    }
-
-                    OptionTile {
-                        id: webIgnoreCertTile
-                        Layout.columnSpan: 2
-                        iconName: "alert"
-                        labelText: qsTr("Web: Ignore certificate errors")
-                        warnWhenChecked: true
-                        onToggled: checked = !checked
-                    }
-                }
-            }
+        }
         }
     }
 
@@ -653,10 +925,10 @@ Dialog {
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 20
+                Layout.leftMargin: 16
                 Layout.rightMargin: 20
-                Layout.topMargin: 12
-                Layout.bottomMargin: 14
+                Layout.topMargin: 11
+                Layout.bottomMargin: 12
                 spacing: 8
 
                 Button {
@@ -664,12 +936,12 @@ Dialog {
                     objectName: "settingsResetButton"
                     text: qsTr("Reset defaults")
                     flat: true
-                    implicitHeight: 36
+                    implicitHeight: 34
                     topInset: 0
                     bottomInset: 0
                     verticalPadding: 0
-                    leftPadding: 12
-                    rightPadding: 12
+                    leftPadding: 10
+                    rightPadding: 10
                     Material.roundedScale: theme.radius
                     onClicked: {
                         backend.resetConnectionDefaults()
@@ -680,7 +952,7 @@ Dialog {
                         IconGlyph { name: "refresh"; size: 12; color: dlg.mutedColor; Layout.alignment: Qt.AlignVCenter }
                         Label {
                             text: resetBtn.text
-                            font.pixelSize: 12
+                            font.pixelSize: theme.fontPx(12)
                             color: dlg.mutedColor
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -693,17 +965,17 @@ Dialog {
                     id: cancelBtn
                     text: qsTr("Cancel")
                     flat: true
-                    implicitHeight: 36
+                    implicitHeight: 34
                     topInset: 0
                     bottomInset: 0
                     verticalPadding: 0
-                    leftPadding: 16
-                    rightPadding: 16
+                    leftPadding: 14
+                    rightPadding: 14
                     Material.roundedScale: theme.radius
                     onClicked: dlg.close()
                     contentItem: Label {
                         text: cancelBtn.text
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontPx(12)
                         color: theme.foreground
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -714,12 +986,12 @@ Dialog {
                     id: saveBtn
                     objectName: "settingsSaveButton"
                     text: qsTr("Save")
-                    implicitHeight: 36
+                    implicitHeight: 34
                     topInset: 0
                     bottomInset: 0
                     verticalPadding: 0
-                    leftPadding: 18
-                    rightPadding: 18
+                    leftPadding: 16
+                    rightPadding: 16
                     Material.roundedScale: theme.radius
                     onClicked: dlg.submit()
                     background: Rectangle {
@@ -732,7 +1004,7 @@ Dialog {
                         IconGlyph { name: "check"; size: 13; color: theme.accentForeground; Layout.alignment: Qt.AlignVCenter }
                         Label {
                             text: saveBtn.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter

@@ -88,7 +88,7 @@ Rectangle {
             id: titleLabel
             objectName: bar.protocol + "ViewerTitle"
             text: bar.hostName
-            font.pixelSize: theme.fontPx(13)
+            font.pixelSize: theme.fontPx(12)
             font.bold: true
             elide: Text.ElideRight
             Layout.fillWidth: true

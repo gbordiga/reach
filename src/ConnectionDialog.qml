@@ -89,7 +89,7 @@ Dialog {
 
                 Label {
                     text: card.sectionTitle
-                    font.pixelSize: 10
+                    font.pixelSize: theme.fontPx(10)
                     font.bold: true
                     font.letterSpacing: 1.0
                     color: dlg.mutedColor
@@ -158,7 +158,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 text: tile.labelText
-                font.pixelSize: 12
+                font.pixelSize: theme.fontPx(12)
                 font.bold: tile.checked
                 color: tile.checked ? theme.foreground : dlg.mutedColor
                 elide: Text.ElideRight
@@ -425,7 +425,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         text: dlg.editing ? qsTr("Edit host") : qsTr("New host")
-                        font.pixelSize: 16
+                        font.pixelSize: theme.fontPx(15)
                         font.bold: true
                         elide: Text.ElideRight
                     }
@@ -576,7 +576,7 @@ Dialog {
                                 id: pillLbl
                                 anchors.centerIn: parent
                                 text: protoPill.modelData.text
-                                font.pixelSize: 10
+                                font.pixelSize: theme.fontPx(10)
                                 font.bold: true
                                 color: protoPill.active ? protoPill.protoColor : dlg.mutedColor
                             }
@@ -730,7 +730,7 @@ Dialog {
                         }
                         contentItem: Label {
                             text: addFolderBtn.text
-                            font.pixelSize: 12
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter
@@ -751,7 +751,7 @@ Dialog {
                     id: credModeBox
                     Layout.preferredWidth: 230
                     Layout.preferredHeight: 32
-                    font.pixelSize: 12
+                    font.pixelSize: theme.fontPx(12)
                     Material.roundedScale: theme.radius
                     textRole: "text"
                     valueRole: "value"
@@ -783,7 +783,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        font.pixelSize: 11
+                        font.pixelSize: theme.fontPx(11)
                         color: dlg.mutedColor
                         text: qsTr("Resolves from parent folder or workspace default")
                     }
@@ -816,7 +816,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        font.pixelSize: 11
+                        font.pixelSize: theme.fontPx(11)
                         color: dlg.warnColor
                         text: qsTr("No credentials in this workspace yet. Add one in the Credentials view.")
                     }
@@ -1076,7 +1076,7 @@ Dialog {
                     onClicked: dlg.close()
                     contentItem: Label {
                         text: connCancelBtn.text
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontPx(12)
                         color: theme.foreground
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -1110,7 +1110,7 @@ Dialog {
                         }
                         Label {
                             text: saveBtn.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter

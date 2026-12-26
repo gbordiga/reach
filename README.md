@@ -29,25 +29,33 @@ Uplink organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hy
 
 | Keys | Action |
 | --- | --- |
-| `Return` / `Space` | Connect to selected host |
-| `↑` / `↓` or `J` / `K` | Move selection |
+| **Navigation** | |
+| `↑` / `↓` / `J` / `K` | Move selection |
+| `/` / `Ctrl+F` | Search current view |
 | `V` | Switch between **Hosts** and **Credentials** views |
-| `/` or `Ctrl+F` | Focus search |
-| `N` or `Ctrl+N` | New host or credential |
-| `E` or `Ctrl+E` | Edit selected item |
-| `I` or `Ctrl+I` | Open Import chooser (JSON, OpenSSH config, optional `.rtsz`) |
-| `Ctrl+Shift+E` | Open Export chooser (JSON or OpenSSH config) |
+| `1` – `5` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`) |
+| `Esc` | Close popup/dialog or clear search |
+| **Actions** | |
+| `Return` / `Space` | Connect to selected host |
+| `N` / `Ctrl+N` | New host or credential |
+| `E` / `Ctrl+E` | Edit selected item |
 | `P` / `Shift+P` | Check selected / visible hosts |
 | `F` | Toggle favorite |
 | `C` | Copy target URL or `ssh` command |
 | `D` | Duplicate selected item |
 | `Delete` | Delete selected item (with usage warning for credentials) |
-| `1` – `5` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
-| `Ctrl+,` | Open settings (standard connection defaults) |
-| `?` or `F1` | Show or hide keyboard shortcuts |
-| `Escape` | Close popup/dialog or clear search |
-| `Q` or `Ctrl+Q` | Quit |
+| **App & window** | |
+| `I` / `Ctrl+I` | Open Import chooser (JSON, OpenSSH config, optional `.rtsz`) |
+| `Ctrl+Shift+E` | Open Export chooser (JSON or OpenSSH config) |
+| `Ctrl+,` | Open or close Settings (standard connection defaults) |
+| `?` / `F1` / `Ctrl+?` | Show or hide keyboard shortcuts |
+| `Q` / `Ctrl+Q` / `Ctrl+W` | Quit |
+| **Settings & viewers** | |
+| `Ctrl+1` – `5` | Switch Settings category (`General`, `RDP`, `SSH`, `VNC`, `Web`) |
+| `Ctrl+S` | Save Settings |
+| `F11` | Toggle RDP / VNC viewer fullscreen |
+| `Ctrl+Shift+W` | Close RDP / VNC viewer (keeps `Ctrl+W` for remote sessions) |
 
 Single-key shortcuts pause automatically while typing in any search field or dialog.
 

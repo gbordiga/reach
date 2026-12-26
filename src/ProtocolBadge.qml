@@ -44,7 +44,7 @@ Rectangle {
         anchors.centerIn: parent
         text: badge.label
         font.family: theme.monoFont
-        font.pixelSize: theme.fontPx(badge.compact ? 9 : 10)
+        font.pixelSize: theme.fontPx(10)
         font.bold: true
         font.letterSpacing: 0.6
         color: badge.tint

@@ -118,7 +118,7 @@ Dialog {
                 Label {
                     Layout.fillWidth: true
                     text: dlg.selectedParent
-                    font.pixelSize: 12
+                    font.pixelSize: theme.fontPx(12)
                     color: dlg.mutedColor
                     elide: Text.ElideRight
                 }
@@ -139,7 +139,7 @@ Dialog {
 
                 Label {
                     text: qsTr("Parent folder")
-                    font.pixelSize: 11
+                    font.pixelSize: theme.fontPx(11)
                     color: dlg.mutedColor
                 }
 
@@ -160,7 +160,7 @@ Dialog {
 
                 Label {
                     text: qsTr("Default credential (optional)")
-                    font.pixelSize: 11
+                    font.pixelSize: theme.fontPx(11)
                     color: dlg.mutedColor
                 }
 
@@ -210,7 +210,7 @@ Dialog {
                 onClicked: dlg.close()
                 contentItem: Label {
                     text: grpCancelBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -236,7 +236,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: grpSaveBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter

@@ -140,7 +140,7 @@ Dialog {
                 Layout.fillWidth: true
                 visible: dlg.targetName !== ""
                 text: dlg.targetName
-                font.pixelSize: 12
+                font.pixelSize: theme.fontPx(12)
                 color: dlg.mutedColor
                 elide: Text.ElideRight
             }
@@ -189,7 +189,7 @@ Dialog {
                             Label {
                                 Layout.fillWidth: true
                                 text: modelData.label
-                                font.pixelSize: 12
+                                font.pixelSize: theme.fontPx(12)
                                 font.bold: chosen
                                 elide: Text.ElideRight
                             }
@@ -254,7 +254,7 @@ Dialog {
                     }
                     contentItem: Label {
                         text: addInlineBtn.text
-                        font.pixelSize: 12
+                        font.pixelSize: theme.fontPx(12)
                         font.bold: true
                         color: theme.accentForeground
                         horizontalAlignment: Text.AlignHCenter
@@ -292,7 +292,7 @@ Dialog {
                 contentItem: RowLayout {
                     spacing: 6
                     IconGlyph { name: "folder-plus"; size: 13; color: theme.accent }
-                    Label { text: qsTr("New folder"); font.pixelSize: 12; color: theme.foreground }
+                    Label { text: qsTr("New folder"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
                 }
             }
 
@@ -312,7 +312,7 @@ Dialog {
                 onClicked: dlg.close()
                 contentItem: Label {
                     text: fpCancelBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -338,7 +338,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: fpApplyBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter

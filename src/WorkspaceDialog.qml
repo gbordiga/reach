@@ -107,7 +107,7 @@ Dialog {
 
                 Label {
                     text: qsTr("Color tag")
-                    font.pixelSize: 11
+                    font.pixelSize: theme.fontPx(11)
                     color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
                 }
 
@@ -197,7 +197,7 @@ Dialog {
                 onClicked: dlg.close()
                 contentItem: Label {
                     text: wsCancelBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -221,7 +221,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: saveWsBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter

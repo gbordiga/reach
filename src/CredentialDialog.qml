@@ -93,7 +93,7 @@ Dialog {
 
                 Label {
                     text: card.sectionTitle
-                    font.pixelSize: 10
+                    font.pixelSize: theme.fontPx(10)
                     font.bold: true
                     font.letterSpacing: 1.0
                     color: dlg.mutedColor
@@ -213,7 +213,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         text: dlg.editing ? qsTr("Edit credential") : qsTr("New credential")
-                        font.pixelSize: 16
+                        font.pixelSize: theme.fontPx(15)
                         font.bold: true
                         elide: Text.ElideRight
                     }
@@ -317,7 +317,7 @@ Dialog {
                                 id: kindLbl
                                 anchors.centerIn: parent
                                 text: kindPill.modelData.text
-                                font.pixelSize: 10
+                                font.pixelSize: theme.fontPx(10)
                                 font.bold: true
                                 color: kindPill.active ? theme.accent : dlg.mutedColor
                             }
@@ -471,7 +471,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        font.pixelSize: 11
+                        font.pixelSize: theme.fontPx(11)
                         color: dlg.mutedColor
                         text: qsTr("Secrets are never written to the workspace JSON file. They live in your OS keyring via secret-tool.")
                     }
@@ -544,7 +544,7 @@ Dialog {
                     onClicked: dlg.close()
                     contentItem: Label {
                         text: credCancelBtn.text
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontPx(12)
                         color: theme.foreground
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -578,7 +578,7 @@ Dialog {
                         }
                         Label {
                             text: saveCredBtn.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter

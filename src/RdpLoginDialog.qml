@@ -120,7 +120,7 @@ Dialog {
                         Label {
                             Layout.fillWidth: true
                             text: dlg.hostName
-                            font.pixelSize: theme.fontPx(13)
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             elide: Text.ElideRight
                         }
@@ -188,7 +188,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        font.pixelSize: 11
+                        font.pixelSize: theme.fontPx(11)
                         color: dlg.dangerColor
                         text: dlg.errorMsg
                     }
@@ -271,7 +271,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                font.pixelSize: 11
+                font.pixelSize: theme.fontPx(11)
                 color: dlg.mutedColor
                 text: qsTr("Credentials are passed securely to FreeRDP without storing plaintext on disk.")
             }
@@ -304,7 +304,7 @@ Dialog {
                 onClicked: dlg.close()
                 contentItem: Label {
                     text: rdpCancelBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     color: theme.foreground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -330,7 +330,7 @@ Dialog {
                 }
                 contentItem: Label {
                     text: rdpConnectBtn.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontPx(12)
                     font.bold: true
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter

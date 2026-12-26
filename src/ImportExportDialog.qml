@@ -76,7 +76,7 @@ Popup {
             Label {
                 Layout.fillWidth: true
                 text: popup.isExport ? qsTr("Export workspace") : qsTr("Import connections")
-                font.pixelSize: theme.fontPx(16)
+                font.pixelSize: theme.fontPx(15)
                 font.bold: true
             }
             Button {
@@ -144,7 +144,7 @@ size: 16
                         Label {
                             Layout.fillWidth: true
                             text: modelData.title
-                            font.pixelSize: theme.fontPx(13)
+                            font.pixelSize: theme.fontPx(12)
                             font.bold: true
                             wrapMode: Text.Wrap
                         }
