@@ -16,6 +16,10 @@ Item {
         switch (name) {
         case "layers":
             return "<polygon points='12 2 2 7 12 12 22 7 12 2'/><polyline points='2 17 12 22 22 17'/><polyline points='2 12 12 17 22 12'/>"
+        case "maximize":
+            return "<path d='M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6'/>"
+        case "minimize":
+            return "<path d='M3 9h6V3m6 0v6h6M9 21v-6H3m18 0h-6v6'/>"
         case "grid":
             return "<rect x='3' y='3' width='7' height='7' rx='1'/><rect x='14' y='3' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/><rect x='3' y='14' width='7' height='7' rx='1'/>"
         case "star":

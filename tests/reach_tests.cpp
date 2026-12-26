@@ -75,6 +75,101 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+void verifyViewerToolbar(QQuickWindow *window, const QString &protocol, QObject *viewerOptions) {
+    auto *options = item(window->contentItem(), protocol + "OptionsButton");
+    auto *fullscreen = item(window->contentItem(), protocol + "FullscreenButton");
+    auto *close = item(window->contentItem(), protocol + "DisconnectButton");
+    auto *title = item(window->contentItem(), protocol + "ViewerTitle");
+    auto *menu = window->findChild<QObject *>(protocol + "OptionsMenu");
+    QVERIFY(options && fullscreen && close && title && menu);
+
+    const QSize originalSize = window->size();
+    const auto originalDirection = QGuiApplication::layoutDirection();
+    const auto restore = qScopeGuard([&] {
+        QGuiApplication::setLayoutDirection(originalDirection);
+        window->resize(originalSize);
+    });
+    const auto fits = [window](QQuickItem *control) {
+        const QRectF bounds = control->mapRectToScene(control->boundingRect());
+        return control->isVisible() && bounds.left() >= 0 && bounds.right() <= window->width();
+    };
+    const auto click = [window](QQuickItem *control) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          control->mapToScene(control->boundingRect().center()).toPoint());
+    };
+
+    window->resize(window->minimumWidth(), originalSize.height());
+    for (auto direction : {Qt::RightToLeft, Qt::LeftToRight}) {
+        QGuiApplication::setLayoutDirection(direction);
+        QTRY_VERIFY(fits(options) && fits(fullscreen) && fits(close));
+        QTRY_COMPARE(close->mapToScene(QPointF()).x(),
+                     direction == Qt::RightToLeft ? 10.0 : window->width() - close->width() - 10.0);
+        QTRY_VERIFY(title->property("truncated").toBool());
+    }
+
+    click(options);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    auto *fit = menu->findChild<QQuickItem *>(protocol + "FitMenuItem");
+    auto *viewOnly = menu->findChild<QQuickItem *>(protocol + "ViewOnlyMenuItem");
+    auto *clipboard = menu->findChild<QQuickItem *>(protocol + "ClipboardMenuItem");
+    QVERIFY(fit && viewOnly && clipboard);
+    QVERIFY(fits(close));
+
+    if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+        QDir().mkpath(auditDir);
+        window->grabWindow().save(auditDir + "/" + protocol + "-viewer-narrow-menu.png");
+    }
+
+    const bool originalFit = viewerOptions->property("fitToWindow").toBool();
+    click(fit);
+    QTRY_COMPARE(viewerOptions->property("fitToWindow").toBool(), !originalFit);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    click(options);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QCOMPARE(fit->property("checked").toBool(), !originalFit);
+    click(fit);
+    QTRY_COMPARE(viewerOptions->property("fitToWindow").toBool(), originalFit);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+
+    click(options);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QVERIFY(clipboard->isEnabled());
+    click(viewOnly);
+    QTRY_VERIFY(viewerOptions->property("viewOnly").toBool());
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    click(options);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QVERIFY(!clipboard->isEnabled());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QVERIFY(viewerOptions->setProperty("viewOnly", false));
+
+    click(fullscreen);
+    QTRY_COMPARE(window->visibility(), QWindow::FullScreen);
+    QTRY_VERIFY(fits(options) && fits(close));
+    click(fullscreen);
+    QTRY_COMPARE(window->visibility(), QWindow::Windowed);
+}
+
+void closeViewerFromToolbar(QWindow *window, const QString &protocol) {
+    auto *quickWindow = qobject_cast<QQuickWindow *>(window);
+    QVERIFY(quickWindow);
+    window->resize(window->minimumWidth(), window->height());
+    auto *options = item(quickWindow->contentItem(), protocol + "OptionsButton");
+    auto *close = item(quickWindow->contentItem(), protocol + "DisconnectButton");
+    auto *menu = window->findChild<QObject *>(protocol + "OptionsMenu");
+    QVERIFY(options && close && menu);
+    QTRY_VERIFY(close->mapRectToScene(close->boundingRect()).right() <= window->width());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      options->mapToScene(options->boundingRect().center()).toPoint());
+    QTRY_VERIFY(menu->property("opened").toBool());
+
+    const QPointer<QWindow> closing(window);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      close->mapToScene(close->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!closing || !closing->isVisible());
+}
+
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
     write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
@@ -1215,8 +1310,10 @@ Host app-internal
         QTest::keyClick(window, 'z', Qt::ControlModifier);
         QCOMPARE(backend.selectedConnection().value("favorite").toBool(), wasFav);
 
-        // Version badge is shown discreetly in the status bar.
-        auto *verLbl = item(window->contentItem(), "versionLabel");
+        // The sidebar header shows the app version.
+        auto *sidebar = item(window->contentItem(), "sidebarPane");
+        QVERIFY(sidebar);
+        auto *verLbl = item(sidebar, "versionLabel");
         QVERIFY(verLbl);
         QCOMPARE(verLbl->property("text").toString(), QStringLiteral("v") + QStringLiteral(REACH_VERSION));
 
@@ -1647,7 +1744,7 @@ Host app-internal
         screen->authPasswdData = static_cast<void *>(passwords);
         screen->passwordCheck = checkFn;
 
-        VncSession authSession("h-vnc-auth", "kvm-auth", "127.0.0.1", port, {}, {}, false, true);
+        VncSession authSession("h-vnc-auth", QString(120, QLatin1Char('W')), "127.0.0.1", port, {}, {}, false, true);
         authSession.start();
         QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("auth_required"), 5000);
 
@@ -1682,7 +1779,7 @@ Host app-internal
 
         authSession.retryWithCredentials({}, QStringLiteral("secret123"), false);
         QTRY_COMPARE_WITH_TIMEOUT(authSession.state(), QStringLiteral("connected"), 5000);
-        QTRY_VERIFY(vncWin->findChild<QObject *>("vncFitButton") != nullptr);
+        verifyViewerToolbar(vncWin, QStringLiteral("vnc"), &authSession);
 
         if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
@@ -1751,7 +1848,7 @@ Host app-internal
             QCOMPARE(vncKeyring.secrets.value(vncHostId), QStringLiteral("secret123"));
             QCOMPARE(liveBackend.selectedConnection().value("credentialMode").toString(), QStringLiteral("custom"));
             QCOMPARE(liveBackend.selectedConnection().value("hasKeyringPassword").toBool(), true);
-            openedViewer->close();
+            closeViewerFromToolbar(openedViewer, QStringLiteral("vnc"));
             QCoreApplication::processEvents();
 
             lastSession = nullptr;
@@ -1979,7 +2076,7 @@ Host app-internal
         Theme theme(dir.path() + "/theme");
         Translator translator(dir.path() + "/lang", QStringLiteral("en"));
         RdpSession session(
-            QStringLiteral("r1"), QStringLiteral("win-test"), QStringLiteral("127.0.0.1"),
+            QStringLiteral("r1"), QString(120, QLatin1Char('W')), QStringLiteral("127.0.0.1"),
             rdpPort, QStringLiteral("alice"), QString(), QStringLiteral("wrongpass"),
             true, false, false, true, true);
 
@@ -2035,6 +2132,8 @@ Host app-internal
         QTest::keyClick(rdpWin, Qt::Key_A);
         QTest::mouseClick(rdpWin, Qt::LeftButton, Qt::NoModifier, canvas->mapToScene(QPointF(20, 80)).toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(srvState.keyEvents.load() >= 1 && srvState.mouseEvents.load() >= 1, 5000);
+
+        verifyViewerToolbar(rdpWin, QStringLiteral("rdp"), canvas);
 
         if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
@@ -2107,7 +2206,7 @@ Host app-internal
             QCOMPARE(liveBackend.selectedConnection().value("hasKeyringPassword").toBool(), true);
             QCOMPARE(liveBackend.selectedConnection().value("probeState").toString(), QString("online"));
 
-            openedViewer->close();
+            closeViewerFromToolbar(openedViewer, QStringLiteral("rdp"));
             QCoreApplication::processEvents();
 
             lastSession = nullptr;

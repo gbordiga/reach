@@ -10,7 +10,7 @@ ApplicationWindow {
     visible: true
     width: 1120
     height: 720
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 480
     title: (session ? session.title : qsTr("VNC")) + " — Reach"
     color: theme.background
@@ -25,12 +25,9 @@ ApplicationWindow {
     property bool isFullscreen: visibility === Window.FullScreen
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
     readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
     readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
-    readonly property color okColor: theme.colors.green || "#5ec97a"
-    readonly property color warnColor: theme.colors.yellow || "#e5a00d"
     readonly property color dangerColor: theme.colors.red || "#e0265c"
 
     function toggleFullscreen() {
@@ -102,324 +99,32 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Compact Omarchy-themed VNC session bar.
-            Rectangle {
+            ViewerToolbar {
                 Layout.fillWidth: true
-                implicitHeight: 42
-                color: theme.background
+                protocol: "vnc"
+                hostName: vncWin.session ? vncWin.session.title : qsTr("VNC")
+                target: vncWin.session ? vncWin.session.targetDisplay : ""
+                stateName: vncWin.session ? vncWin.session.state : ""
+                remoteWidth: vncWin.session ? vncWin.session.remoteWidth : 0
+                remoteHeight: vncWin.session ? vncWin.session.remoteHeight : 0
+                hasSession: vncWin.session !== null
+                fitToWindow: vncWin.session !== null && vncWin.session.fitToWindow
+                viewOnly: vncWin.session !== null && vncWin.session.viewOnly
+                fullscreen: vncWin.isFullscreen
+                rightToLeft: vncWin.rightToLeft
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 10
-
-                    ProtocolBadge { protocol: "vnc" }
-
-                    Label {
-                        text: session ? session.title : qsTr("VNC")
-                        font.pixelSize: 13
-                        font.bold: true
-                        elide: Text.ElideRight
-                        Layout.maximumWidth: 220
-                    }
-
-                    Label {
-                        text: session ? session.targetDisplay : ""
-                        font.family: theme.monoFont
-                        font.pixelSize: theme.fontPx(11)
-                        color: vncWin.mutedColor
-                        elide: Text.ElideRight
-                    }
-
-                    Rectangle {
-                        implicitWidth: 7
-                        implicitHeight: 7
-                        radius: 4
-                        color: {
-                            if (!session)
-                                return vncWin.mutedColor
-                            if (session.state === "connected")
-                                return vncWin.okColor
-                            if (session.state === "connecting" || session.state === "auth_required")
-                                return vncWin.warnColor
-                            return vncWin.dangerColor
-                        }
-                    }
-
-                    Label {
-                        text: {
-                            if (!session)
-                                return ""
-                            switch (session.state) {
-                            case "connected":
-                                return session.remoteWidth > 0
-                                    ? qsTr("Connected · %1×%2").arg(session.remoteWidth).arg(session.remoteHeight)
-                                    : qsTr("Connected")
-                            case "connecting":
-                                return qsTr("Connecting…")
-                            case "auth_required":
-                                return qsTr("Authentication required")
-                            case "disconnected":
-                                return qsTr("Disconnected")
-                            default:
-                                return qsTr("Connection error")
-                            }
-                        }
-                        font.family: theme.monoFont
-                        font.pixelSize: theme.fontPx(11)
-                        color: vncWin.mutedColor
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    // Scaling toggle: Fit to window vs 1:1 native pixels.
-                    Button {
-                        id: fitBtn
-                        objectName: "vncFitButton"
-                        visible: session !== null
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: (session && session.fitToWindow) ? qsTr("Fit") : "1:1"
-                        onClicked: {
-                            session.fitToWindow = !session.fitToWindow
-                            vncWin.activeCanvas().forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: (session && session.fitToWindow)
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                                : (fitBtn.hovered ? vncWin.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: (session && session.fitToWindow)
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
-                                : vncWin.borderColor
-                        }
-                        contentItem: Label {
-                            text: (session && session.fitToWindow) ? qsTr("Fit") : "1:1"
-                            font.family: theme.monoFont
-                            font.pixelSize: theme.fontPx(11)
-                            font.bold: true
-                            color: (session && session.fitToWindow) ? theme.accent : theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // View-only safety toggle.
-                    Button {
-                        id: viewOnlyBtn
-                        objectName: "vncViewOnlyButton"
-                        visible: session !== null
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Toggle view-only mode")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Toggle view-only mode")
-                        onClicked: {
-                            session.viewOnly = !session.viewOnly
-                            vncWin.activeCanvas().forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: (session && session.viewOnly)
-                                ? Qt.rgba(vncWin.warnColor.r, vncWin.warnColor.g, vncWin.warnColor.b, 0.18)
-                                : (viewOnlyBtn.hovered ? vncWin.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: (session && session.viewOnly)
-                                ? Qt.rgba(vncWin.warnColor.r, vncWin.warnColor.g, vncWin.warnColor.b, 0.5)
-                                : vncWin.borderColor
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph {
-                                name: (session && session.viewOnly) ? "eye" : "edit"
-                                size: 12
-                                color: (session && session.viewOnly) ? vncWin.warnColor : theme.foreground
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                            Label {
-                                text: qsTr("View only")
-                                font.pixelSize: 11
-                                font.bold: session && session.viewOnly
-                                color: (session && session.viewOnly) ? vncWin.warnColor : theme.foreground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Send Ctrl+Alt+Del.
-                    Button {
-                        id: cadBtn
-                        visible: session !== null && session.state === "connected" && !session.viewOnly
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        onClicked: {
-                            session.sendCtrlAltDel()
-                            vncWin.activeCanvas().forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: cadBtn.hovered ? vncWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: vncWin.borderColor
-                        }
-                        contentItem: Label {
-                            text: "Ctrl+Alt+Del"
-                            font.family: theme.monoFont
-                            font.pixelSize: theme.fontPx(11)
-                            color: theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // Send local clipboard text to remote VNC desktop.
-                    Button {
-                        id: clipBtn
-                        visible: session !== null && session.state === "connected" && !session.viewOnly
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Send clipboard text to remote host")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Send clipboard text to remote host")
-                        onClicked: {
-                            session.sendSystemClipboard()
-                            vncWin.activeCanvas().forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: clipBtn.hovered ? vncWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: vncWin.borderColor
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph { name: "copy"; size: 12; color: theme.foreground; Layout.alignment: Qt.AlignVCenter }
-                            Label {
-                                text: qsTr("Send clipboard")
-                                font.pixelSize: 11
-                                color: theme.foreground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Reconnect when disconnected or errored.
-                    Button {
-                        id: reconnectBtn
-                        visible: session !== null && (session.state === "error" || session.state === "disconnected")
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        onClicked: session.reconnect()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: theme.accent
-                            opacity: reconnectBtn.down ? 0.84 : (reconnectBtn.hovered ? 0.92 : 1.0)
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph { name: "refresh"; size: 12; color: theme.accentForeground; Layout.alignment: Qt.AlignVCenter }
-                            Label {
-                                text: qsTr("Reconnect")
-                                font.pixelSize: 11
-                                font.bold: true
-                                color: theme.accentForeground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    Button {
-                        id: fsBtn
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        padding: 0
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Fullscreen (F11)")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Fullscreen (F11)")
-                        onClicked: vncWin.toggleFullscreen()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: fsBtn.hovered ? vncWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: vncWin.borderColor
-                        }
-                        contentItem: Item {
-                            IconGlyph { anchors.centerIn: parent; name: "layers"; size: 13; color: theme.foreground }
-                        }
-                    }
-
-                    Button {
-                        id: closeBtn
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        padding: 0
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Disconnect (Ctrl+Shift+W)")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Disconnect (Ctrl+Shift+W)")
-                        onClicked: vncWin.close()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: closeBtn.hovered ? Qt.rgba(vncWin.dangerColor.r, vncWin.dangerColor.g, vncWin.dangerColor.b, 0.16) : "transparent"
-                            border.width: 1
-                            border.color: vncWin.borderColor
-                        }
-                        contentItem: Item {
-                            IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: vncWin.dangerColor }
-                        }
-                    }
+                onToggleFit: vncWin.session.fitToWindow = !vncWin.session.fitToWindow
+                onToggleViewOnly: vncWin.session.viewOnly = !vncWin.session.viewOnly
+                onToggleFullscreen: vncWin.toggleFullscreen()
+                onSendClipboard: vncWin.session.sendSystemClipboard()
+                onSendCtrlAltDel: vncWin.session.sendCtrlAltDel()
+                onReconnect: vncWin.session.reconnect()
+                onCloseSession: vncWin.close()
+                onOptionsClosed: {
+                    if (vncWin.session && vncWin.session.state === "connected")
+                        vncWin.activeCanvas().forceActiveFocus()
                 }
             }
-
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: vncWin.dividerColor }
 
             // Remote framebuffer viewport.
             Item {

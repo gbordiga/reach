@@ -419,7 +419,7 @@ ApplicationWindow {
                                 font.family: theme.monoFont
                                 font.pixelSize: theme.fontPx(15)
                                 font.bold: true
-                                font.letterSpacing: 0.4
+                                font.letterSpacing: -0.4
                                 color: theme.foreground
                                 Layout.alignment: Qt.AlignVCenter
                             }
@@ -427,6 +427,7 @@ ApplicationWindow {
                             Item { Layout.fillWidth: true }
 
                             Label {
+                                objectName: "versionLabel"
                                 visible: !win.compactSidebar
                                 text: "v" + Qt.application.version
                                 font.family: theme.monoFont
@@ -3086,20 +3087,6 @@ size: 28
                             : qsTr("V Credentials · / Search · N New · ↵ Connect · ? Shortcuts")
                         font.family: theme.monoFont
                         font.pixelSize: theme.fontPx(10)
-                        color: win.mutedColor
-                    }
-
-                    Rectangle {
-                        Layout.preferredWidth: 1
-                        Layout.preferredHeight: 12
-                        color: win.dividerColor
-                    }
-
-                    Label {
-                        objectName: "versionLabel"
-                        text: "v" + Qt.application.version
-                        font.family: theme.monoFont
-                        font.pixelSize: theme.fontPx(11)
                         color: win.mutedColor
                     }
                 }

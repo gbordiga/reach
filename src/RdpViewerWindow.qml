@@ -22,17 +22,15 @@ ApplicationWindow {
     readonly property bool isEnded: session !== null && (session.state === "error" || session.state === "disconnected")
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
     readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
     readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
-    readonly property color okColor: theme.colors.green || "#5ec97a"
     readonly property color warnColor: theme.colors.yellow || "#e5a00d"
     readonly property color dangerColor: theme.colors.red || "#e0265c"
 
     width: 1200
     height: 800
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 420
     visible: false
     color: theme.background
@@ -199,440 +197,36 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Compact Omarchy-themed RDP session bar.
-            Rectangle {
+            ViewerToolbar {
                 Layout.fillWidth: true
-                implicitHeight: 42
-                color: theme.background
+                protocol: "rdp"
+                hostName: rdpWin.session ? (rdpWin.session.hostName || rdpWin.session.host) : qsTr("RDP")
+                target: rdpWin.session ? rdpWin.session.host + ":" + rdpWin.session.port : ""
+                stateName: rdpWin.session ? rdpWin.session.state : ""
+                remoteWidth: rdpWin.session ? rdpWin.session.remoteWidth : 0
+                remoteHeight: rdpWin.session ? rdpWin.session.remoteHeight : 0
+                hasSession: rdpWin.session !== null
+                fitToWindow: canvas.fitToWindow
+                viewOnly: canvas.viewOnly
+                dynamicResolution: rdpWin.session !== null && rdpWin.session.dynamicResolution
+                fullscreen: rdpWin.isFullscreen
+                audioEnabled: rdpWin.session !== null && rdpWin.session.audioEnabled
+                rightToLeft: rdpWin.rightToLeft
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 10
-
-                    ProtocolBadge { protocol: "rdp" }
-
-                    Label {
-                        text: rdpWin.session ? (rdpWin.session.hostName || rdpWin.session.host) : qsTr("RDP")
-                        font.pixelSize: 13
-                        font.bold: true
-                        elide: Text.ElideRight
-                        Layout.maximumWidth: 220
-                    }
-
-                    Label {
-                        text: rdpWin.session ? (rdpWin.session.host + ":" + rdpWin.session.port) : ""
-                        font.family: theme.monoFont
-                        font.pixelSize: theme.fontPx(11)
-                        color: rdpWin.mutedColor
-                        elide: Text.ElideRight
-                    }
-
-                    Rectangle {
-                        implicitWidth: 7
-                        implicitHeight: 7
-                        radius: 4
-                        color: {
-                            if (!rdpWin.session)
-                                return rdpWin.mutedColor
-                            if (rdpWin.connected)
-                                return rdpWin.okColor
-                            if (rdpWin.connecting || rdpWin.needsAuth || rdpWin.needsCertTrust)
-                                return rdpWin.warnColor
-                            return rdpWin.dangerColor
-                        }
-                    }
-
-                    Label {
-                        text: {
-                            void translator.language
-                            if (!rdpWin.session)
-                                return ""
-                            switch (rdpWin.session.state) {
-                            case "connected":
-                                return rdpWin.session.remoteWidth > 0
-                                    ? qsTr("Connected · %1×%2").arg(rdpWin.session.remoteWidth).arg(rdpWin.session.remoteHeight)
-                                    : qsTr("Connected")
-                            case "connecting":
-                                return qsTr("Connecting…")
-                            case "auth_required":
-                                return qsTr("Authentication required")
-                            case "cert_required":
-                                return qsTr("Certificate check")
-                            case "disconnected":
-                                return qsTr("Disconnected")
-                            default:
-                                return qsTr("Connection error")
-                            }
-                        }
-                        font.family: theme.monoFont
-                        font.pixelSize: theme.fontPx(11)
-                        color: rdpWin.connected
-                            ? theme.foreground
-                            : ((rdpWin.connecting || rdpWin.needsAuth || rdpWin.needsCertTrust)
-                               ? rdpWin.warnColor
-                               : rdpWin.dangerColor)
-                    }
-
-                    Rectangle {
-                        visible: rdpWin.session !== null && rdpWin.session.audioEnabled
-                        implicitHeight: 20
-                        implicitWidth: audioLbl.implicitWidth + 10
-                        radius: Math.min(4, theme.radius)
-                        color: rdpWin.subtleBg
-                        border.width: 1
-                        border.color: rdpWin.borderColor
-                        Label {
-                            id: audioLbl
-                            anchors.centerIn: parent
-                            text: qsTr("Audio")
-                            font.pixelSize: 10
-                            color: rdpWin.mutedColor
-                        }
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    // Fit to window vs 1:1 native pixel scale.
-                    Button {
-                        id: fitBtn
-                        objectName: "rdpFitButton"
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: canvas.fitToWindow ? qsTr("Fit") : "1:1"
-                        onClicked: {
-                            canvas.fitToWindow = !canvas.fitToWindow
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: fitBtn.hovered ? rdpWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: Label {
-                            text: canvas.fitToWindow ? qsTr("Fit") : "1:1"
-                            font.pixelSize: 11
-                            font.bold: true
-                            color: theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // Dynamic Display Control resize toggle.
-                    Button {
-                        id: dynBtn
-                        objectName: "rdpDynamicResButton"
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Toggle automatic remote resize")
-                        onClicked: {
-                            if (!rdpWin.session)
-                                return
-                            rdpWin.session.dynamicResolution = !rdpWin.session.dynamicResolution
-                            if (rdpWin.session.dynamicResolution && rdpWin.connected
-                                    && viewport.width >= 200 && viewport.height >= 200) {
-                                rdpWin.session.requestRemoteResize(Math.round(viewport.width), Math.round(viewport.height))
-                            }
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            readonly property bool dynOn: rdpWin.session !== null && rdpWin.session.dynamicResolution
-                            radius: Math.min(4, theme.radius)
-                            color: dynOn
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                                : (dynBtn.hovered ? rdpWin.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: dynOn
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
-                                : rdpWin.borderColor
-                        }
-                        contentItem: Label {
-                            readonly property bool dynOn: rdpWin.session !== null && rdpWin.session.dynamicResolution
-                            text: qsTr("Auto size")
-                            font.pixelSize: 11
-                            font.bold: dynOn
-                            color: dynOn ? theme.accent : theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // View-only toggle.
-                    Button {
-                        id: viewOnlyBtn
-                        objectName: "rdpViewOnlyButton"
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Toggle view-only mode")
-                        onClicked: {
-                            canvas.viewOnly = !canvas.viewOnly
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: canvas.viewOnly
-                                ? Qt.rgba(rdpWin.warnColor.r, rdpWin.warnColor.g, rdpWin.warnColor.b, 0.18)
-                                : (viewOnlyBtn.hovered ? rdpWin.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: canvas.viewOnly
-                                ? Qt.rgba(rdpWin.warnColor.r, rdpWin.warnColor.g, rdpWin.warnColor.b, 0.5)
-                                : rdpWin.borderColor
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph {
-                                name: canvas.viewOnly ? "eye" : "edit"
-                                size: 12
-                                color: canvas.viewOnly ? rdpWin.warnColor : theme.foreground
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                            Label {
-                                text: qsTr("View only")
-                                font.pixelSize: 11
-                                font.bold: canvas.viewOnly
-                                color: canvas.viewOnly ? rdpWin.warnColor : theme.foreground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Send Windows key without triggering local Hyprland Super keybind.
-                    Button {
-                        id: winKeyBtn
-                        objectName: "rdpWinButton"
-                        visible: rdpWin.connected && !canvas.viewOnly
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Send Windows key")
-                        onClicked: {
-                            rdpWin.session.sendWinKey()
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: winKeyBtn.hovered ? rdpWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: Label {
-                            text: "Win"
-                            font.family: theme.monoFont
-                            font.pixelSize: theme.fontPx(11)
-                            color: theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // Send Ctrl+Alt+Del.
-                    Button {
-                        id: cadBtn
-                        objectName: "rdpCadButton"
-                        visible: rdpWin.connected && !canvas.viewOnly
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Send Ctrl+Alt+Del")
-                        onClicked: {
-                            rdpWin.session.sendCtrlAltDel()
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: cadBtn.hovered ? rdpWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: Label {
-                            text: "Ctrl+Alt+Del"
-                            font.family: theme.monoFont
-                            font.pixelSize: theme.fontPx(11)
-                            color: theme.foreground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-
-                    // Send local clipboard text to remote Windows host.
-                    Button {
-                        id: clipBtn
-                        objectName: "rdpClipboardButton"
-                        visible: rdpWin.connected && !canvas.viewOnly
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Send clipboard text to remote host")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Send clipboard text to remote host")
-                        onClicked: {
-                            rdpWin.session.sendSystemClipboard()
-                            canvas.forceActiveFocus()
-                        }
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: clipBtn.hovered ? rdpWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph { name: "copy"; size: 12; color: theme.foreground; Layout.alignment: Qt.AlignVCenter }
-                            Label {
-                                text: qsTr("Send clipboard")
-                                font.pixelSize: 11
-                                color: theme.foreground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Reconnect.
-                    Button {
-                        id: reconnectBtn
-                        objectName: "rdpReconnectButton"
-                        visible: rdpWin.isEnded
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        verticalPadding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        onClicked: if (rdpWin.session) rdpWin.session.reconnect()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: reconnectBtn.hovered ? rdpWin.subtleBg : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: RowLayout {
-                            spacing: 5
-                            IconGlyph { name: "refresh"; size: 12; color: theme.foreground; Layout.alignment: Qt.AlignVCenter }
-                            Label {
-                                text: qsTr("Reconnect")
-                                font.pixelSize: 11
-                                color: theme.foreground
-                                verticalAlignment: Text.AlignVCenter
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Fullscreen (F11). Super+F from Hyprland also works seamlessly without grab.
-                    Button {
-                        id: fsBtn
-                        objectName: "rdpFullscreenButton"
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        topInset: 0
-                        bottomInset: 0
-                        padding: 0
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Fullscreen (F11)")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Fullscreen (F11)")
-                        onClicked: rdpWin.toggleFullscreen()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: rdpWin.isFullscreen
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                                : (fsBtn.hovered ? rdpWin.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: rdpWin.isFullscreen
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
-                                : rdpWin.borderColor
-                        }
-                        contentItem: Item {
-                            IconGlyph {
-                                anchors.centerIn: parent
-                                name: "layers"
-                                size: 13
-                                color: rdpWin.isFullscreen ? theme.accent : theme.foreground
-                            }
-                        }
-                    }
-
-                    // Disconnect & close window.
-                    Button {
-                        id: closeBtn
-                        objectName: "rdpDisconnectButton"
-                        implicitHeight: 28
-                        implicitWidth: 28
-                        topInset: 0
-                        bottomInset: 0
-                        padding: 0
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Disconnect (Ctrl+Shift+W)")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Disconnect (Ctrl+Shift+W)")
-                        onClicked: rdpWin.close()
-                        background: Rectangle {
-                            radius: Math.min(4, theme.radius)
-                            color: closeBtn.hovered
-                                ? Qt.rgba(rdpWin.dangerColor.r, rdpWin.dangerColor.g, rdpWin.dangerColor.b, 0.16)
-                                : "transparent"
-                            border.width: 1
-                            border.color: rdpWin.borderColor
-                        }
-                        contentItem: Item {
-                            IconGlyph { anchors.centerIn: parent; name: "x"; size: 13; color: rdpWin.dangerColor }
-                        }
-                    }
+                onToggleFit: canvas.fitToWindow = !canvas.fitToWindow
+                onToggleViewOnly: canvas.viewOnly = !canvas.viewOnly
+                onToggleDynamicResolution: {
+                    rdpWin.session.dynamicResolution = !rdpWin.session.dynamicResolution
+                    rdpWin.scheduleRemoteResize()
                 }
+                onToggleFullscreen: rdpWin.toggleFullscreen()
+                onSendClipboard: rdpWin.session.sendSystemClipboard()
+                onSendWindowsKey: rdpWin.session.sendWinKey()
+                onSendCtrlAltDel: rdpWin.session.sendCtrlAltDel()
+                onReconnect: rdpWin.session.reconnect()
+                onCloseSession: rdpWin.close()
+                onOptionsClosed: if (rdpWin.connected) canvas.forceActiveFocus()
             }
-
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: rdpWin.dividerColor }
 
             // Remote desktop viewport.
             Item {
