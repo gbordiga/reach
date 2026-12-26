@@ -41,6 +41,7 @@ jobs:
               openssh
               libsecret
               libvncserver
+              freerdp
               gcc
               make
               pkgconf

@@ -10,6 +10,7 @@
 #include <functional>
 
 #include "connection.h"
+#include "rdpviewer.h"
 #include "vncviewer.h"
 
 class FilePicker;
@@ -60,6 +61,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap availableTools READ availableTools NOTIFY toolsChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY columnWidthsChanged)
     Q_PROPERTY(int inspectorWidth READ inspectorWidth NOTIFY columnWidthsChanged)
+    Q_PROPERTY(QVariantMap connectionDefaults READ connectionDefaults NOTIFY connectionDefaultsChanged)
 
 public:
     explicit Backend(const QString &configPath = {}, FilePicker *picker = nullptr,
@@ -109,6 +111,7 @@ public:
     QVariantMap availableTools() const;
     int sidebarWidth() const;
     int inspectorWidth() const;
+    QVariantMap connectionDefaults() const { return m_defaults.toVariantMap(); }
 
     // Workspace actions.
     Q_INVOKABLE QString createWorkspace(const QString &name, const QString &color = QStringLiteral("blue"),
@@ -178,6 +181,8 @@ public:
     Q_INVOKABLE bool exportToPath(const QString &path, const QString &format = QStringLiteral("json"));
     Q_INVOKABLE void clearStatus();
     Q_INVOKABLE int defaultPortFor(const QString &protocol, bool useTls = true) const;
+    Q_INVOKABLE void updateConnectionDefaults(const QVariantMap &defaults);
+    Q_INVOKABLE void resetConnectionDefaults();
     Q_INVOKABLE QString installPackageForProtocol(const QString &protocol) const;
     Q_INVOKABLE void installClientForProtocol(const QString &protocol);
     Q_INVOKABLE void refreshTools();
@@ -201,8 +206,10 @@ signals:
                       const QString &reason);
     void rdpLoginRequested(const QString &id, const QVariantMap &promptInfo);
     void rdpErrorDialog(const QString &id, const QString &name, const QString &reason, bool certError);
+    void rdpSessionRequested(RdpSession *session);
     void vncSessionRequested(VncSession *session);
     void statusChanged();
+    void connectionDefaultsChanged();
 
 private:
     enum class ProbeState {
@@ -247,6 +254,8 @@ private:
         ProbeDone,
         ProbeBatchDone,
         InstallingPackage,
+        DefaultsSaved,
+        DefaultsReset,
         RawError
     };
 
@@ -283,6 +292,8 @@ private:
     void storeSecretForHostOrCredential(const QString &hostId, const QString &username,
                                         const QString &domain, const QString &password,
                                         bool saveToKeyring);
+    void openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
+                        const QString &password);
     void openVncSession(const Connection &conn, const ResolvedCredential &resolved,
                         const QString &password);
     void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
@@ -317,6 +328,7 @@ private:
     QVariantList m_allCredentials;
     QVariantList m_filteredCredentials;
     QVariantMap m_cachedTools;
+    ConnectionDefaults m_defaults;
 
     QHash<QString, ProbeInfo> m_probes;
     QStringList m_probeQueue;

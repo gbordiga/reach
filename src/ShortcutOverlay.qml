@@ -62,6 +62,7 @@ Popup {
                     { keys: "Delete", action: qsTr("Delete selected item") },
                     { keys: "1 – 5", action: qsTr("Filter by protocol") },
                     { keys: "Ctrl+Z / Ctrl+Shift+Z", action: qsTr("Undo / Redo") },
+                    { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "?  or  F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Escape", action: qsTr("Close dialog or clear search") },
                     { keys: "Q  or  Ctrl+Q", action: qsTr("Quit") }

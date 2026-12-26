@@ -18,6 +18,7 @@
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
+#include "rdpviewer.h"
 #include "vncviewer.h"
 
 int main(int argc, char *argv[]) {
@@ -46,6 +47,9 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
     qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession",
                                            QStringLiteral("VncSession is created by Backend"));
+    qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
+    qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession",
+                                           QStringLiteral("RdpSession is created by Backend"));
 
     Translator translator;
     app.installTranslator(&translator);

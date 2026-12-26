@@ -640,6 +640,148 @@ QVariantMap WorkspaceMeta::toVariantMap() const {
     };
 }
 
+// --- ConnectionDefaults ---
+
+namespace {
+
+int clampPortOrDefault(int port, int fallback) {
+    return (port >= 1 && port <= 65535) ? port : fallback;
+}
+
+QString sanitizeDefaultCredMode(const QString &mode, const QString &fallback) {
+    const QString m = mode.trimmed().toLower();
+    if (m == QStringLiteral("inherit") || m == QStringLiteral("custom") || m == QStringLiteral("none"))
+        return m;
+    return fallback;
+}
+
+} // namespace
+
+int ConnectionDefaults::defaultPort(const QString &protocol, bool useTls) const {
+    const QString p = protocol.trimmed().toLower();
+    if (p == QStringLiteral("ssh"))
+        return clampPortOrDefault(sshPort, 22);
+    if (p == QStringLiteral("rdp"))
+        return clampPortOrDefault(rdpPort, 3389);
+    if (p == QStringLiteral("vnc"))
+        return clampPortOrDefault(vncPort, 5900);
+    if (p == QStringLiteral("web"))
+        return useTls ? 443 : 80;
+    return 0;
+}
+
+QJsonObject ConnectionDefaults::toJson() const {
+    return {
+        {QStringLiteral("defaultProtocol"), Connection::isValidProtocol(defaultProtocol) ? defaultProtocol : QStringLiteral("ssh")},
+        {QStringLiteral("precheckEnabled"), precheckEnabled},
+        {QStringLiteral("probeTimeoutMs"), qBound(200, probeTimeoutMs, 15000)},
+        {QStringLiteral("sshPort"), clampPortOrDefault(sshPort, 22)},
+        {QStringLiteral("sshCredentialMode"), sanitizeDefaultCredMode(sshCredentialMode, QStringLiteral("inherit"))},
+        {QStringLiteral("sshExtraArgs"), sshExtraArgs},
+        {QStringLiteral("rdpPort"), clampPortOrDefault(rdpPort, 3389)},
+        {QStringLiteral("rdpCredentialMode"), sanitizeDefaultCredMode(rdpCredentialMode, QStringLiteral("inherit"))},
+        {QStringLiteral("rdpFullscreen"), rdpFullscreen},
+        {QStringLiteral("rdpDynamicRes"), rdpDynamicRes},
+        {QStringLiteral("rdpAudio"), rdpAudio},
+        {QStringLiteral("rdpIgnoreCert"), rdpIgnoreCert},
+        {QStringLiteral("vncPort"), clampPortOrDefault(vncPort, 5900)},
+        {QStringLiteral("vncCredentialMode"), sanitizeDefaultCredMode(vncCredentialMode, QStringLiteral("inherit"))},
+        {QStringLiteral("vncIgnoreCert"), vncIgnoreCert},
+        {QStringLiteral("webUseTls"), webUseTls},
+        {QStringLiteral("webIgnoreCert"), webIgnoreCert},
+    };
+}
+
+ConnectionDefaults ConnectionDefaults::fromJson(const QJsonObject &obj) {
+    ConnectionDefaults d;
+    const QString proto = obj.value(QStringLiteral("defaultProtocol")).toString().trimmed().toLower();
+    if (Connection::isValidProtocol(proto))
+        d.defaultProtocol = proto;
+    if (obj.contains(QStringLiteral("precheckEnabled")))
+        d.precheckEnabled = obj.value(QStringLiteral("precheckEnabled")).toBool(true);
+    if (obj.contains(QStringLiteral("probeTimeoutMs")))
+        d.probeTimeoutMs = qBound(200, obj.value(QStringLiteral("probeTimeoutMs")).toInt(1500), 15000);
+    if (obj.contains(QStringLiteral("sshPort")))
+        d.sshPort = clampPortOrDefault(obj.value(QStringLiteral("sshPort")).toInt(22), 22);
+    if (obj.contains(QStringLiteral("sshCredentialMode")))
+        d.sshCredentialMode = sanitizeDefaultCredMode(obj.value(QStringLiteral("sshCredentialMode")).toString(), d.sshCredentialMode);
+    if (obj.contains(QStringLiteral("sshExtraArgs")))
+        d.sshExtraArgs = obj.value(QStringLiteral("sshExtraArgs")).toString().trimmed();
+    if (obj.contains(QStringLiteral("rdpPort")))
+        d.rdpPort = clampPortOrDefault(obj.value(QStringLiteral("rdpPort")).toInt(3389), 3389);
+    if (obj.contains(QStringLiteral("rdpCredentialMode")))
+        d.rdpCredentialMode = sanitizeDefaultCredMode(obj.value(QStringLiteral("rdpCredentialMode")).toString(), d.rdpCredentialMode);
+    if (obj.contains(QStringLiteral("rdpFullscreen")))
+        d.rdpFullscreen = obj.value(QStringLiteral("rdpFullscreen")).toBool(false);
+    if (obj.contains(QStringLiteral("rdpDynamicRes")))
+        d.rdpDynamicRes = obj.value(QStringLiteral("rdpDynamicRes")).toBool(true);
+    if (obj.contains(QStringLiteral("rdpAudio")))
+        d.rdpAudio = obj.value(QStringLiteral("rdpAudio")).toBool(false);
+    if (obj.contains(QStringLiteral("rdpIgnoreCert")))
+        d.rdpIgnoreCert = obj.value(QStringLiteral("rdpIgnoreCert")).toBool(false);
+    if (obj.contains(QStringLiteral("vncPort")))
+        d.vncPort = clampPortOrDefault(obj.value(QStringLiteral("vncPort")).toInt(5900), 5900);
+    if (obj.contains(QStringLiteral("vncCredentialMode")))
+        d.vncCredentialMode = sanitizeDefaultCredMode(obj.value(QStringLiteral("vncCredentialMode")).toString(), d.vncCredentialMode);
+    if (obj.contains(QStringLiteral("vncIgnoreCert")))
+        d.vncIgnoreCert = obj.value(QStringLiteral("vncIgnoreCert")).toBool(false);
+    if (obj.contains(QStringLiteral("webUseTls")))
+        d.webUseTls = obj.value(QStringLiteral("webUseTls")).toBool(true);
+    if (obj.contains(QStringLiteral("webIgnoreCert")))
+        d.webIgnoreCert = obj.value(QStringLiteral("webIgnoreCert")).toBool(false);
+    return d;
+}
+
+QVariantMap ConnectionDefaults::toVariantMap() const {
+    return toJson().toVariantMap();
+}
+
+ConnectionDefaults ConnectionDefaults::fromVariantMap(const QVariantMap &map) {
+    return fromVariantMap(map, ConnectionDefaults{});
+}
+
+ConnectionDefaults ConnectionDefaults::fromVariantMap(const QVariantMap &map, const ConnectionDefaults &base) {
+    ConnectionDefaults d = base;
+    if (map.contains(QStringLiteral("defaultProtocol"))) {
+        const QString proto = map.value(QStringLiteral("defaultProtocol")).toString().trimmed().toLower();
+        if (Connection::isValidProtocol(proto))
+            d.defaultProtocol = proto;
+    }
+    if (map.contains(QStringLiteral("precheckEnabled")))
+        d.precheckEnabled = map.value(QStringLiteral("precheckEnabled")).toBool();
+    if (map.contains(QStringLiteral("probeTimeoutMs")))
+        d.probeTimeoutMs = qBound(200, map.value(QStringLiteral("probeTimeoutMs")).toInt(), 15000);
+    if (map.contains(QStringLiteral("sshPort")))
+        d.sshPort = clampPortOrDefault(map.value(QStringLiteral("sshPort")).toInt(), 22);
+    if (map.contains(QStringLiteral("sshCredentialMode")))
+        d.sshCredentialMode = sanitizeDefaultCredMode(map.value(QStringLiteral("sshCredentialMode")).toString(), d.sshCredentialMode);
+    if (map.contains(QStringLiteral("sshExtraArgs")))
+        d.sshExtraArgs = map.value(QStringLiteral("sshExtraArgs")).toString().trimmed();
+    if (map.contains(QStringLiteral("rdpPort")))
+        d.rdpPort = clampPortOrDefault(map.value(QStringLiteral("rdpPort")).toInt(), 3389);
+    if (map.contains(QStringLiteral("rdpCredentialMode")))
+        d.rdpCredentialMode = sanitizeDefaultCredMode(map.value(QStringLiteral("rdpCredentialMode")).toString(), d.rdpCredentialMode);
+    if (map.contains(QStringLiteral("rdpFullscreen")))
+        d.rdpFullscreen = map.value(QStringLiteral("rdpFullscreen")).toBool();
+    if (map.contains(QStringLiteral("rdpDynamicRes")))
+        d.rdpDynamicRes = map.value(QStringLiteral("rdpDynamicRes")).toBool();
+    if (map.contains(QStringLiteral("rdpAudio")))
+        d.rdpAudio = map.value(QStringLiteral("rdpAudio")).toBool();
+    if (map.contains(QStringLiteral("rdpIgnoreCert")))
+        d.rdpIgnoreCert = map.value(QStringLiteral("rdpIgnoreCert")).toBool();
+    if (map.contains(QStringLiteral("vncPort")))
+        d.vncPort = clampPortOrDefault(map.value(QStringLiteral("vncPort")).toInt(), 5900);
+    if (map.contains(QStringLiteral("vncCredentialMode")))
+        d.vncCredentialMode = sanitizeDefaultCredMode(map.value(QStringLiteral("vncCredentialMode")).toString(), d.vncCredentialMode);
+    if (map.contains(QStringLiteral("vncIgnoreCert")))
+        d.vncIgnoreCert = map.value(QStringLiteral("vncIgnoreCert")).toBool();
+    if (map.contains(QStringLiteral("webUseTls")))
+        d.webUseTls = map.value(QStringLiteral("webUseTls")).toBool();
+    if (map.contains(QStringLiteral("webIgnoreCert")))
+        d.webIgnoreCert = map.value(QStringLiteral("webIgnoreCert")).toBool();
+    return d;
+}
+
 // --- ResolvedCredential ---
 
 QVariantMap ResolvedCredential::toVariantMap() const {
@@ -1439,41 +1581,20 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
     }
 
     if (proto == QStringLiteral("rdp")) {
-        QString freerdp;
-        for (const char *candidate : {"sdl-freerdp3", "xfreerdp3", "wlfreerdp3", "xfreerdp"}) {
-            freerdp = findTool(QString::fromLatin1(candidate));
-            if (!freerdp.isEmpty())
-                break;
-        }
-        if (freerdp.isEmpty()) {
-            cmd.error = trConn("FreeRDP is not installed (install freerdp).");
-            return cmd;
-        }
-        const int p = connection.effectivePort();
-        const QString server = (p != 3389) ? QStringLiteral("%1:%2").arg(targetHost).arg(p) : targetHost;
-        const bool isSdl = QFileInfo(freerdp).fileName().startsWith(QStringLiteral("sdl-freerdp"));
-        cmd.program = freerdp;
-        cmd.args << QStringLiteral("/v:%1").arg(server);
+        cmd.program = QStringLiteral("reach-internal-rdp");
+        cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
         if (!resolved.username.isEmpty())
             cmd.args << QStringLiteral("/u:%1").arg(resolved.username);
         if (!resolved.domain.isEmpty())
             cmd.args << QStringLiteral("/d:%1").arg(resolved.domain);
-        if (!connection.name.isEmpty())
-            cmd.args << QStringLiteral("/t:%1").arg(connection.name);
-        if (isSdl)
-            cmd.args << QStringLiteral("-sdl-connection-dialog");
         cmd.args << (connection.ignoreCert ? QStringLiteral("/cert:ignore") : QStringLiteral("/cert:tofu"));
         if (connection.dynamicRes)
             cmd.args << QStringLiteral("+dynamic-resolution");
-        cmd.args << QStringLiteral("/clipboard");
         if (connection.fullscreen)
             cmd.args << QStringLiteral("/f");
         if (connection.audio)
             cmd.args << QStringLiteral("/sound");
-        if (hasPassword) {
-            cmd.args << QStringLiteral("/from-stdin:force");
-            cmd.needsStdinPassword = true;
-        }
+        cmd.needsStdinPassword = hasPassword;
         return cmd;
     }
 

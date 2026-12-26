@@ -100,6 +100,37 @@ struct WorkspaceMeta {
     QVariantMap toVariantMap() const;
 };
 
+struct ConnectionDefaults {
+    QString defaultProtocol = QStringLiteral("ssh");
+    bool precheckEnabled = true;
+    int probeTimeoutMs = 1500;
+
+    int sshPort = 22;
+    QString sshCredentialMode = QStringLiteral("inherit");
+    QString sshExtraArgs;
+
+    int rdpPort = 3389;
+    QString rdpCredentialMode = QStringLiteral("inherit");
+    bool rdpFullscreen = false;
+    bool rdpDynamicRes = true;
+    bool rdpAudio = false;
+    bool rdpIgnoreCert = false;
+
+    int vncPort = 5900;
+    QString vncCredentialMode = QStringLiteral("inherit");
+    bool vncIgnoreCert = false;
+
+    bool webUseTls = true;
+    bool webIgnoreCert = false;
+
+    int defaultPort(const QString &protocol, bool useTls = true) const;
+    QJsonObject toJson() const;
+    static ConnectionDefaults fromJson(const QJsonObject &obj);
+    QVariantMap toVariantMap() const;
+    static ConnectionDefaults fromVariantMap(const QVariantMap &map);
+    static ConnectionDefaults fromVariantMap(const QVariantMap &map, const ConnectionDefaults &base);
+};
+
 struct ResolvedCredential {
     QString sourceKind = QStringLiteral("none"); // none | workspace | group | linked | custom | missing
     QString sourceLabel; // Group path, credential name, or empty

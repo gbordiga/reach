@@ -5,6 +5,7 @@
         <file alias="ProtocolBadge.qml">ProtocolBadge.qml</file>
         <file alias="ConnectionDialog.qml">ConnectionDialog.qml</file>
         <file alias="CredentialDialog.qml">CredentialDialog.qml</file>
+        <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
         <file alias="WorkspaceDialog.qml">WorkspaceDialog.qml</file>
         <file alias="ImportExportDialog.qml">ImportExportDialog.qml</file>
         <file alias="ShortcutOverlay.qml">ShortcutOverlay.qml</file>
@@ -13,6 +14,7 @@
         <file alias="GroupDialog.qml">GroupDialog.qml</file>
         <file alias="FolderPickerDialog.qml">FolderPickerDialog.qml</file>
         <file alias="VncViewerWindow.qml">VncViewerWindow.qml</file>
+        <file alias="RdpViewerWindow.qml">RdpViewerWindow.qml</file>
         <file alias="reach.svg">../share/reach.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/it.json">i18n/it.json</file>

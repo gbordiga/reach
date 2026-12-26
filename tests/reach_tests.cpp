@@ -15,16 +15,32 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QCryptographicHash>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QKeyEvent>
 #include <QtTest>
 
 #include "backend.h"
 #include "connection.h"
 #include "keyring.h"
+#include "rdpviewer.h"
 #include "theme.h"
 #include "translator.h"
 #include "vncviewer.h"
+
+#include <freerdp/freerdp.h>
+#include <freerdp/crypto/certificate.h>
+#include <freerdp/crypto/privatekey.h>
+#include <freerdp/input.h>
+#include <freerdp/listener.h>
+#include <freerdp/peer.h>
+#include <freerdp/scancode.h>
+#include <freerdp/settings.h>
+#include <freerdp/update.h>
+#include <winpr/ntlm.h>
+#include <winpr/ssl.h>
+#include <winpr/synch.h>
 
 #ifdef Q_OS_UNIX
 #include <arpa/inet.h>
@@ -482,16 +498,16 @@ Host app-internal
         rdp.port = 3390;
         rdp.audio = true;
         rdp.fullscreen = true;
-        const LaunchCommand rdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({"sdl-freerdp3"}));
+        const LaunchCommand rdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({}));
         QVERIFY(rdpCmd.isValid());
+        QCOMPARE(rdpCmd.program, QStringLiteral("reach-internal-rdp"));
+        QCOMPARE(rdpCmd.args.first(), QStringLiteral("10.0.0.5:3390"));
         QVERIFY(rdpCmd.needsStdinPassword);
-        QVERIFY(rdpCmd.args.contains("-sdl-connection-dialog"));
-        QVERIFY(rdpCmd.args.contains("/from-stdin:force"));
+        QVERIFY(rdpCmd.args.contains("/u:admin"));
         QVERIFY(rdpCmd.args.contains("/d:CORP"));
-
-        const LaunchCommand xrdpCmd = buildLaunchCommand(rdp, rdpCred, true, fakeTools({"xfreerdp3"}));
-        QVERIFY(xrdpCmd.isValid());
-        QVERIFY(!xrdpCmd.args.contains("-sdl-connection-dialog"));
+        QVERIFY(rdpCmd.args.contains("/f"));
+        QVERIFY(rdpCmd.args.contains("/sound"));
+        QVERIFY(rdpCmd.args.contains("+dynamic-resolution"));
 
         Connection vnc;
         vnc.protocol = "vnc";
@@ -589,20 +605,21 @@ Host app-internal
         });
         backend.setToolFinder(fakeTools({}));
         QCOMPARE(backend.availableTools().value("vnc").toBool(), true);
-        QCOMPARE(backend.availableTools().value("rdp").toBool(), false);
-        const QString rdpId = backend.addConnection({
-            {"name", "erp-01"},
-            {"protocol", "rdp"},
+        QCOMPARE(backend.availableTools().value("rdp").toBool(), true);
+        QCOMPARE(backend.availableTools().value("ssh").toBool(), false);
+        const QString sshMissingId = backend.addConnection({
+            {"name", "edge-gw"},
+            {"protocol", "ssh"},
             {"host", "127.0.0.1"},
             {"port", port},
         });
-        backend.connectById(rdpId);
-        QTRY_COMPARE(failedProto, QString("rdp"));
-        QVERIFY(failedReason.contains("RDP", Qt::CaseInsensitive));
+        backend.connectById(sshMissingId);
+        QTRY_COMPARE(failedProto, QString("ssh"));
+        QVERIFY(failedReason.contains("SSH", Qt::CaseInsensitive));
 
-        // Direct package installer integration: VNC is built in, RDP/SSH/Web map to Arch/Omarchy packages.
+        // Direct package installer integration: VNC & RDP are built in, SSH/Web map to Arch/Omarchy packages.
         QCOMPARE(backend.installPackageForProtocol("vnc"), QString());
-        QCOMPARE(backend.installPackageForProtocol("rdp"), QString("freerdp"));
+        QCOMPARE(backend.installPackageForProtocol("rdp"), QString());
         QCOMPARE(backend.installPackageForProtocol("ssh"), QString("openssh"));
         QCOMPARE(backend.installPackageForProtocol("web"), QString("chromium"));
 
@@ -615,12 +632,12 @@ Host app-internal
         connect(&backend, &Backend::toolsChanged, this, [&]() { ++toolsSignalCount; });
         backend.setToolFinder(fakeTools({"omarchy-launch-floating-terminal-with-presentation", "omarchy-pkg-add"}));
         QVERIFY(toolsSignalCount == 0);
-        backend.installClientForProtocol("rdp");
+        backend.installClientForProtocol("ssh");
         QCOMPARE(installCmd.program, QString("/usr/bin/omarchy-launch-floating-terminal-with-presentation"));
-        QCOMPARE(installCmd.args, (QStringList{"/usr/bin/omarchy-pkg-add", "freerdp"}));
+        QCOMPARE(installCmd.args, (QStringList{"/usr/bin/omarchy-pkg-add", "openssh"}));
 
-        backend.setToolFinder(fakeTools({"sdl-freerdp3"}));
-        QCOMPARE(backend.availableTools().value("rdp").toBool(), true);
+        backend.setToolFinder(fakeTools({"ssh"}));
+        QCOMPARE(backend.availableTools().value("ssh").toBool(), true);
         QVERIFY(toolsSignalCount >= 1);
     }
 
@@ -712,15 +729,15 @@ Host app-internal
         QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
         QCOMPARE(launches, 0);
 
-        // Submitting dialog credentials saves them to keyring and pipes password to sdl-freerdp3.
+        // Submitting dialog credentials saves them to keyring and routes to internal RDP launcher.
         backend.submitRdpCredentials(rdpId, QStringLiteral("alice"), QStringLiteral("CORP"),
                                      QStringLiteral("Secret123!"), true);
         QCOMPARE(launches, 1);
         QCOMPARE(lastStdin, QByteArray("Secret123!\n"));
-        QVERIFY(lastCmd.args.contains("-sdl-connection-dialog"));
+        QCOMPARE(lastCmd.program, QStringLiteral("reach-internal-rdp"));
         QVERIFY(lastCmd.args.contains("/u:alice"));
         QVERIFY(lastCmd.args.contains("/d:CORP"));
-        QVERIFY(lastCmd.args.contains("/from-stdin:force"));
+        QVERIFY(lastCmd.args.contains("+dynamic-resolution"));
         QCOMPARE(keyring.secrets.value(rdpId), QString("Secret123!"));
 
         // Subsequent connects reuse saved keyring credentials directly; Connect as... re-prompts.
@@ -1101,6 +1118,8 @@ Host app-internal
     void windowLoadsAndAnswersTheKeyboard() {
         qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
         qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
+        qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession", QStringLiteral("Test"));
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
@@ -1292,6 +1311,37 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("visible").toBool());
 
+        // Settings modal configures standard connection defaults and applies them to New host.
+        auto *settingsBtn = window->findChild<QObject *>("settingsButton");
+        auto *settingsDlg = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsBtn && settingsDlg);
+        QMetaObject::invokeMethod(settingsDlg, "openSettings");
+        QTRY_VERIFY(settingsDlg->property("opened").toBool());
+        QVERIFY(settingsDlg->property("height").toReal() <= window->height() - 8.0);
+        maybeSave("dialog-settings");
+        auto *rdpFsTile = settingsDlg->findChild<QObject *>("settingsRdpFullscreenTile");
+        auto *rdpPortField = settingsDlg->findChild<QObject *>("settingsRdpPortField");
+        auto *settingsSaveBtn = settingsDlg->findChild<QObject *>("settingsSaveButton");
+        QVERIFY(rdpFsTile && rdpPortField && settingsSaveBtn);
+        rdpPortField->setProperty("text", QStringLiteral("3390"));
+        QMetaObject::invokeMethod(rdpFsTile, "toggled");
+        settingsDlg->setProperty("defaultProtocol", QStringLiteral("rdp"));
+        QMetaObject::invokeMethod(settingsDlg, "submit");
+        QTRY_VERIFY(!settingsDlg->property("visible").toBool());
+        QCOMPARE(backend.connectionDefaults().value("defaultProtocol").toString(), QString("rdp"));
+        QCOMPARE(backend.connectionDefaults().value("rdpPort").toInt(), 3390);
+        QCOMPARE(backend.connectionDefaults().value("rdpFullscreen").toBool(), true);
+        QMetaObject::invokeMethod(connDlg, "openNew", Q_ARG(QVariant, QString("")));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        QCOMPARE(connDlg->property("currentProtocol").toString(), QString("rdp"));
+        QCOMPARE(connDlg->findChild<QObject *>("dialogPortField")->property("text").toString(), QString("3390"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        backend.resetConnectionDefaults();
+        QCOMPARE(backend.connectionDefaults().value("defaultProtocol").toString(), QString("ssh"));
+        QCOMPARE(backend.connectionDefaults().value("rdpPort").toInt(), 3389);
+        QCOMPARE(backend.connectionDefaults().value("rdpFullscreen").toBool(), false);
+
         auto *wsDlg = window->findChild<QObject *>("workspaceDialog");
         QVERIFY(wsDlg);
         QMetaObject::invokeMethod(wsDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.activeWorkspace())));
@@ -1390,36 +1440,39 @@ Host app-internal
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
-        // Built-in VNC is always available; missing external client alert applies to RDP/SSH/Web.
+        // Built-in VNC & RDP are always available; missing external client alert applies to SSH/Web.
         backend.setToolFinder(fakeTools({}));
         QVERIFY(backend.availableTools().value("vnc").toBool());
-        QVERIFY(!backend.availableTools().value("rdp").toBool());
+        QVERIFY(backend.availableTools().value("rdp").toBool());
+        QVERIFY(!backend.availableTools().value("ssh").toBool());
 
-        // Missing RDP client alert displays the one-click Install freerdp CTA button.
+        // Missing SSH client alert displays the one-click Install openssh CTA button.
         QMetaObject::invokeMethod(unreachDlg, "openLaunchError",
-                                  Q_ARG(QVariant, QString("h3")),
-                                  Q_ARG(QVariant, QString("win-erp-01")),
-                                  Q_ARG(QVariant, QString("rdp")),
-                                  Q_ARG(QVariant, QString("No RDP client installed — run: omarchy pkg add freerdp.")));
+                                  Q_ARG(QVariant, QString("h1")),
+                                  Q_ARG(QVariant, QString("prod-web-01")),
+                                  Q_ARG(QVariant, QString("ssh")),
+                                  Q_ARG(QVariant, QString("SSH client not installed — run: omarchy pkg add openssh.")));
         QTRY_VERIFY(unreachDlg->property("opened").toBool());
         auto *installBtn = window->findChild<QObject *>("installClientButton");
         QVERIFY(installBtn);
         QTRY_VERIFY(installBtn->property("visible").toBool());
-        maybeSave("dialog-missing-rdp");
+        maybeSave("dialog-missing-ssh");
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!unreachDlg->property("visible").toBool());
 
-        // Select RDP host without FreeRDP installed to verify & capture polished inspector card.
-        backend.setSelectedId("h3");
+        // Select SSH host without OpenSSH installed to verify inspector missing-client card.
+        backend.setSelectedId("h1");
         auto *inspBanner = item(window->contentItem(), "inspectorMissingToolBanner");
         QVERIFY(inspBanner);
         QTRY_VERIFY(inspBanner->isVisible());
-        maybeSave("inspector-missing-rdp");
+        maybeSave("inspector-missing-ssh");
 
-        // VNC host never shows missing-client banner because libvncclient is built in.
+        // Both RDP and VNC hosts never show missing-client banner because both viewers are built in.
+        backend.setSelectedId("h3");
+        QTRY_VERIFY(!inspBanner->isVisible());
         backend.setSelectedId("h8");
         QTRY_VERIFY(!inspBanner->isVisible());
-        backend.setToolFinder(fakeTools({"ssh", "omarchy-launch-tui", "sdl-freerdp3", "omarchy-launch-webapp"}));
+        backend.setToolFinder(fakeTools({"ssh", "omarchy-launch-tui", "omarchy-launch-webapp"}));
         backend.setSelectedId("h1");
 
         // Accordion sorting modes (Group and Protocol) render section headers and toggle cleanly.
@@ -1714,6 +1767,419 @@ Host app-internal
         }
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void builtinRdpSessionConnectsRendersAndHandlesAuth() {
+        qmlRegisterType<VncCanvasItem>("Reach", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Reach", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<RdpCanvasItem>("Reach", 1, 0, "RdpCanvasItem");
+        qmlRegisterUncreatableType<RdpSession>("Reach", 1, 0, "RdpSession", QStringLiteral("Test"));
+        // 1. Unit checks for MS-RDPEDISP clamping and XKB/Qt -> RDP scancode mapping.
+        QCOMPARE(RdpSession::clampRemoteDimensions(1921, 1081), QSize(1920, 1081));
+        QCOMPARE(RdpSession::clampRemoteDimensions(120, 140), QSize(200, 200));
+        QCOMPARE(RdpSession::clampRemoteDimensions(9999, 9999), QSize(8192, 8192));
+        QCOMPARE(RdpSession::x11KeycodeToRdpScancode(108), static_cast<quint32>(RDP_SCANCODE_RMENU));
+        QCOMPARE(RdpSession::x11KeycodeToRdpScancode(105), static_cast<quint32>(RDP_SCANCODE_RCONTROL));
+        QCOMPARE(RdpSession::x11KeycodeToRdpScancode(133), static_cast<quint32>(RDP_SCANCODE_LWIN));
+        {
+            QKeyEvent retEv(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QKeyEvent f11Ev(QEvent::KeyPress, Qt::Key_F11, Qt::NoModifier);
+            QKeyEvent aEv(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+            QCOMPARE(RdpSession::qtKeyToRdpScancode(&retEv), static_cast<quint32>(RDP_SCANCODE_RETURN));
+            QCOMPARE(RdpSession::qtKeyToRdpScancode(&f11Ev), static_cast<quint32>(RDP_SCANCODE_F11));
+            QCOMPARE(RdpSession::qtKeyToRdpScancode(&aEv), static_cast<quint32>(RDP_SCANCODE_KEY_A));
+        }
+
+        // 2. Spin up a local in-process FreeRDP server with ephemeral cert + NLA SAM credentials.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString certPath = dir.filePath("server.crt");
+        const QString keyPath = dir.filePath("server.key");
+        QProcess openssl;
+        openssl.start(QStringLiteral("openssl"), {
+            QStringLiteral("req"), QStringLiteral("-x509"),
+            QStringLiteral("-newkey"), QStringLiteral("rsa:2048"),
+            QStringLiteral("-nodes"),
+            QStringLiteral("-keyout"), keyPath,
+            QStringLiteral("-out"), certPath,
+            QStringLiteral("-days"), QStringLiteral("1"),
+            QStringLiteral("-subj"), QStringLiteral("/CN=127.0.0.1"),
+        });
+        QVERIFY2(openssl.waitForFinished(10000) && openssl.exitCode() == 0,
+                 qPrintable(QString::fromUtf8(openssl.readAllStandardError())));
+
+        const QString pwdStr = QStringLiteral("secret123");
+        const QByteArray utf16Pwd(reinterpret_cast<const char *>(pwdStr.utf16()),
+                                  pwdStr.size() * static_cast<int>(sizeof(char16_t)));
+        const QByteArray ntHash = QCryptographicHash::hash(utf16Pwd, QCryptographicHash::Md4);
+        const QByteArray ntHex = ntHash.toHex();
+        const QString samPath = dir.filePath("sam");
+        {
+            QFile samFile(samPath);
+            QVERIFY(samFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            samFile.write("alice:::");
+            samFile.write(ntHex);
+            samFile.write(":::\n");
+        }
+
+        struct LocalRdpServerState {
+            QByteArray certPath;
+            QByteArray keyPath;
+            QByteArray samPath;
+            std::atomic<int> negotiatedW{0};
+            std::atomic<int> negotiatedH{0};
+            std::atomic<int> keyEvents{0};
+            std::atomic<quint32> lastKeyCode{0};
+            std::atomic<int> mouseEvents{0};
+            std::atomic<bool> stop{false};
+        } srvState;
+        srvState.certPath = certPath.toUtf8();
+        srvState.keyPath = keyPath.toUtf8();
+        srvState.samPath = samPath.toUtf8();
+
+        QTcpServer probePort;
+        QVERIFY(probePort.listen(QHostAddress::LocalHost, 0));
+        const quint16 rdpPort = probePort.serverPort();
+        probePort.close();
+
+        freerdp_listener *listener = freerdp_listener_new();
+        QVERIFY(listener);
+        listener->info = &srvState;
+        listener->PeerAccepted = [](freerdp_listener *inst, freerdp_peer *client) -> BOOL {
+            auto *st = static_cast<LocalRdpServerState *>(inst->info);
+            client->ContextExtra = st;
+            client->Capabilities = [](freerdp_peer *) -> BOOL { return TRUE; };
+            client->PostConnect = [](freerdp_peer *peer) -> BOOL {
+                auto *s = static_cast<LocalRdpServerState *>(peer->ContextExtra);
+                if (s && peer->context && peer->context->settings) {
+                    s->negotiatedW.store(static_cast<int>(
+                        freerdp_settings_get_uint32(peer->context->settings, FreeRDP_DesktopWidth)));
+                    s->negotiatedH.store(static_cast<int>(
+                        freerdp_settings_get_uint32(peer->context->settings, FreeRDP_DesktopHeight)));
+                }
+                return TRUE;
+            };
+            client->Activate = [](freerdp_peer *peer) -> BOOL {
+                if (!peer || !peer->context || !peer->context->update)
+                    return FALSE;
+                const UINT32 bw = 64;
+                const UINT32 bh = 64;
+                QByteArray pixels(static_cast<int>(bw * bh * 4u), '\0');
+                for (UINT32 i = 0; i < bw * bh; ++i) {
+                    auto *p = reinterpret_cast<uchar *>(pixels.data()) + i * 4;
+                    p[0] = 0x44; // B
+                    p[1] = 0xaa; // G
+                    p[2] = 0x22; // R -> RGB #22aa44
+                    p[3] = 0xff;
+                }
+                BITMAP_DATA rect{};
+                rect.destLeft = 0;
+                rect.destTop = 0;
+                rect.destRight = bw - 1;
+                rect.destBottom = bh - 1;
+                rect.width = bw;
+                rect.height = bh;
+                rect.bitsPerPixel = 32;
+                rect.bitmapLength = static_cast<UINT32>(pixels.size());
+                rect.bitmapDataStream = reinterpret_cast<BYTE *>(pixels.data());
+                rect.compressed = FALSE;
+                BITMAP_UPDATE upd{};
+                upd.number = 1;
+                upd.rectangles = &rect;
+                upd.skipCompression = TRUE;
+                (void)peer->context->update->BeginPaint(peer->context);
+                (void)peer->context->update->BitmapUpdate(peer->context, &upd);
+                (void)peer->context->update->EndPaint(peer->context);
+                return TRUE;
+            };
+            if (!freerdp_peer_context_new(client))
+                return FALSE;
+            rdpSettings *s = client->context->settings;
+            rdpCertificate *cert = freerdp_certificate_new_from_file(st->certPath.constData());
+            rdpPrivateKey *key = freerdp_key_new_from_file(st->keyPath.constData());
+            (void)freerdp_settings_set_pointer_len(s, FreeRDP_RdpServerCertificate, cert, 1);
+            (void)freerdp_settings_set_pointer_len(s, FreeRDP_RdpServerRsaKey, key, 1);
+            (void)freerdp_settings_set_string(s, FreeRDP_NtlmSamFile, st->samPath.constData());
+            (void)freerdp_settings_set_bool(s, FreeRDP_NlaSecurity, TRUE);
+            (void)freerdp_settings_set_bool(s, FreeRDP_TlsSecurity, TRUE);
+            (void)freerdp_settings_set_bool(s, FreeRDP_RdpSecurity, FALSE);
+            (void)freerdp_settings_set_uint32(s, FreeRDP_DesktopWidth, 800);
+            (void)freerdp_settings_set_uint32(s, FreeRDP_DesktopHeight, 600);
+            (void)freerdp_settings_set_uint32(s, FreeRDP_ColorDepth, 32);
+            if (!client->Initialize(client)) {
+                freerdp_peer_context_free(client);
+                return FALSE;
+            }
+
+            if (client->context && client->context->input) {
+                client->context->input->KeyboardEvent = [](rdpInput *input, UINT16 flags, UINT8 code) -> BOOL {
+                    Q_UNUSED(flags);
+                    auto *peer = input && input->context ? input->context->peer : nullptr;
+                    auto *state = peer ? static_cast<LocalRdpServerState *>(peer->ContextExtra) : nullptr;
+                    if (state) {
+                        state->lastKeyCode.store(code);
+                        state->keyEvents.fetch_add(1);
+                    }
+                    return TRUE;
+                };
+                client->context->input->MouseEvent = [](rdpInput *input, UINT16, UINT16, UINT16) -> BOOL {
+                    auto *peer = input && input->context ? input->context->peer : nullptr;
+                    auto *state = peer ? static_cast<LocalRdpServerState *>(peer->ContextExtra) : nullptr;
+                    if (state)
+                        state->mouseEvents.fetch_add(1);
+                    return TRUE;
+                };
+            }
+
+            std::thread([client, st]() {
+                while (!st->stop.load()) {
+                    HANDLE evs[MAXIMUM_WAIT_OBJECTS]{};
+                    const DWORD n = client->GetEventHandles(client, evs, MAXIMUM_WAIT_OBJECTS);
+                    if (n == 0)
+                        break;
+                    (void)WaitForMultipleObjects(n, evs, FALSE, 50);
+                    if (!client->CheckFileDescriptor(client))
+                        break;
+                }
+                client->Close(client);
+                freerdp_peer_context_free(client);
+                freerdp_peer_free(client);
+            }).detach();
+            return TRUE;
+        };
+
+        QVERIFY(listener->Open(listener, "127.0.0.1", rdpPort) != FALSE);
+        std::thread listenerThread([listener, &srvState]() {
+            while (!srvState.stop.load()) {
+                HANDLE evs[MAXIMUM_WAIT_OBJECTS]{};
+                const DWORD n = listener->GetEventHandles(listener, evs, MAXIMUM_WAIT_OBJECTS);
+                if (n == 0)
+                    break;
+                const DWORD r = WaitForMultipleObjects(n, evs, FALSE, 50);
+                if (r != WAIT_TIMEOUT && r != WAIT_FAILED) {
+                    if (!listener->CheckFileDescriptor(listener))
+                        break;
+                }
+            }
+        });
+
+        auto stopServer = [&]() {
+            if (!listener)
+                return;
+            srvState.stop.store(true);
+            listener->Close(listener);
+            if (listenerThread.joinable())
+                listenerThread.join();
+            freerdp_listener_free(listener);
+            listener = nullptr;
+        };
+        auto serverGuard = qScopeGuard([&]() { stopServer(); });
+
+        // 3. Open RdpViewerWindow with wrong password -> auth_required overlay -> retry secret123 -> connected + render + input.
+        Theme theme(dir.path() + "/theme");
+        Translator translator(dir.path() + "/lang", QStringLiteral("en"));
+        RdpSession session(
+            QStringLiteral("r1"), QStringLiteral("win-test"), QStringLiteral("127.0.0.1"),
+            rdpPort, QStringLiteral("alice"), QString(), QStringLiteral("wrongpass"),
+            true, false, false, true, true);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
+            for (const QQmlError &err : errs)
+                warnings << err.toString();
+        });
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+
+        QQmlComponent comp(&engine, QUrl(QStringLiteral("qrc:/RdpViewerWindow.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        auto *rdpWin = qobject_cast<QQuickWindow *>(comp.create());
+        QVERIFY(rdpWin);
+        rdpWin->setProperty("session", QVariant::fromValue(&session));
+        rdpWin->show();
+
+        QTRY_VERIFY_WITH_TIMEOUT(session.state() != QStringLiteral("connecting")
+                                 && session.state() != QStringLiteral("idle"), 8000);
+        QVERIFY2(session.state() == QStringLiteral("auth_required"),
+                 qPrintable(session.state() + " / " + session.errorMessage() + "\n" + session.diagnosticLog()));
+        auto *authOverlay = rdpWin->findChild<QObject *>("rdpAuthOverlay");
+        QVERIFY(authOverlay && authOverlay->property("visible").toBool());
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QDir().mkpath(auditDir);
+            QTest::qWait(240);
+            rdpWin->grabWindow().save(auditDir + "/rdp-viewer-auth.png");
+        }
+
+        session.retryWithCredentials(QStringLiteral("alice"), QString(), QStringLiteral("secret123"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QStringLiteral("connected"), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(session.remoteWidth() > 0 && session.remoteHeight() > 0, 5000);
+        QVERIFY2(srvState.negotiatedW.load() >= 640 && (srvState.negotiatedW.load() % 2) == 0,
+                 qPrintable(QString("Expected settled width >= 640 even, got %1").arg(srvState.negotiatedW.load())));
+
+        // Verify RdpCanvasItem paints the server's #22aa44 green framebuffer update.
+        auto *canvas = rdpWin->findChild<RdpCanvasItem *>("rdpCanvas");
+        QVERIFY(canvas);
+        QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+            QImage snap(200, 200, QImage::Format_RGB32);
+            snap.fill(Qt::black);
+            QPainter p(&snap);
+            canvas->paint(&p);
+            const QColor c = snap.pixelColor(8, 8);
+            return qAbs(c.red() - 0x22) <= 4 && qAbs(c.green() - 0xaa) <= 4 && qAbs(c.blue() - 0x44) <= 4;
+        })(), 5000);
+
+        // Verify keyboard & mouse input roundtrip to the local RDP peer.
+        canvas->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(rdpWin, Qt::Key_A);
+        QTest::mouseClick(rdpWin, Qt::LeftButton, Qt::NoModifier, canvas->mapToScene(QPointF(20, 80)).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(srvState.keyEvents.load() >= 1 && srvState.mouseEvents.load() >= 1, 5000);
+
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QDir().mkpath(auditDir);
+            QTest::qWait(80);
+            rdpWin->grabWindow().save(auditDir + "/rdp-viewer-connected.png");
+        }
+
+        session.disconnectSession();
+        QTRY_COMPARE(session.state(), QStringLiteral("disconnected"));
+        if (const QString auditDir = qEnvironmentVariable("REACH_AUDIT_DIR"); !auditDir.isEmpty()) {
+            QDir().mkpath(auditDir);
+            QTest::qWait(80);
+            rdpWin->grabWindow().save(auditDir + "/rdp-viewer-disconnected.png");
+        }
+        delete rdpWin;
+
+        // 4. Main.qml onRdpSessionRequested + openRdpWindows GC retention + keyring save + reuse.
+        {
+            FakeKeyring rdpKeyring;
+            Backend liveBackend(dir.path() + "/live_rdp.json", nullptr, &rdpKeyring, &translator);
+            liveBackend.setToolFinder(fakeTools({"secret-tool"}));
+            const QString hostId = liveBackend.addConnection({
+                {"name", "live-win"},
+                {"protocol", "rdp"},
+                {"host", "127.0.0.1"},
+                {"port", rdpPort},
+                {"credentialMode", "inherit"},
+                {"ignoreCert", true},
+                {"fullscreen", false},
+                {"dynamicRes", true},
+            });
+            liveBackend.setSelectedId(hostId);
+            liveBackend.setPrecheckEnabled(false);
+
+            RdpSession *lastSession = nullptr;
+            QObject::connect(&liveBackend, &Backend::rdpSessionRequested, this, [&](RdpSession *s) {
+                lastSession = s;
+            });
+
+            QQmlApplicationEngine mainEngine;
+            QStringList mainWarnings;
+            QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
+                for (const QQmlError &err : errs)
+                    mainWarnings << err.toString();
+            });
+            mainEngine.rootContext()->setContextProperty("translator", &translator);
+            mainEngine.rootContext()->setContextProperty("theme", &theme);
+            mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
+            mainEngine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!mainEngine.rootObjects().isEmpty());
+
+            liveBackend.connectById(hostId);
+            QTRY_VERIFY_WITH_TIMEOUT(lastSession != nullptr, 5000);
+            mainEngine.collectGarbage();
+            QCoreApplication::processEvents();
+            QWindow *openedViewer = nullptr;
+            for (QWindow *w : QGuiApplication::topLevelWindows()) {
+                if (w->objectName() == QStringLiteral("rdpViewerWindow"))
+                    openedViewer = w;
+            }
+            QVERIFY2(openedViewer, "Main.qml did not open RdpViewerWindow");
+            QVERIFY(openedViewer->isVisible());
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("auth_required"), 8000);
+
+            // Saving from an "inherit" host switches credentialMode to "custom" so subsequent connects auto-login.
+            lastSession->retryWithCredentials(QStringLiteral("alice"), {}, QStringLiteral("secret123"), true);
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("connected"), 8000);
+            QCOMPARE(rdpKeyring.secrets.value(hostId), QStringLiteral("secret123"));
+            QCOMPARE(liveBackend.selectedConnection().value("credentialMode").toString(), QStringLiteral("custom"));
+            QCOMPARE(liveBackend.selectedConnection().value("hasKeyringPassword").toBool(), true);
+            QCOMPARE(liveBackend.selectedConnection().value("probeState").toString(), QString("online"));
+
+            openedViewer->close();
+            QCoreApplication::processEvents();
+
+            lastSession = nullptr;
+            liveBackend.connectById(hostId);
+            QTRY_VERIFY_WITH_TIMEOUT(lastSession != nullptr, 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("connected"), 8000);
+            for (QWindow *w : QGuiApplication::topLevelWindows()) {
+                if (w->objectName() == QStringLiteral("rdpViewerWindow"))
+                    w->close();
+            }
+            QCoreApplication::processEvents();
+            QVERIFY2(mainWarnings.isEmpty(), qPrintable(mainWarnings.join('\n')));
+        }
+
+        stopServer();
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void connectionDefaultsPersistAndApplyToNewHosts() {
+        QTemporaryDir xdgDir;
+        QVERIFY(xdgDir.isValid());
+        const QByteArray prevXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", xdgDir.path().toUtf8());
+        auto restoreXdg = qScopeGuard([&]() {
+            if (prevXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", prevXdg);
+        });
+
+        {
+            Backend backend;
+            backend.updateConnectionDefaults({
+                {QStringLiteral("defaultProtocol"), QStringLiteral("rdp")},
+                {QStringLiteral("rdpPort"), 3391},
+                {QStringLiteral("rdpFullscreen"), true},
+                {QStringLiteral("rdpAudio"), true},
+                {QStringLiteral("rdpDynamicRes"), false},
+                {QStringLiteral("rdpIgnoreCert"), true},
+                {QStringLiteral("rdpCredentialMode"), QStringLiteral("none")},
+                {QStringLiteral("sshExtraArgs"), QStringLiteral("-o ServerAliveInterval=30")},
+                {QStringLiteral("precheckEnabled"), false},
+                {QStringLiteral("probeTimeoutMs"), 2400},
+            });
+            const QString id = backend.addConnection({
+                {QStringLiteral("name"), QStringLiteral("default-rdp")},
+                {QStringLiteral("protocol"), QStringLiteral("rdp")},
+                {QStringLiteral("host"), QStringLiteral("10.1.2.3")},
+            });
+            QVERIFY(!id.isEmpty());
+            const QVariantMap conn = backend.selectedConnection();
+            QCOMPARE(conn.value("port").toInt(), 3391);
+            QCOMPARE(conn.value("fullscreen").toBool(), true);
+            QCOMPARE(conn.value("audio").toBool(), true);
+            QCOMPARE(conn.value("dynamicRes").toBool(), false);
+            QCOMPARE(conn.value("ignoreCert").toBool(), true);
+            QCOMPARE(conn.value("credentialMode").toString(), QString("none"));
+        }
+
+        // Reload fresh Backend against the same XDG_CONFIG_HOME and verify state.json persistence.
+        Backend reloaded;
+        const QVariantMap d = reloaded.connectionDefaults();
+        QCOMPARE(d.value("defaultProtocol").toString(), QString("rdp"));
+        QCOMPARE(d.value("rdpPort").toInt(), 3391);
+        QCOMPARE(d.value("rdpFullscreen").toBool(), true);
+        QCOMPARE(d.value("rdpAudio").toBool(), true);
+        QCOMPARE(d.value("rdpDynamicRes").toBool(), false);
+        QCOMPARE(d.value("rdpIgnoreCert").toBool(), true);
+        QCOMPARE(d.value("sshExtraArgs").toString(), QString("-o ServerAliveInterval=30"));
+        QCOMPARE(d.value("precheckEnabled").toBool(), false);
+        QCOMPARE(d.value("probeTimeoutMs").toInt(), 2400);
+        QCOMPARE(reloaded.defaultPortFor(QStringLiteral("rdp")), 3391);
     }
 };
 

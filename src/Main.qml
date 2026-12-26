@@ -15,6 +15,7 @@ ApplicationWindow {
     onActiveChanged: if (active) backend.refreshTools()
 
     property var openVncWindows: []
+    property var openRdpWindows: []
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -54,7 +55,7 @@ ApplicationWindow {
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
         || rdpLoginDialog.opened || unreachableDialog.opened
-        || groupDialog.opened || folderPickerDialog.opened
+        || groupDialog.opened || folderPickerDialog.opened || settingsDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || hostMoreMenu.opened || groupContextMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
@@ -196,6 +197,28 @@ ApplicationWindow {
         function onRdpErrorDialog(id, name, reason, certError) {
             unreachableDialog.openLaunchError(id, name, "rdp", reason)
         }
+        function onRdpSessionRequested(session) {
+            const comp = Qt.createComponent("qrc:/RdpViewerWindow.qml")
+            if (comp.status !== Component.Ready) {
+                console.warn("RdpViewerWindow load error:", comp.errorString())
+                return
+            }
+            const viewer = comp.createObject(null, { session: session }) as Window
+            if (!viewer) {
+                console.warn("RdpViewerWindow createObject returned null")
+                return
+            }
+            win.openRdpWindows = win.openRdpWindows.concat([viewer])
+            viewer.closing.connect(function() {
+                win.openRdpWindows = win.openRdpWindows.filter(function(w) { return w !== viewer })
+            })
+            if (session && session.startFullscreen)
+                viewer.showFullScreen()
+            else
+                viewer.show()
+            viewer.raise()
+            viewer.requestActivate()
+        }
         function onVncSessionRequested(session) {
             const comp = Qt.createComponent("qrc:/VncViewerWindow.qml")
             if (comp.status !== Component.Ready) {
@@ -220,7 +243,6 @@ ApplicationWindow {
     function missingClientTitle(proto) {
         switch (proto) {
         case "vnc": return qsTr("VNC client not installed")
-        case "rdp": return qsTr("RDP client not installed")
         case "ssh": return qsTr("SSH client not installed")
         case "web": return qsTr("No browser launcher found")
         default: return ""
@@ -230,7 +252,6 @@ ApplicationWindow {
     function missingClientDetail(proto) {
         switch (proto) {
         case "vnc": return qsTr("Requires tigervnc (or remmina / krdc).")
-        case "rdp": return qsTr("Requires freerdp.")
         case "ssh": return qsTr("Requires openssh.")
         case "web": return qsTr("Requires Chromium or Chrome.")
         default: return ""
@@ -262,6 +283,7 @@ ApplicationWindow {
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+?"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !win.dialogOpen || settingsDialog.opened; onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut {
@@ -384,6 +406,35 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.margins: win.compactSidebar ? 8 : 12
                         spacing: 10
+
+                        // Minimal typographic brand bar above workspace switcher.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 2
+                            Layout.rightMargin: 2
+                            spacing: 6
+
+                            Label {
+                                text: "Reach"
+                                font.family: theme.monoFont
+                                font.pixelSize: theme.fontPx(15)
+                                font.bold: true
+                                font.letterSpacing: 0.4
+                                color: theme.foreground
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Label {
+                                visible: !win.compactSidebar
+                                text: "v" + Qt.application.version
+                                font.family: theme.monoFont
+                                font.pixelSize: theme.fontPx(10)
+                                color: theme.textFaint
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                        }
 
                         // Workspace Switcher header.
                         Rectangle {
@@ -928,6 +979,26 @@ size: 13
                                 onClicked: importExportPopup.openExport()
                                 contentItem: Item {
                                     IconGlyph { anchors.centerIn: parent; name: "upload"; size: 14; color: theme.foreground }
+                                }
+                            }
+                            Button {
+                                id: settingsBtn
+                                objectName: "settingsButton"
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: 34
+                                implicitHeight: theme.spacePx(32)
+                                topInset: 0
+                                bottomInset: 0
+                                padding: 0
+                                flat: true
+                                Material.roundedScale: theme.radius
+                                focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Settings")
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Settings")
+                                onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings()
+                                contentItem: Item {
+                                    IconGlyph { anchors.centerIn: parent; name: "settings"; size: 14; color: theme.foreground }
                                 }
                             }
                             Button {
@@ -2384,33 +2455,6 @@ size: 28
                                             }
                                         }
                                         Button {
-                                            Layout.fillWidth: true
-                                            Layout.minimumWidth: 34
-                                            Layout.alignment: Qt.AlignVCenter
-                                            implicitWidth: cpyRow.implicitWidth + 12
-                                            implicitHeight: 34
-                                            topInset: 0
-                                            bottomInset: 0
-                                            verticalPadding: 0
-                                            flat: true
-                                            leftPadding: 4
-                                            rightPadding: 4
-                                            Material.roundedScale: theme.radius
-                                            focusPolicy: Qt.NoFocus
-                                            Accessible.name: qsTr("Copy")
-                                            ToolTip.visible: win.compactInspector && hovered
-                                            ToolTip.text: qsTr("Copy")
-                                            onClicked: backend.copyTarget(win.selected.id)
-                                            contentItem: RowLayout {
-                                                id: cpyRow
-                                                spacing: 4
-                                                Item { Layout.fillWidth: true }
-                                                IconGlyph { name: "copy"; size: 13; color: theme.foreground }
-                                                Label { visible: !win.compactInspector; text: qsTr("Copy"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
-                                                Item { Layout.fillWidth: true }
-                                            }
-                                        }
-                                        Button {
                                             id: moreBtn
                                             objectName: "moreButton"
                                             Layout.alignment: Qt.AlignVCenter
@@ -3370,6 +3414,7 @@ size: 28
 
     ConnectionDialog { id: connectionDialog }
     CredentialDialog { id: credentialDialog }
+    SettingsDialog { id: settingsDialog }
     WorkspaceDialog { id: workspaceDialog }
     ImportExportDialog { id: importExportPopup }
     RdpLoginDialog { id: rdpLoginDialog }

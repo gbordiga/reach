@@ -26,6 +26,7 @@
 #include "filepicker.h"
 #include "keyring.h"
 #include "translator.h"
+#include "rdpviewer.h"
 #include "vncviewer.h"
 
 namespace {
@@ -151,12 +152,17 @@ void Backend::loadMultiWorkspaceStore() {
         m_workspaces.append(ws);
     }
 
-    // Restore last active workspace ID from state.json.
+    // Restore last active workspace ID and standard connection defaults from state.json.
     QString preferredId;
     QFile stateFile(m_statePath);
     if (stateFile.open(QIODevice::ReadOnly)) {
         const QJsonObject obj = QJsonDocument::fromJson(stateFile.readAll()).object();
         preferredId = obj.value(QStringLiteral("activeWorkspaceId")).toString();
+        if (obj.contains(QStringLiteral("connectionDefaults"))) {
+            m_defaults = ConnectionDefaults::fromJson(obj.value(QStringLiteral("connectionDefaults")).toObject());
+            m_precheckEnabled = m_defaults.precheckEnabled;
+            m_probeTimeoutMs = m_defaults.probeTimeoutMs;
+        }
     }
     m_activeWorkspaceIndex = 0;
     if (!preferredId.isEmpty()) {
@@ -173,6 +179,7 @@ void Backend::saveState() {
     QDir().mkpath(info.absolutePath());
     QJsonObject obj{
         {QStringLiteral("activeWorkspaceId"), currentWorkspace().meta.id},
+        {QStringLiteral("connectionDefaults"), m_defaults.toJson()},
     };
     QSaveFile file(m_statePath);
     file.setDirectWriteFallback(false);
@@ -227,11 +234,13 @@ void Backend::setLaunchRunner(LaunchRunner runner) {
 }
 
 void Backend::setProbeTimeoutMs(int timeoutMs) {
-    m_probeTimeoutMs = qMax(100, timeoutMs);
+    m_probeTimeoutMs = qBound(100, timeoutMs, 15000);
+    m_defaults.probeTimeoutMs = qMax(200, m_probeTimeoutMs);
 }
 
 void Backend::setPrecheckEnabled(bool enabled) {
     m_precheckEnabled = enabled;
+    m_defaults.precheckEnabled = enabled;
 }
 
 void Backend::loadDemoData() {
@@ -368,10 +377,7 @@ QVariantMap Backend::selectedCredential() const {
 }
 
 QVariantMap Backend::availableTools() const {
-    const bool hasFreeRdp = !m_toolFinder(QStringLiteral("sdl-freerdp3")).isEmpty()
-        || !m_toolFinder(QStringLiteral("xfreerdp3")).isEmpty()
-        || !m_toolFinder(QStringLiteral("wlfreerdp3")).isEmpty()
-        || !m_toolFinder(QStringLiteral("xfreerdp")).isEmpty();
+    const bool hasFreeRdp = true; // Built-in libfreerdp3 viewer is compiled directly into reach.
     const bool hasSsh = !m_toolFinder(QStringLiteral("ssh")).isEmpty();
     const bool hasVnc = true; // Built-in libvncclient viewer is compiled directly into reach.
     const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
@@ -389,8 +395,6 @@ QVariantMap Backend::availableTools() const {
 
 QString Backend::installPackageForProtocol(const QString &protocol) const {
     const QString p = protocol.toLower();
-    if (p == QStringLiteral("rdp"))
-        return QStringLiteral("freerdp");
     if (p == QStringLiteral("ssh"))
         return QStringLiteral("openssh");
     if (p == QStringLiteral("web"))
@@ -1203,7 +1207,49 @@ void Backend::clearFilters() {
 // --- Host CRUD ---
 
 QString Backend::addConnection(const QVariantMap &data, const QString &password) {
-    Connection c = Connection::fromVariantMap(data);
+    QVariantMap effective = data;
+    const QString proto = effective.value(QStringLiteral("protocol"), m_defaults.defaultProtocol)
+                              .toString()
+                              .trimmed()
+                              .toLower();
+    if (!effective.contains(QStringLiteral("protocol")))
+        effective.insert(QStringLiteral("protocol"), proto);
+    if (!effective.contains(QStringLiteral("credentialMode"))) {
+        if (proto == QStringLiteral("ssh"))
+            effective.insert(QStringLiteral("credentialMode"), m_defaults.sshCredentialMode);
+        else if (proto == QStringLiteral("rdp"))
+            effective.insert(QStringLiteral("credentialMode"), m_defaults.rdpCredentialMode);
+        else if (proto == QStringLiteral("vnc"))
+            effective.insert(QStringLiteral("credentialMode"), m_defaults.vncCredentialMode);
+    }
+    if (proto == QStringLiteral("ssh") && !effective.contains(QStringLiteral("extraArgs")))
+        effective.insert(QStringLiteral("extraArgs"), m_defaults.sshExtraArgs);
+    if (proto == QStringLiteral("rdp")) {
+        if (!effective.contains(QStringLiteral("fullscreen")))
+            effective.insert(QStringLiteral("fullscreen"), m_defaults.rdpFullscreen);
+        if (!effective.contains(QStringLiteral("dynamicRes")))
+            effective.insert(QStringLiteral("dynamicRes"), m_defaults.rdpDynamicRes);
+        if (!effective.contains(QStringLiteral("audio")))
+            effective.insert(QStringLiteral("audio"), m_defaults.rdpAudio);
+        if (!effective.contains(QStringLiteral("ignoreCert")))
+            effective.insert(QStringLiteral("ignoreCert"), m_defaults.rdpIgnoreCert);
+    } else if (proto == QStringLiteral("vnc")) {
+        if (!effective.contains(QStringLiteral("ignoreCert")))
+            effective.insert(QStringLiteral("ignoreCert"), m_defaults.vncIgnoreCert);
+    } else if (proto == QStringLiteral("web")) {
+        if (!effective.contains(QStringLiteral("useTls")))
+            effective.insert(QStringLiteral("useTls"), m_defaults.webUseTls);
+        if (!effective.contains(QStringLiteral("ignoreCert")))
+            effective.insert(QStringLiteral("ignoreCert"), m_defaults.webIgnoreCert);
+    }
+    if (!effective.contains(QStringLiteral("port")) || effective.value(QStringLiteral("port")).toInt() <= 0) {
+        const bool tls = effective.value(QStringLiteral("useTls"), true).toBool();
+        const int configuredDefault = m_defaults.defaultPort(proto, tls);
+        if (configuredDefault != Connection::defaultPort(proto, tls))
+            effective.insert(QStringLiteral("port"), configuredDefault);
+    }
+
+    Connection c = Connection::fromVariantMap(effective);
     if (c.probeHost().isEmpty()) {
         setRawError(tr("Host cannot be empty."));
         return {};
@@ -1606,8 +1652,6 @@ QVariantMap Backend::buildRdpPromptInfo(const Connection &conn, const ResolvedCr
 QString Backend::missingToolMessage(const QString &protocol, const QString &fallback) const {
     if (protocol == QStringLiteral("vnc"))
         return tr("No VNC client installed — run: omarchy pkg add tigervnc (or remmina / krdc).");
-    if (protocol == QStringLiteral("rdp"))
-        return tr("No RDP client installed — run: omarchy pkg add freerdp.");
     if (protocol == QStringLiteral("ssh"))
         return tr("SSH client not installed — run: omarchy pkg add openssh.");
     if (protocol == QStringLiteral("web"))
@@ -1742,12 +1786,21 @@ void Backend::proceedAfterPrecheck(const Connection &conn, bool forcePrompt) {
         && !resolved.keyringId.isEmpty() && m_keyring && !m_demoMode) {
         m_keyring->lookup(resolved.keyringId, [this, liveConn, resolved](bool ok, const QString &secret, const QString &err) {
             if (!ok) {
+                if (!m_hasCustomLaunchRunner) {
+                    launchWithPassword(liveConn, resolved, {});
+                    return;
+                }
                 emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(
                     liveConn, resolved, err.isEmpty() ? tr("No password found in keyring.") : err));
                 return;
             }
             launchWithPassword(liveConn, resolved, secret);
         });
+        return;
+    }
+
+    if (!forcePrompt && !m_hasCustomLaunchRunner) {
+        launchWithPassword(liveConn, resolved, {});
         return;
     }
 
@@ -1918,6 +1971,47 @@ void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Con
 #endif
 }
 
+void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
+                             const QString &password) {
+    const bool canSave = !m_demoMode && m_keyring
+        && !m_toolFinder(QStringLiteral("secret-tool")).isEmpty();
+    auto *session = new RdpSession(
+        conn.id,
+        conn.name.isEmpty() ? conn.probeHost() : conn.name,
+        conn.probeHost(),
+        conn.effectivePort(),
+        resolved.username,
+        resolved.domain,
+        password,
+        conn.ignoreCert,
+        conn.fullscreen,
+        conn.audio,
+        conn.dynamicRes,
+        canSave,
+        this);
+    connect(session, &RdpSession::saveCredentialsRequested, this,
+            [this](const QString &hostId, const QString &user, const QString &domain,
+                   const QString &pwd, bool saveFlag) {
+                storeSecretForHostOrCredential(hostId, user, domain, pwd, saveFlag);
+            });
+    connect(session, &RdpSession::windowClosed, session, &QObject::deleteLater);
+    const QString wsId = currentWorkspace().meta.id;
+    const QString hostId = conn.id;
+    connect(session, &RdpSession::stateChanged, this, [this, session, hostId, wsId]() {
+        if (currentWorkspace().meta.id != wsId)
+            return;
+        if (session->state() == QStringLiteral("connected")) {
+            m_probes.insert(hostId, {ProbeState::Online, 1});
+            rebuildView();
+        } else if (session->state() == QStringLiteral("error")) {
+            m_probes.insert(hostId, {ProbeState::Offline, -1});
+            rebuildView();
+        }
+    });
+    // RdpViewerWindow starts the session once window/fullscreen geometry settles.
+    emit rdpSessionRequested(session);
+}
+
 void Backend::openVncSession(const Connection &conn, const ResolvedCredential &resolved,
                              const QString &password) {
     const bool canSave = !m_demoMode && m_keyring
@@ -1970,14 +2064,7 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
     if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("vnc")) {
         openVncSession(conn, resolved, password);
     } else if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
-        int monitorFd = -1;
-        QString logPath;
-        if (!launchDetachedWatchable(cmd.program, cmd.args, payload, &monitorFd, &logPath, &err)) {
-            setRawError(err);
-            emit launchFailed(conn.id, conn.name, conn.protocol, err);
-            return;
-        }
-        watchEarlyRdpExit(monitorFd, logPath, conn, resolved, currentWorkspace().meta.id);
+        openRdpSession(conn, resolved, password);
     } else if (!m_launchRunner(cmd, payload, &err)) {
         setRawError(err);
         emit launchFailed(conn.id, conn.name, conn.protocol, err);
@@ -2179,7 +2266,25 @@ void Backend::clearStatus() {
 }
 
 int Backend::defaultPortFor(const QString &protocol, bool useTls) const {
-    return Connection::defaultPort(protocol, useTls);
+    return m_defaults.defaultPort(protocol, useTls);
+}
+
+void Backend::updateConnectionDefaults(const QVariantMap &defaults) {
+    m_defaults = ConnectionDefaults::fromVariantMap(defaults, m_defaults);
+    m_precheckEnabled = m_defaults.precheckEnabled;
+    m_probeTimeoutMs = m_defaults.probeTimeoutMs;
+    saveState();
+    emit connectionDefaultsChanged();
+    setStatus(StatusKind::DefaultsSaved, false);
+}
+
+void Backend::resetConnectionDefaults() {
+    m_defaults = ConnectionDefaults{};
+    m_precheckEnabled = m_defaults.precheckEnabled;
+    m_probeTimeoutMs = m_defaults.probeTimeoutMs;
+    saveState();
+    emit connectionDefaultsChanged();
+    setStatus(StatusKind::DefaultsReset, false);
 }
 
 void Backend::setStatus(StatusKind kind, bool isError, const QStringList &args, int count, int count2) {
@@ -2305,6 +2410,12 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::InstallingPackage:
         m_statusMessage = tr("Opening installer for %1…").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::DefaultsSaved:
+        m_statusMessage = tr("Saved default connection settings");
+        break;
+    case StatusKind::DefaultsReset:
+        m_statusMessage = tr("Reset default connection settings");
         break;
     case StatusKind::RawError:
         m_statusMessage = m_statusArgs.value(0);

@@ -16,7 +16,7 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hyp
 - **Open interoperability + optional Royal TS import:** import/export Reach Workspace JSON and standard OpenSSH `~/.ssh/config` blocks. Unencrypted Royal TS `.rtsz` XML import is available as an optional migration option and automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
 - **Four protocols, native launchers:**
   - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so auth or host errors stay readable
-  - **RDP** via FreeRDP 3 (`sdl-freerdp3` / `xfreerdp3`) with `/cert:tofu`, `+dynamic-resolution`, `/clipboard`, optional `/sound`, `/f`, and keyring passwords piped over an anonymous stdin pipe (`/from-stdin:force`)
+  - **RDP** via built-in native Qt Quick viewer powered by `libfreerdp3`, with Display Control dynamic resolution (adapting automatically to tiled or `F11`/`Super+F` fullscreen layouts without grabbing compositor shortcuts), bidirectional clipboard, optional audio playback, TOFU + changed-certificate verification, and OS keyring credentials
   - **VNC** via built-in native Qt Quick viewer powered by `libvncserver` (`libvncclient`), with fit/1:1 scaling, view-only toggle, clipboard sync, `Ctrl+Alt+Del`, and OS keyring password prompts
   - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports cleanly as `web` `/ui/`)
 - **On-demand TCP reachability checks:** asynchronous parallel probes with millisecond latency badges and symbol tags for unreachable hosts. No background polling.
@@ -44,6 +44,7 @@ Reach organizes **Workspaces** of SSH, RDP, VNC, and Web consoles (including hyp
 | `Delete` | Delete selected item (with usage warning for credentials) |
 | `1` – `5` | Filter protocol (`All`, `SSH`, `RDP`, `VNC`, `Web`) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
+| `Ctrl+,` | Open settings (standard connection defaults) |
 | `?` or `F1` | Show or hide keyboard shortcuts |
 | `Escape` | Close popup/dialog or clear search |
 | `Q` or `Ctrl+Q` | Quit |
@@ -70,9 +71,9 @@ All commands also accept `--config <file>` to operate on a single workspace file
 
 ### Dependencies (Arch / Omarchy)
 
-- Build: `base-devel`, `cmake`, `pkgconf`, `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`, `libvncserver`
-- Runtime (included in Omarchy base + Reach): `libvncserver` (built-in VNC), `openssh` (SSH), `libsecret` (`secret-tool` keyring), `xdg-desktop-portal`
-- Optional protocol clients (`omarchy pkg add freerdp`): `freerdp` (RDP)
+- Build: `base-devel`, `cmake`, `pkgconf`, `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`, `libvncserver`, `freerdp`
+- Runtime (included in Omarchy base + Reach): `freerdp` (`libfreerdp3` built-in RDP), `libvncserver` (`libvncclient` built-in VNC), `openssh` (SSH), `libsecret` (`secret-tool` keyring), `xdg-desktop-portal`
+- Optional protocol clients: `chromium` (Web)
 
 ### Commands
 
