@@ -84,14 +84,14 @@ public:
     QString certFingerprint() const { return m_certFingerprint; }
     QString certOldFingerprint() const { return m_certOldFingerprint; }
 
-    Q_INVOKABLE void start(int initialWidth = 0, int initialHeight = 0);
+    Q_INVOKABLE void start(int initialWidth = 0, int initialHeight = 0, double devicePixelRatio = 1.0);
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void retryWithCredentials(const QString &username, const QString &domain,
                                           const QString &password, bool savePassword);
     Q_INVOKABLE void retryWithCertificateTrust(bool saveNewCert);
     Q_INVOKABLE void disconnectSession();
     Q_INVOKABLE void notifyWindowClosed();
-    Q_INVOKABLE void requestRemoteResize(int width, int height);
+    Q_INVOKABLE void requestRemoteResize(int width, int height, double devicePixelRatio = 1.0);
     Q_INVOKABLE void sendCtrlAltDel();
     Q_INVOKABLE void sendWinKey();
     Q_INVOKABLE void sendClipboardText(const QString &text);
@@ -108,6 +108,8 @@ public:
     static quint32 qtKeyToRdpScancode(const QKeyEvent *ev);
     static quint32 x11KeycodeToRdpScancode(quint32 keycode);
     static QSize clampRemoteDimensions(int width, int height);
+    static quint32 computeDesktopScaleFactor(double devicePixelRatio);
+    static quint32 computeDeviceScaleFactor(quint32 desktopScaleFactor);
     static bool isAuthFailureCode(quint32 errorCode);
 
 signals:
@@ -134,6 +136,8 @@ private:
         bool down = false;
         int width = 0;
         int height = 0;
+        quint32 desktopScaleFactor = 100;
+        quint32 deviceScaleFactor = 100;
     };
 
     void runWorker(quint64 generation);
@@ -165,6 +169,9 @@ private:
     bool m_canSaveCredentials = false;
     int m_initialWidth = 1280;
     int m_initialHeight = 800;
+    double m_devicePixelRatio = 1.0;
+    quint32 m_desktopScaleFactor = 100;
+    quint32 m_deviceScaleFactor = 100;
 
     QString m_state = QStringLiteral("idle");
     QString m_errorMessage;
@@ -209,6 +216,7 @@ private:
     std::atomic<bool> m_certPromptTriggered{false};
     int m_lastRequestedWidth = 0;
     int m_lastRequestedHeight = 0;
+    quint32 m_lastRequestedDesktopScale = 100;
     std::thread m_worker;
 };
 

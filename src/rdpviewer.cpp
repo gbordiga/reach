@@ -11,11 +11,13 @@
 #include <QMouseEvent>
 #include <QMutexLocker>
 #include <QPainter>
+#include <QQuickWindow>
 #include <QPixmap>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -112,6 +114,8 @@ struct ReachRdpContext {
     bool hasPendingResize = false;
     int pendingResizeW = 0;
     int pendingResizeH = 0;
+    UINT32 pendingDesktopScale = 100;
+    UINT32 pendingDeviceScale = 100;
 };
 
 ReachRdpContext *asReachContext(rdpContext *context) {
@@ -148,11 +152,15 @@ QString fromUtf16LeBuffer(const BYTE *data, UINT32 sizeBytes) {
     return text;
 }
 
-UINT sendMonitorLayout(ReachRdpContext *ctx, int width, int height) {
+UINT sendMonitorLayout(ReachRdpContext *ctx, int width, int height,
+                       UINT32 desktopScaleFactor, UINT32 deviceScaleFactor) {
     if (!ctx || !ctx->disp || !ctx->disp->SendMonitorLayout)
         return CHANNEL_RC_NOT_CONNECTED;
 
     const QSize clamped = RdpSession::clampRemoteDimensions(width, height);
+    const UINT32 desktopScale = std::clamp<UINT32>(desktopScaleFactor, 100, 500);
+    const UINT32 deviceScale = RdpSession::computeDeviceScaleFactor(desktopScale);
+    Q_UNUSED(deviceScaleFactor);
     DISPLAY_CONTROL_MONITOR_LAYOUT layout{};
     layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
     layout.Left = 0;
@@ -162,8 +170,8 @@ UINT sendMonitorLayout(ReachRdpContext *ctx, int width, int height) {
     layout.PhysicalWidth = static_cast<UINT32>(clamped.width());
     layout.PhysicalHeight = static_cast<UINT32>(clamped.height());
     layout.Orientation = 0; // 0 = Landscape
-    layout.DesktopScaleFactor = 100;
-    layout.DeviceScaleFactor = 100;
+    layout.DesktopScaleFactor = desktopScale;
+    layout.DeviceScaleFactor = deviceScale;
     return ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
 }
 
@@ -241,7 +249,8 @@ struct RdpCallbacks {
         auto *ctx = static_cast<ReachRdpContext *>(disp ? disp->custom : nullptr);
         if (ctx && ctx->hasPendingResize) {
             ctx->hasPendingResize = false;
-            (void)sendMonitorLayout(ctx, ctx->pendingResizeW, ctx->pendingResizeH);
+            (void)sendMonitorLayout(ctx, ctx->pendingResizeW, ctx->pendingResizeH,
+                                    ctx->pendingDesktopScale, ctx->pendingDeviceScale);
         }
         return CHANNEL_RC_OK;
     }
@@ -757,6 +766,22 @@ QSize RdpSession::clampRemoteDimensions(int width, int height) {
     return QSize(w, h);
 }
 
+quint32 RdpSession::computeDesktopScaleFactor(double devicePixelRatio) {
+    if (!std::isfinite(devicePixelRatio) || devicePixelRatio <= 0.0)
+        return 100;
+    const int pct = static_cast<int>(std::lround(devicePixelRatio * 100.0));
+    return static_cast<quint32>(std::clamp(pct, 100, 500));
+}
+
+quint32 RdpSession::computeDeviceScaleFactor(quint32 desktopScaleFactor) {
+    // MS-RDPEDISP only allows 100, 140, or 180.
+    if (desktopScaleFactor >= 160)
+        return 180;
+    if (desktopScaleFactor >= 120)
+        return 140;
+    return 100;
+}
+
 bool RdpSession::isAuthFailureCode(quint32 errorCode) {
     switch (errorCode) {
     case FREERDP_ERROR_AUTHENTICATION_FAILED:
@@ -778,16 +803,22 @@ bool RdpSession::isAuthFailureCode(quint32 errorCode) {
     }
 }
 
-void RdpSession::start(int initialWidth, int initialHeight) {
+void RdpSession::start(int initialWidth, int initialHeight, double devicePixelRatio) {
     stopWorker();
     if (initialWidth > 0 && initialHeight > 0) {
         const QSize clamped = clampRemoteDimensions(initialWidth, initialHeight);
         m_initialWidth = clamped.width();
         m_initialHeight = clamped.height();
     }
+    if (std::isfinite(devicePixelRatio) && devicePixelRatio > 0.0) {
+        m_devicePixelRatio = devicePixelRatio;
+        m_desktopScaleFactor = computeDesktopScaleFactor(devicePixelRatio);
+        m_deviceScaleFactor = computeDeviceScaleFactor(m_desktopScaleFactor);
+    }
     m_stopRequested.store(false);
     m_lastRequestedWidth = 0;
     m_lastRequestedHeight = 0;
+    m_lastRequestedDesktopScale = m_desktopScaleFactor;
     m_certPromptTriggered.store(false);
     setCertificateDetails({}, {}, {}, {}, {});
     {
@@ -814,7 +845,8 @@ void RdpSession::start(int initialWidth, int initialHeight) {
 
 void RdpSession::reconnect() {
     start(m_lastRequestedWidth > 0 ? m_lastRequestedWidth : m_initialWidth,
-          m_lastRequestedHeight > 0 ? m_lastRequestedHeight : m_initialHeight);
+          m_lastRequestedHeight > 0 ? m_lastRequestedHeight : m_initialHeight,
+          m_devicePixelRatio);
 }
 
 void RdpSession::retryWithCredentials(const QString &username, const QString &domain,
@@ -848,21 +880,34 @@ void RdpSession::notifyWindowClosed() {
     emit windowClosed();
 }
 
-void RdpSession::requestRemoteResize(int width, int height) {
+void RdpSession::requestRemoteResize(int width, int height, double devicePixelRatio) {
     if (!m_dynamicResolution || m_state != QStringLiteral("connected"))
         return;
     const QSize clamped = clampRemoteDimensions(width, height);
-    if (clamped.width() == m_remoteWidth && clamped.height() == m_remoteHeight)
+    const double effDpr = (std::isfinite(devicePixelRatio) && devicePixelRatio > 0.0)
+        ? devicePixelRatio
+        : m_devicePixelRatio;
+    const quint32 desktopScale = computeDesktopScaleFactor(effDpr);
+    const quint32 deviceScale = computeDeviceScaleFactor(desktopScale);
+    if (clamped.width() == m_remoteWidth && clamped.height() == m_remoteHeight
+        && desktopScale == m_desktopScaleFactor)
         return;
-    if (clamped.width() == m_lastRequestedWidth && clamped.height() == m_lastRequestedHeight)
+    if (clamped.width() == m_lastRequestedWidth && clamped.height() == m_lastRequestedHeight
+        && desktopScale == m_lastRequestedDesktopScale)
         return;
+    m_devicePixelRatio = effDpr;
+    m_desktopScaleFactor = desktopScale;
+    m_deviceScaleFactor = deviceScale;
     m_lastRequestedWidth = clamped.width();
     m_lastRequestedHeight = clamped.height();
+    m_lastRequestedDesktopScale = desktopScale;
 
     OutgoingEvent ev;
     ev.type = OutgoingEvent::Resize;
     ev.width = clamped.width();
     ev.height = clamped.height();
+    ev.desktopScaleFactor = desktopScale;
+    ev.deviceScaleFactor = deviceScale;
     enqueueEvent(std::move(ev));
 }
 
@@ -1167,6 +1212,8 @@ void RdpSession::runWorker(quint64 generation) {
 
     settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, static_cast<UINT32>(initialSize.width())) == TRUE;
     settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, static_cast<UINT32>(initialSize.height())) == TRUE;
+    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, m_desktopScaleFactor) == TRUE;
+    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, m_deviceScaleFactor) == TRUE;
     settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32) == TRUE;
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE) == TRUE;
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, m_ignoreCert ? TRUE : FALSE) == TRUE;
@@ -1259,11 +1306,14 @@ void RdpSession::runWorker(quint64 generation) {
                     break;
                 case OutgoingEvent::Resize:
                     if (ctx->disp && ctx->disp->SendMonitorLayout) {
-                        (void)sendMonitorLayout(ctx, ev.width, ev.height);
+                        (void)sendMonitorLayout(ctx, ev.width, ev.height,
+                                                ev.desktopScaleFactor, ev.deviceScaleFactor);
                     } else {
                         ctx->hasPendingResize = true;
                         ctx->pendingResizeW = ev.width;
                         ctx->pendingResizeH = ev.height;
+                        ctx->pendingDesktopScale = ev.desktopScaleFactor;
+                        ctx->pendingDeviceScale = ev.deviceScaleFactor;
                     }
                     break;
                 case OutgoingEvent::ClipboardAdvertise:
@@ -1573,7 +1623,16 @@ void RdpCanvasItem::paint(QPainter *painter) {
     const QRectF target = computeTargetRect();
     if (target.isEmpty())
         return;
-    m_session->paintTo(painter, target, m_fitToWindow);
+    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
+        ? window()->effectiveDevicePixelRatio()
+        : 1.0;
+    const qreal physTargetW = target.width() * dpr;
+    const qreal physTargetH = target.height() * dpr;
+    const bool exact1to1 = std::abs(physTargetW - m_session->remoteWidth()) <= 1.5
+        && std::abs(physTargetH - m_session->remoteHeight()) <= 1.5;
+    // Skip bilinear filtering whenever the framebuffer already matches hardware pixels 1:1.
+    const bool smooth = m_fitToWindow && !exact1to1;
+    m_session->paintTo(painter, target, smooth);
 }
 
 QRectF RdpCanvasItem::computeTargetRect() const {
@@ -1584,14 +1643,26 @@ QRectF RdpCanvasItem::computeTargetRect() const {
     if (rw <= 0 || rh <= 0 || width() <= 0 || height() <= 0)
         return {};
 
-    if (!m_fitToWindow)
-        return QRectF(0, 0, rw, rh);
+    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
+        ? window()->effectiveDevicePixelRatio()
+        : 1.0;
+
+    if (!m_fitToWindow) {
+        const qreal dw = rw / dpr;
+        const qreal dh = rh / dpr;
+        return QRectF(0, 0, dw, dh);
+    }
 
     const qreal scale = std::min(width() / static_cast<qreal>(rw),
                                  height() / static_cast<qreal>(rh));
     const qreal dw = rw * scale;
     const qreal dh = rh * scale;
-    return QRectF((width() - dw) * 0.5, (height() - dh) * 0.5, dw, dh);
+    // Snap origin and size to the physical pixel grid so 1:1 lines never straddle subpixels.
+    const qreal px = std::round((width() - dw) * 0.5 * dpr) / dpr;
+    const qreal py = std::round((height() - dh) * 0.5 * dpr) / dpr;
+    const qreal pw = std::round(dw * dpr) / dpr;
+    const qreal ph = std::round(dh * dpr) / dpr;
+    return QRectF(px, py, pw, ph);
 }
 
 bool RdpCanvasItem::mapToRemote(const QPointF &localPos, int *outX, int *outY) const {
@@ -1611,8 +1682,14 @@ bool RdpCanvasItem::mapToRemote(const QPointF &localPos, int *outX, int *outY) c
 }
 
 void RdpCanvasItem::updateContentSize() {
-    const QSize next = m_session
-        ? QSize(m_session->remoteWidth(), m_session->remoteHeight())
+    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
+        ? window()->effectiveDevicePixelRatio()
+        : 1.0;
+    const int rw = m_session ? m_session->remoteWidth() : 0;
+    const int rh = m_session ? m_session->remoteHeight() : 0;
+    const QSize next = (rw > 0 && rh > 0)
+        ? QSize(std::max(1, static_cast<int>(std::ceil(rw / dpr))),
+                std::max(1, static_cast<int>(std::ceil(rh / dpr))))
         : QSize();
     if (m_contentSize == next)
         return;

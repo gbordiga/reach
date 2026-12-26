@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Window
 import Reach 1.0
 
 ApplicationWindow {
@@ -13,6 +14,10 @@ ApplicationWindow {
     property bool showDiagnostics: false
     property bool startedSession: false
     property int startupWaits: 0
+
+    readonly property real deviceScale: (Screen.devicePixelRatio && Screen.devicePixelRatio > 0) ? Screen.devicePixelRatio : 1.0
+    readonly property int physicalViewportWidth: Math.round(viewport.width * deviceScale)
+    readonly property int physicalViewportHeight: Math.round(viewport.height * deviceScale)
 
     readonly property bool isFullscreen: visibility === Window.FullScreen
     readonly property bool connected: session !== null && session.state === "connected"
@@ -69,9 +74,9 @@ ApplicationWindow {
             return
         }
         startedSession = true
-        const w = readyGeometry ? Math.round(viewport.width) : 1280
-        const h = readyGeometry ? Math.round(viewport.height) : 800
-        session.start(w, h)
+        const w = readyGeometry ? physicalViewportWidth : Math.round(1280 * deviceScale)
+        const h = readyGeometry ? physicalViewportHeight : Math.round(800 * deviceScale)
+        session.start(w, h, deviceScale)
     }
 
     function scheduleRemoteResize() {
@@ -138,7 +143,9 @@ ApplicationWindow {
         onTriggered: {
             if (rdpWin.session && rdpWin.connected && rdpWin.session.dynamicResolution
                     && viewport.width >= 200 && viewport.height >= 200) {
-                rdpWin.session.requestRemoteResize(Math.round(viewport.width), Math.round(viewport.height))
+                rdpWin.session.requestRemoteResize(rdpWin.physicalViewportWidth,
+                                                   rdpWin.physicalViewportHeight,
+                                                   rdpWin.deviceScale)
             }
         }
     }
@@ -164,8 +171,8 @@ ApplicationWindow {
                 canvas.forceActiveFocus()
                 if (rdpWin.session.dynamicResolution
                         && viewport.width >= 200 && viewport.height >= 200
-                        && (Math.abs(Math.round(viewport.width) - rdpWin.session.remoteWidth) > 2
-                            || Math.abs(Math.round(viewport.height) - rdpWin.session.remoteHeight) > 2)) {
+                        && (Math.abs(rdpWin.physicalViewportWidth - rdpWin.session.remoteWidth) > 2
+                            || Math.abs(rdpWin.physicalViewportHeight - rdpWin.session.remoteHeight) > 2)) {
                     resizeTimer.restart()
                 }
             } else if (rdpWin.session.state === "cert_required") {

@@ -2002,6 +2002,15 @@ Host app-internal
         QCOMPARE(RdpSession::clampRemoteDimensions(1921, 1081), QSize(1920, 1081));
         QCOMPARE(RdpSession::clampRemoteDimensions(120, 140), QSize(200, 200));
         QCOMPARE(RdpSession::clampRemoteDimensions(9999, 9999), QSize(8192, 8192));
+        QCOMPARE(RdpSession::computeDesktopScaleFactor(1.0), quint32(100));
+        QCOMPARE(RdpSession::computeDesktopScaleFactor(1.6), quint32(160));
+        QCOMPARE(RdpSession::computeDesktopScaleFactor(2.0), quint32(200));
+        QCOMPARE(RdpSession::computeDesktopScaleFactor(6.0), quint32(500));
+        QCOMPARE(RdpSession::computeDesktopScaleFactor(0.0), quint32(100));
+        QCOMPARE(RdpSession::computeDeviceScaleFactor(100), quint32(100));
+        QCOMPARE(RdpSession::computeDeviceScaleFactor(140), quint32(140));
+        QCOMPARE(RdpSession::computeDeviceScaleFactor(160), quint32(180));
+        QCOMPARE(RdpSession::computeDeviceScaleFactor(200), quint32(180));
         QCOMPARE(RdpSession::x11KeycodeToRdpScancode(108), static_cast<quint32>(RDP_SCANCODE_RMENU));
         QCOMPARE(RdpSession::x11KeycodeToRdpScancode(105), static_cast<quint32>(RDP_SCANCODE_RCONTROL));
         QCOMPARE(RdpSession::x11KeycodeToRdpScancode(133), static_cast<quint32>(RDP_SCANCODE_LWIN));
