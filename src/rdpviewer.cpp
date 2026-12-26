@@ -1710,7 +1710,18 @@ void RdpCanvasItem::refreshRemoteCursor() {
         return;
     }
     if (!img.isNull()) {
-        setCursor(QCursor(QPixmap::fromImage(img), hot.x(), hot.y()));
+        // FreeRDP delivers cursor bitmaps in remote physical pixels when HiDPI scaling
+        // is active; tag the pixmap with the window DPR so Wayland doesn't scale it twice.
+        const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
+            ? window()->effectiveDevicePixelRatio()
+            : 1.0;
+        QPixmap pm = QPixmap::fromImage(img);
+        pm.setDevicePixelRatio(dpr);
+        const int hotX = std::clamp(static_cast<int>(std::lround(hot.x() / dpr)),
+                                    0, std::max(0, static_cast<int>(std::lround(img.width() / dpr)) - 1));
+        const int hotY = std::clamp(static_cast<int>(std::lround(hot.y() / dpr)),
+                                    0, std::max(0, static_cast<int>(std::lround(img.height() / dpr)) - 1));
+        setCursor(QCursor(pm, hotX, hotY));
         return;
     }
     setCursor(Qt::ArrowCursor);

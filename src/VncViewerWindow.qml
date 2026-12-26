@@ -100,6 +100,7 @@ ApplicationWindow {
             spacing: 0
 
             ViewerToolbar {
+                visible: !vncWin.isFullscreen
                 Layout.fillWidth: true
                 protocol: "vnc"
                 hostName: vncWin.session ? vncWin.session.title : qsTr("VNC")

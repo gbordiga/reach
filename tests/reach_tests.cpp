@@ -146,9 +146,10 @@ void verifyViewerToolbar(QQuickWindow *window, const QString &protocol, QObject 
 
     click(fullscreen);
     QTRY_COMPARE(window->visibility(), QWindow::FullScreen);
-    QTRY_VERIFY(fits(options) && fits(close));
-    click(fullscreen);
+    QTRY_VERIFY(!options->isVisible() && !close->isVisible());
+    QTest::keyClick(window, Qt::Key_F11);
     QTRY_COMPARE(window->visibility(), QWindow::Windowed);
+    QTRY_VERIFY(fits(options) && fits(close));
 }
 
 void closeViewerFromToolbar(QWindow *window, const QString &protocol) {

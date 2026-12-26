@@ -205,6 +205,7 @@ ApplicationWindow {
             spacing: 0
 
             ViewerToolbar {
+                visible: !rdpWin.isFullscreen
                 Layout.fillWidth: true
                 protocol: "rdp"
                 hostName: rdpWin.session ? (rdpWin.session.hostName || rdpWin.session.host) : qsTr("RDP")
