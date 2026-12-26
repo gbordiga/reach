@@ -1616,6 +1616,43 @@ void RdpCanvasItem::setViewOnly(bool viewOnly) {
     emit viewOnlyChanged();
 }
 
+qreal RdpCanvasItem::devicePixelRatio() const {
+    if (window() && window()->effectiveDevicePixelRatio() > 0.0)
+        return window()->effectiveDevicePixelRatio();
+    return 1.0;
+}
+
+void RdpCanvasItem::trackWindowDpr() {
+    if (m_dprConn)
+        QObject::disconnect(m_dprConn);
+    const qreal current = devicePixelRatio();
+    if (std::abs(current - m_lastDpr) > 0.001) {
+        m_lastDpr = current;
+        emit devicePixelRatioChanged();
+        updateContentSize();
+        refreshRemoteCursor();
+        update();
+    }
+    if (QQuickWindow *win = window()) {
+        m_dprConn = connect(win, &QWindow::screenChanged, this, [this]() {
+            const qreal next = devicePixelRatio();
+            if (std::abs(next - m_lastDpr) > 0.001) {
+                m_lastDpr = next;
+                emit devicePixelRatioChanged();
+                updateContentSize();
+                refreshRemoteCursor();
+                update();
+            }
+        });
+    }
+}
+
+void RdpCanvasItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemSceneChange || change == ItemDevicePixelRatioHasChanged)
+        trackWindowDpr();
+}
+
 void RdpCanvasItem::paint(QPainter *painter) {
     painter->fillRect(boundingRect(), Qt::black);
     if (!m_session)
@@ -1623,9 +1660,7 @@ void RdpCanvasItem::paint(QPainter *painter) {
     const QRectF target = computeTargetRect();
     if (target.isEmpty())
         return;
-    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
-        ? window()->effectiveDevicePixelRatio()
-        : 1.0;
+    const qreal dpr = devicePixelRatio();
     const qreal physTargetW = target.width() * dpr;
     const qreal physTargetH = target.height() * dpr;
     const bool exact1to1 = std::abs(physTargetW - m_session->remoteWidth()) <= 1.5
@@ -1643,9 +1678,7 @@ QRectF RdpCanvasItem::computeTargetRect() const {
     if (rw <= 0 || rh <= 0 || width() <= 0 || height() <= 0)
         return {};
 
-    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
-        ? window()->effectiveDevicePixelRatio()
-        : 1.0;
+    const qreal dpr = devicePixelRatio();
 
     if (!m_fitToWindow) {
         const qreal dw = rw / dpr;
@@ -1682,9 +1715,7 @@ bool RdpCanvasItem::mapToRemote(const QPointF &localPos, int *outX, int *outY) c
 }
 
 void RdpCanvasItem::updateContentSize() {
-    const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
-        ? window()->effectiveDevicePixelRatio()
-        : 1.0;
+    const qreal dpr = devicePixelRatio();
     const int rw = m_session ? m_session->remoteWidth() : 0;
     const int rh = m_session ? m_session->remoteHeight() : 0;
     const QSize next = (rw > 0 && rh > 0)
@@ -1710,17 +1741,25 @@ void RdpCanvasItem::refreshRemoteCursor() {
         return;
     }
     if (!img.isNull()) {
-        // FreeRDP delivers cursor bitmaps in remote physical pixels when HiDPI scaling
-        // is active; tag the pixmap with the window DPR so Wayland doesn't scale it twice.
-        const qreal dpr = (window() && window()->effectiveDevicePixelRatio() > 0.0)
-            ? window()->effectiveDevicePixelRatio()
-            : 1.0;
-        QPixmap pm = QPixmap::fromImage(img);
-        pm.setDevicePixelRatio(dpr);
+        // Wayland wl_surface.set_buffer_scale only accepts integer scales; passing a
+        // fractional DPR (e.g. 1.6) directly on QPixmap can be truncated to 1 and blow
+        // up the cursor. Scale to the true logical size at an integer bufferScale instead.
+        const qreal dpr = devicePixelRatio();
+        const int bufferScale = std::max(1, static_cast<int>(std::ceil(dpr)));
+        const qreal logicalW = img.width() / dpr;
+        const qreal logicalH = img.height() / dpr;
+        QImage scaledImg = img;
+        if (std::abs(bufferScale - dpr) > 0.01) {
+            const int targetW = std::max(1, static_cast<int>(std::lround(logicalW * bufferScale)));
+            const int targetH = std::max(1, static_cast<int>(std::lround(logicalH * bufferScale)));
+            scaledImg = img.scaled(targetW, targetH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+        QPixmap pm = QPixmap::fromImage(scaledImg);
+        pm.setDevicePixelRatio(bufferScale);
         const int hotX = std::clamp(static_cast<int>(std::lround(hot.x() / dpr)),
-                                    0, std::max(0, static_cast<int>(std::lround(img.width() / dpr)) - 1));
+                                    0, std::max(0, static_cast<int>(std::lround(logicalW)) - 1));
         const int hotY = std::clamp(static_cast<int>(std::lround(hot.y() / dpr)),
-                                    0, std::max(0, static_cast<int>(std::lround(img.height() / dpr)) - 1));
+                                    0, std::max(0, static_cast<int>(std::lround(logicalH)) - 1));
         setCursor(QCursor(pm, hotX, hotY));
         return;
     }

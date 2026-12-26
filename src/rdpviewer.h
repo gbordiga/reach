@@ -227,6 +227,7 @@ class RdpCanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool fitToWindow READ fitToWindow WRITE setFitToWindow NOTIFY fitToWindowChanged)
     Q_PROPERTY(bool viewOnly READ viewOnly WRITE setViewOnly NOTIFY viewOnlyChanged)
     Q_PROPERTY(QSize contentSize READ contentSize NOTIFY contentSizeChanged)
+    Q_PROPERTY(qreal devicePixelRatio READ devicePixelRatio NOTIFY devicePixelRatioChanged)
 
 public:
     explicit RdpCanvasItem(QQuickItem *parent = nullptr);
@@ -241,6 +242,7 @@ public:
     void setViewOnly(bool viewOnly);
 
     QSize contentSize() const { return m_contentSize; }
+    qreal devicePixelRatio() const;
 
     Q_INVOKABLE void releaseAllHeldKeys();
 
@@ -251,8 +253,10 @@ signals:
     void fitToWindowChanged();
     void viewOnlyChanged();
     void contentSizeChanged();
+    void devicePixelRatioChanged();
 
 protected:
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
     bool event(QEvent *ev) override;
     void mousePressEvent(QMouseEvent *ev) override;
     void mouseMoveEvent(QMouseEvent *ev) override;
@@ -268,6 +272,9 @@ private:
     bool mapToRemote(const QPointF &localPos, int *outX, int *outY) const;
     void updateContentSize();
     void refreshRemoteCursor();
+    void trackWindowDpr();
+    qreal m_lastDpr = 1.0;
+    QMetaObject::Connection m_dprConn;
 
     RdpSession *m_session = nullptr;
     bool m_fitToWindow = true;

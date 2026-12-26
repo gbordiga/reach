@@ -15,7 +15,9 @@ ApplicationWindow {
     property bool startedSession: false
     property int startupWaits: 0
 
-    readonly property real deviceScale: (Screen.devicePixelRatio && Screen.devicePixelRatio > 0) ? Screen.devicePixelRatio : 1.0
+    // Use the window's effectiveDevicePixelRatio (wp_fractional_scale_v1, e.g. 1.6),
+    // NOT Screen.devicePixelRatio (which Wayland reports as integer ceil, e.g. 2).
+    readonly property real deviceScale: (canvas && canvas.devicePixelRatio > 0) ? canvas.devicePixelRatio : 1.0
     readonly property int physicalViewportWidth: Math.round(viewport.width * deviceScale)
     readonly property int physicalViewportHeight: Math.round(viewport.height * deviceScale)
 
@@ -288,6 +290,10 @@ ApplicationWindow {
                         viewOnly: false
                         width: flick.contentWidth
                         height: flick.contentHeight
+                        onDevicePixelRatioChanged: {
+                            if (rdpWin.connected)
+                                rdpWin.scheduleRemoteResize()
+                        }
                     }
                 }
 
