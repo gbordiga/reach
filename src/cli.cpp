@@ -1,5 +1,7 @@
 #include "cli.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -50,10 +52,10 @@ void writeErr(const QString &text) {
 QString helpText() {
     return QStringLiteral(
         "Usage:\n"
-        "  reach [open] [--demo] [<file>]\n"
+        "  reach [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
         "  reach workspaces list|create|remove [--json]\n"
         "  reach credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
-        "  reach list [--workspace <name>] [--config <file>] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
+        "  reach list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
         "  reach add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
         "  reach remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  reach import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
@@ -218,6 +220,77 @@ int runCli(const QStringList &rawArgs) {
         return 1;
     }
 
+    if (cmd == QStringLiteral("list")) {
+        const bool allWorkspaces = takeFlag(args, QStringLiteral("--all-workspaces"));
+        const bool favoritesOnly = takeFlag(args, QStringLiteral("--favorites"));
+        const QString proto = takeOption(args, QStringLiteral("--protocol")).toLower();
+        const QString group = takeOption(args, QStringLiteral("--group"));
+        const QString search = takeOption(args, QStringLiteral("--search"));
+
+        QJsonArray arr;
+        QStringList lines;
+        auto appendWorkspaceHosts = [&](const WorkspaceData &source, const QString &wsSlug) {
+            for (const Connection &c : source.hosts) {
+                if (favoritesOnly && !c.favorite)
+                    continue;
+                if (!proto.isEmpty() && c.protocol != proto)
+                    continue;
+                if (!group.isEmpty() && c.group != group && !c.group.startsWith(group + QStringLiteral(" / ")))
+                    continue;
+                const ResolvedCredential r = source.resolveCredential(c);
+                if (!search.isEmpty() && !c.matchesSearch(search, r.credentialName + QLatin1Char(' ') + r.username))
+                    continue;
+                QJsonObject obj = c.toJson();
+                const QString displayTarget = c.displayTarget(r.username, r.domain);
+                if (allWorkspaces) {
+                    obj.insert(QStringLiteral("displayTarget"), displayTarget);
+                    obj.insert(QStringLiteral("workspaceId"), source.meta.id);
+                    obj.insert(QStringLiteral("workspaceSlug"), wsSlug);
+                    obj.insert(QStringLiteral("workspaceName"), source.meta.name);
+                    obj.insert(QStringLiteral("workspaceColor"), source.meta.color);
+                }
+                arr.append(obj);
+                if (allWorkspaces) {
+                    lines << QStringLiteral("%1  [%2]  %3  %4  (%5)")
+                                 .arg(c.id.left(8), c.protocol.toUpper(), source.meta.name, c.name, displayTarget);
+                } else {
+                    lines << QStringLiteral("%1  [%2]  %3  (%4)")
+                                 .arg(c.id.left(8), c.protocol.toUpper(), c.name, displayTarget);
+                }
+            }
+        };
+
+        if (allWorkspaces && configArg.isEmpty()) {
+            const QString wsDir = defaultWorkspacesDir();
+            QList<QPair<QString, WorkspaceData>> loaded;
+            for (const QFileInfo &fi : QDir(wsDir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+                WorkspaceData item;
+                if (loadWorkspaceFile(fi.filePath(), &item, nullptr))
+                    loaded.append({fi.completeBaseName(), item});
+            }
+            std::sort(loaded.begin(), loaded.end(), [](const auto &a, const auto &b) {
+                return a.second.meta.name.compare(b.second.meta.name, Qt::CaseInsensitive) < 0;
+            });
+            for (const auto &entry : loaded)
+                appendWorkspaceHosts(entry.second, entry.first);
+        } else {
+            const QString targetPath = resolveTargetPath(configArg, workspaceArg);
+            WorkspaceData singleWs;
+            QString loadErr;
+            if (!loadWorkspaceFile(targetPath, &singleWs, &loadErr)) {
+                writeErr(loadErr);
+                return 1;
+            }
+            appendWorkspaceHosts(singleWs, QFileInfo(targetPath).completeBaseName());
+        }
+
+        if (jsonOut)
+            writeOut(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+        else if (!lines.isEmpty())
+            writeOut(lines.join(QLatin1Char('\n')));
+        return 0;
+    }
+
     const QString targetPath = resolveTargetPath(configArg, workspaceArg);
     WorkspaceData ws;
     QString err;
@@ -298,32 +371,6 @@ int runCli(const QStringList &rawArgs) {
         }
         writeErr(QStringLiteral("Unknown credentials subcommand: %1").arg(sub));
         return 1;
-    }
-
-    if (cmd == QStringLiteral("list")) {
-        const QString proto = takeOption(args, QStringLiteral("--protocol")).toLower();
-        const QString group = takeOption(args, QStringLiteral("--group"));
-        const QString search = takeOption(args, QStringLiteral("--search"));
-
-        QJsonArray arr;
-        QStringList lines;
-        for (const Connection &c : ws.hosts) {
-            if (!proto.isEmpty() && c.protocol != proto)
-                continue;
-            if (!group.isEmpty() && c.group != group && !c.group.startsWith(group + QStringLiteral(" / ")))
-                continue;
-            const ResolvedCredential r = ws.resolveCredential(c);
-            if (!search.isEmpty() && !c.matchesSearch(search, r.credentialName + QLatin1Char(' ') + r.username))
-                continue;
-            arr.append(c.toJson());
-            lines << QStringLiteral("%1  [%2]  %3  (%4)")
-                         .arg(c.id.left(8), c.protocol.toUpper(), c.name, c.displayTarget(r.username, r.domain));
-        }
-        if (jsonOut)
-            writeOut(QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
-        else if (!lines.isEmpty())
-            writeOut(lines.join(QLatin1Char('\n')));
-        return 0;
     }
 
     if (cmd == QStringLiteral("add")) {

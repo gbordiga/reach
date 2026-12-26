@@ -120,6 +120,7 @@ public:
                                      const QString &defaultCredentialId, const QString &notes = {});
     Q_INVOKABLE bool deleteWorkspace(const QString &id);
     Q_INVOKABLE void switchWorkspace(const QString &id);
+    Q_INVOKABLE bool openConnectionTarget(const QString &workspaceRef, const QString &hostId);
     Q_INVOKABLE void setColumnWidths(int sidebarWidth, int inspectorWidth);
 
     // Navigation & filters.

@@ -85,6 +85,20 @@ cmake --install build --prefix ~/.local
 
 Run `reach --demo` to explore sample workspaces, groups, and credentials without touching your config.
 
+## Omarchy Bar Plugin
+
+Reach ships a matching Omarchy bar widget (`io.github.gbordiga.reach-panel`) under `share/omarchy-plugin/io.github.gbordiga.reach-panel/` and installs it to `/usr/share/reach/omarchy-plugin/io.github.gbordiga.reach-panel` (or `~/.local/share/reach/omarchy-plugin/io.github.gbordiga.reach-panel`).
+
+Link and enable it on the bar:
+
+```bash
+ln -sfn /usr/share/reach/omarchy-plugin/io.github.gbordiga.reach-panel ~/.config/omarchy/plugins/io.github.gbordiga.reach-panel
+omarchy plugin enable io.github.gbordiga.reach-panel
+omarchy bar put io.github.gbordiga.reach-panel --section right
+```
+
+It reads favorites across all workspaces via `reach list --all-workspaces --favorites --json` and launches them through `reach open --workspace <slug> --connect <id>` (reusing Reach's credential inheritance, OS keyring integration, and built-in RDP/VNC viewers).
+
 ## Notes on packaging & CI
 
 `.github/workflows/test.yml` reads dependencies from `omacom/omarchy-pkgs` once `pkgbuilds/reach/PKGBUILD` lands there and falls back to Reach's Arch dependency list until then so CI runs cleanly on every push.

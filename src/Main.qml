@@ -57,7 +57,8 @@ ApplicationWindow {
         || rdpLoginDialog.opened || unreachableDialog.opened
         || groupDialog.opened || folderPickerDialog.opened || settingsDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
-        || workspacePopup.opened || hostMoreMenu.opened || groupContextMenu.opened || help.opened
+        || workspacePopup.opened || hostMoreMenu.opened || groupContextMenu.opened
+        || sidebarTransferMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
 
     readonly property var selected: backend.selectedConnection
@@ -359,6 +360,8 @@ ApplicationWindow {
                 help.close()
             } else if (groupContextMenu.opened) {
                 groupContextMenu.close()
+            } else if (sidebarTransferMenu.opened) {
+                sidebarTransferMenu.close()
             } else if (hostMoreMenu.opened) {
                 hostMoreMenu.close()
             } else if (importExportPopup.opened) {
@@ -921,103 +924,166 @@ size: 13
                             color: win.dividerColor
                         }
 
-                        // Compact bottom actions.
-                        RowLayout {
+                        // Two-tier bottom actions: primary contextual CTA + evenly spaced utilities.
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 2
+                            spacing: 6
 
                             Button {
+                                id: newBtn
                                 objectName: "newButton"
+                                readonly property string actionLabel: win.isCredView ? qsTr("New credential") : qsTr("New host")
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitHeight: theme.spacePx(32)
+                                Layout.minimumWidth: 0
+                                implicitHeight: theme.spacePx(34)
                                 topInset: 0
                                 bottomInset: 0
                                 verticalPadding: 0
-                                leftPadding: 6
-                                rightPadding: 6
-                                flat: true
+                                leftPadding: 10
+                                rightPadding: 10
+                                clip: true
                                 Material.roundedScale: theme.radius
                                 focusPolicy: Qt.NoFocus
+                                Accessible.name: actionLabel
+                                ToolTip.visible: hovered && newBtnLabel.truncated
+                                ToolTip.text: actionLabel
                                 onClicked: win.isCredView ? credentialDialog.openNew() : connectionDialog.openNew(backend.groupFilter)
+                                background: Rectangle {
+                                    radius: Math.min(6, theme.radius)
+                                    color: newBtn.down ? win.pressedBg : (newBtn.hovered ? win.hoverBg : win.panelColor)
+                                    border.width: 1
+                                    border.color: newBtn.hovered ? theme.accent : win.borderColor
+                                }
                                 contentItem: RowLayout {
-                                    spacing: 5
-                                    IconGlyph { name: "plus"; size: 13; color: theme.foreground }
-                                    Label { text: qsTr("New"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                                    spacing: 6
+                                    Item { Layout.fillWidth: true }
+                                    IconGlyph {
+                                        name: "plus"
+                                        size: 13
+                                        color: theme.accent
+                                    }
+                                    Label {
+                                        id: newBtnLabel
+                                        text: newBtn.actionLabel
+                                        font.pixelSize: theme.fontPx(12)
+                                        font.bold: true
+                                        color: theme.foreground
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: Math.max(0, newBtn.availableWidth - 19)
+                                    }
+                                    Item { Layout.fillWidth: true }
                                 }
                             }
-                            Button {
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: 34
-                                implicitHeight: theme.spacePx(32)
-                                topInset: 0
-                                bottomInset: 0
-                                padding: 0
-                                flat: true
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                Accessible.name: qsTr("Import")
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Import")
-                                onClicked: importExportPopup.openImport()
-                                contentItem: Item {
-                                    IconGlyph { anchors.centerIn: parent; name: "download"; size: 14; color: theme.foreground }
+
+                            RowLayout {
+                                id: sidebarUtilityRow
+                                objectName: "sidebarUtilityRow"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: theme.spacePx(30)
+                                spacing: 4
+
+                                Button {
+                                    id: transferBtn
+                                    objectName: "transferMenuButton"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.preferredHeight: theme.spacePx(30)
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitHeight: theme.spacePx(30)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    padding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Import / Export")
+                                    ToolTip.visible: hovered && !sidebarTransferMenu.opened
+                                    ToolTip.text: qsTr("Import / Export")
+                                    onClicked: sidebarTransferMenu.opened ? sidebarTransferMenu.close() : sidebarTransferMenu.openFor(transferBtn)
+                                    background: Rectangle {
+                                        implicitHeight: theme.spacePx(30)
+                                        radius: Math.min(4, theme.radius)
+                                        color: transferBtn.down ? win.pressedBg : ((transferBtn.hovered || sidebarTransferMenu.opened) ? win.hoverBg : "transparent")
+                                    }
+                                    contentItem: Item {
+                                        RowLayout {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            IconGlyph {
+                                                name: "arrow-up-down"
+                                                size: 14
+                                                color: (transferBtn.hovered || sidebarTransferMenu.opened) ? theme.foreground : win.mutedColor
+                                            }
+                                            IconGlyph {
+                                                name: "chevron-down"
+                                                size: 9
+                                                color: (transferBtn.hovered || sidebarTransferMenu.opened) ? theme.foreground : win.mutedColor
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                            Button {
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: 34
-                                implicitHeight: theme.spacePx(32)
-                                topInset: 0
-                                bottomInset: 0
-                                padding: 0
-                                flat: true
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                Accessible.name: qsTr("Export")
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Export")
-                                onClicked: importExportPopup.openExport()
-                                contentItem: Item {
-                                    IconGlyph { anchors.centerIn: parent; name: "upload"; size: 14; color: theme.foreground }
+
+                                Button {
+                                    id: settingsBtn
+                                    objectName: "settingsButton"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.preferredHeight: theme.spacePx(30)
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitHeight: theme.spacePx(30)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    padding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Settings")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Settings")
+                                    onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings()
+                                    background: Rectangle {
+                                        implicitHeight: theme.spacePx(30)
+                                        radius: Math.min(4, theme.radius)
+                                        color: settingsBtn.down ? win.pressedBg : (settingsBtn.hovered ? win.hoverBg : "transparent")
+                                    }
+                                    contentItem: Item {
+                                        IconGlyph {
+                                            anchors.centerIn: parent
+                                            name: "settings"
+                                            size: 14
+                                            color: settingsBtn.hovered ? theme.foreground : win.mutedColor
+                                        }
+                                    }
                                 }
-                            }
-                            Button {
-                                id: settingsBtn
-                                objectName: "settingsButton"
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: 34
-                                implicitHeight: theme.spacePx(32)
-                                topInset: 0
-                                bottomInset: 0
-                                padding: 0
-                                flat: true
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                Accessible.name: qsTr("Settings")
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Settings")
-                                onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings()
-                                contentItem: Item {
-                                    IconGlyph { anchors.centerIn: parent; name: "settings"; size: 14; color: theme.foreground }
-                                }
-                            }
-                            Button {
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: 34
-                                implicitHeight: theme.spacePx(32)
-                                topInset: 0
-                                bottomInset: 0
-                                padding: 0
-                                flat: true
-                                Material.roundedScale: theme.radius
-                                focusPolicy: Qt.NoFocus
-                                Accessible.name: qsTr("Keyboard shortcuts")
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Keyboard shortcuts")
-                                onClicked: help.opened ? help.close() : help.open()
-                                contentItem: Item {
-                                    IconGlyph { anchors.centerIn: parent; name: "help"; size: 14; color: theme.foreground }
+
+                                Button {
+                                    id: shortcutsBtn
+                                    objectName: "shortcutsButton"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.preferredHeight: theme.spacePx(30)
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitHeight: theme.spacePx(30)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    padding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Keyboard shortcuts")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Keyboard shortcuts")
+                                    onClicked: help.opened ? help.close() : help.open()
+                                    background: Rectangle {
+                                        implicitHeight: theme.spacePx(30)
+                                        radius: Math.min(4, theme.radius)
+                                        color: shortcutsBtn.down ? win.pressedBg : (shortcutsBtn.hovered ? win.hoverBg : "transparent")
+                                    }
+                                    contentItem: Item {
+                                        IconGlyph {
+                                            anchors.centerIn: parent
+                                            name: "help"
+                                            size: 14
+                                            color: shortcutsBtn.hovered ? theme.foreground : win.mutedColor
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3407,6 +3473,86 @@ size: 28
     RdpLoginDialog { id: rdpLoginDialog }
     GroupDialog { id: groupDialog }
     FolderPickerDialog { id: folderPickerDialog }
+
+    Menu {
+        id: sidebarTransferMenu
+        objectName: "transferMenu"
+        parent: Overlay.overlay
+        width: 220
+        padding: 4
+        modal: true
+        focus: true
+        background: Rectangle {
+            implicitWidth: 220
+            color: theme.background
+            border.color: win.borderColor
+            border.width: 1
+            radius: Math.min(6, theme.radius)
+        }
+
+        function openFor(anchorItem) {
+            const targetRoot = Overlay.overlay || win.contentItem
+            const pos = anchorItem.mapToItem(targetRoot, win.rightToLeft ? anchorItem.width - width : 0, 0)
+            const menuH = contentItem ? (contentItem.implicitHeight + topPadding + bottomPadding) : 80
+            x = Math.max(8, Math.min(pos.x, targetRoot.width - width - 8))
+            y = Math.max(8, pos.y - menuH - 6)
+            open()
+        }
+
+        MenuItem {
+            id: transferImportItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Import…")
+            onTriggered: importExportPopup.openImport()
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "download"; size: 13; color: theme.foreground }
+                Label {
+                    Layout.fillWidth: true
+                    text: transferImportItem.text
+                    font.pixelSize: 12
+                    color: theme.foreground
+                }
+                Label {
+                    text: "I"
+                    font.family: theme.monoFont
+                    font.pixelSize: 10
+                    color: win.mutedColor
+                }
+            }
+        }
+
+        MenuItem {
+            id: transferExportItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Export…")
+            onTriggered: importExportPopup.openExport()
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "upload"; size: 13; color: theme.foreground }
+                Label {
+                    Layout.fillWidth: true
+                    text: transferExportItem.text
+                    font.pixelSize: 12
+                    color: theme.foreground
+                }
+                Label {
+                    text: "Ctrl+Shift+E"
+                    font.family: theme.monoFont
+                    font.pixelSize: 10
+                    color: win.mutedColor
+                }
+            }
+        }
+    }
 
     Menu {
         id: groupContextMenu

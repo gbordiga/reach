@@ -1,0 +1,30 @@
+{
+  "title": "Reach",
+  "tooltip.empty": "No favorites yet",
+  "tooltip.summary": {
+    "one": "Reach · %1 favorite across %2 workspaces",
+    "other": "Reach · %1 favorites across %2 workspaces"
+  },
+  "meta.loading": "Loading favorites…",
+  "meta.error": "Could not load favorites",
+  "meta.empty": "No favorite hosts",
+  "meta.summary": {
+    "one": "%1 favorite · %2 workspaces",
+    "other": "%1 favorites · %2 workspaces"
+  },
+  "meta.summarySingle": {
+    "one": "%1 favorite",
+    "other": "%1 favorites"
+  },
+  "action.connect": "Connect",
+  "action.refresh": "Refresh favorites",
+  "action.openApp": "Open Reach",
+  "filter.all": "All",
+  "search.placeholder": "Filter favorites…",
+  "search.empty": "No matching favorites",
+  "empty.title": "No favorite connections yet",
+  "empty.body": "Star hosts in any Reach workspace to launch them quickly from the bar.",
+  "error.missing": "The reach command was not found in PATH.",
+  "error.parse": "Could not parse the favorites list returned by reach.",
+  "error.timeout": "Timed out while loading favorites from reach."
+}

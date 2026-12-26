@@ -116,6 +116,7 @@
     "one": "Eksporterede %Ln vært",
     "other": "Eksporterede %Ln værter"
   },
+  "Export…": "Eksportér…",
   "Extra SSH args (e.g. -J bastion)": "Ekstra SSH-argumenter (f.eks. -J bastion)",
   "Failed to connect to VNC server %1:%2.": "Kunne ikke oprette forbindelse til VNC-serveren %1:%2.",
   "Favorite": "Favorit",
@@ -148,6 +149,7 @@
   "Ignore certificate errors": "Ignorér certifikatfejl",
   "Import": "Importér",
   "Import (JSON, SSH config, .rtsz)": "Importér (JSON, SSH config, .rtsz)",
+  "Import / Export": "Importér / Eksportér",
   "Import OpenSSH Config": "Importér OpenSSH-konfiguration",
   "Import Royal TS XML": "Importér Royal TS XML",
   "Import SSH hosts, users, ports, identity files, and ProxyJump rules.": "Importér SSH-værter, brugere, porte, nøglefiler og ProxyJump-regler.",
@@ -183,7 +185,6 @@
   "NOTES": "NOTER",
   "Name": "Navn",
   "Never": "Aldrig",
-  "New": "Ny",
   "New credential": "Ny legitimation",
   "New folder": "Ny mappe",
   "New host": "Ny vært",

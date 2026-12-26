@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(reach VERSION 0.8.1 LANGUAGES CXX)
+project(reach VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,4 +47,5 @@ install(FILES share/reach.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicati
 install(FILES share/reach.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES share/icons/arcade/reach.svg.tpl DESTINATION ${CMAKE_INSTALL_DATADIR}/omarchy/icons/arcade)
 install(FILES share/icons/papercraft/reach.svg.tpl DESTINATION ${CMAKE_INSTALL_DATADIR}/omarchy/icons/papercraft)
+install(DIRECTORY share/omarchy-plugin/io.github.gbordiga.reach-panel DESTINATION ${CMAKE_INSTALL_DATADIR}/reach/omarchy-plugin)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/reach)

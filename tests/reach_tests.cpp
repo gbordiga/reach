@@ -947,6 +947,59 @@ Host app-internal
         const QByteArray sData = sf.readAll();
         QVERIFY(sData.contains("User ops"));
         QVERIFY(sData.contains("IdentityFile ~/.ssh/id_ed25519"));
+
+        // --all-workspaces --favorites returns only favorited hosts across workspaces with workspace metadata.
+        QTemporaryDir xdgDir;
+        const QString wsDir = xdgDir.filePath("reach/workspaces");
+        QDir().mkpath(wsDir);
+        WorkspaceData wsA;
+        wsA.meta.id = QStringLiteral("ws-a");
+        wsA.meta.name = QStringLiteral("Alpha");
+        wsA.meta.color = QStringLiteral("green");
+        Connection favA;
+        favA.id = QStringLiteral("fav-a");
+        favA.name = QStringLiteral("alpha-ssh");
+        favA.protocol = QStringLiteral("ssh");
+        favA.host = QStringLiteral("10.0.0.1");
+        favA.port = 22;
+        favA.favorite = true;
+        Connection nonFavA = favA;
+        nonFavA.id = QStringLiteral("nonfav-a");
+        nonFavA.name = QStringLiteral("alpha-hidden");
+        nonFavA.favorite = false;
+        wsA.hosts = {favA, nonFavA};
+        QVERIFY(saveWorkspaceFile(wsDir + "/alpha.json", wsA, nullptr));
+
+        WorkspaceData wsB;
+        wsB.meta.id = QStringLiteral("ws-b");
+        wsB.meta.name = QStringLiteral("Beta");
+        wsB.meta.color = QStringLiteral("orange");
+        Connection favB;
+        favB.id = QStringLiteral("fav-b");
+        favB.name = QStringLiteral("beta-rdp");
+        favB.protocol = QStringLiteral("rdp");
+        favB.host = QStringLiteral("10.0.0.2");
+        favB.port = 3389;
+        favB.favorite = true;
+        wsB.hosts = {favB};
+        QVERIFY(saveWorkspaceFile(wsDir + "/beta.json", wsB, nullptr));
+
+        QProcess favProc;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("XDG_CONFIG_HOME"), xdgDir.path());
+        favProc.setProcessEnvironment(env);
+        favProc.start(bin, {"list", "--all-workspaces", "--favorites", "--json"});
+        QVERIFY(favProc.waitForFinished(5000));
+        QCOMPARE(favProc.exitCode(), 0);
+        const QJsonArray favArr = QJsonDocument::fromJson(favProc.readAllStandardOutput()).array();
+        QCOMPARE(favArr.size(), 2);
+        QCOMPARE(favArr[0].toObject().value("workspaceName").toString(), QStringLiteral("Alpha"));
+        QCOMPARE(favArr[0].toObject().value("workspaceSlug").toString(), QStringLiteral("alpha"));
+        QCOMPARE(favArr[0].toObject().value("workspaceColor").toString(), QStringLiteral("green"));
+        QCOMPARE(favArr[0].toObject().value("id").toString(), QStringLiteral("fav-a"));
+        QCOMPARE(favArr[1].toObject().value("workspaceName").toString(), QStringLiteral("Beta"));
+        QCOMPARE(favArr[1].toObject().value("id").toString(), QStringLiteral("fav-b"));
+        QVERIFY(!favArr[0].toObject().contains("password"));
     }
 
     void themeFallsBack() {
@@ -1636,16 +1689,52 @@ Host app-internal
                            insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint());
         QTRY_COMPARE(backend.inspectorWidth(), 0);
 
-        // Responsive narrow window shrinks smoothly down to 640x480 without clipping the center pane.
+        // Responsive narrow window shrinks smoothly down to 640x480 without clipping the center pane
+        // or overlapping sidebar footer buttons.
+        auto verifySidebarFooter = [&]() {
+            auto *sb = item(window->contentItem(), "sidebarPane");
+            auto *newButton = item(sb, "newButton");
+            auto *transferButton = item(sb, "transferMenuButton");
+            auto *settingsButton = item(sb, "settingsButton");
+            auto *shortcutsButton = item(sb, "shortcutsButton");
+            QVERIFY(sb && newButton && transferButton && settingsButton && shortcutsButton);
+            const QRectF sbRect(sb->mapToScene(QPointF(0, 0)), QSizeF(sb->width(), sb->height()));
+            const QRectF newRect(newButton->mapToScene(QPointF(0, 0)), QSizeF(newButton->width(), newButton->height()));
+            const QRectF trRect(transferButton->mapToScene(QPointF(0, 0)), QSizeF(transferButton->width(), transferButton->height()));
+            const QRectF setRect(settingsButton->mapToScene(QPointF(0, 0)), QSizeF(settingsButton->width(), settingsButton->height()));
+            const QRectF scRect(shortcutsButton->mapToScene(QPointF(0, 0)), QSizeF(shortcutsButton->width(), shortcutsButton->height()));
+            QVERIFY2(newRect.left() >= sbRect.left() && newRect.right() <= sbRect.right(), "newButton overflows sidebar");
+            QVERIFY2(newRect.bottom() <= trRect.top() + 0.5, "newButton overlaps utility row");
+            QVERIFY2(trRect.right() <= setRect.left() + 0.5, "transferMenuButton overlaps settingsButton");
+            QVERIFY2(setRect.right() <= scRect.left() + 0.5, "settingsButton overlaps shortcutsButton");
+            QVERIFY2(trRect.left() >= sbRect.left() && scRect.right() <= sbRect.right(), "utility buttons overflow sidebar");
+            QVERIFY2(qAbs(trRect.center().y() - setRect.center().y()) < 1.0 && qAbs(setRect.center().y() - scRect.center().y()) < 1.0,
+                     qPrintable(QString("utility buttons misaligned vertically: tr=%1 set=%2 sc=%3")
+                                    .arg(trRect.center().y()).arg(setRect.center().y()).arg(scRect.center().y())));
+        };
+
+        // Transfer menu opens above the button and closes with Escape.
+        auto *transferBtnItem = item(window->contentItem(), "transferMenuButton");
+        auto *transferMenu = window->findChild<QObject *>("transferMenu");
+        QVERIFY(transferBtnItem && transferMenu);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          transferBtnItem->mapToScene(QPointF(transferBtnItem->width() / 2.0, transferBtnItem->height() / 2.0)).toPoint());
+        QTRY_VERIFY(transferMenu->property("opened").toBool());
+        maybeSave("transfer-menu");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!transferMenu->property("visible").toBool());
+
         backend.setSortMode("group");
         window->resize(640, 480);
         QTRY_COMPARE(window->width(), 640);
         QTRY_VERIFY(connList->width() >= 200.0);
+        verifySidebarFooter();
         maybeSave("narrow-640x480");
 
         window->resize(820, 520);
         QTRY_COMPARE(window->width(), 820);
         QTRY_VERIFY(connList->width() >= 260.0);
+        verifySidebarFooter();
         maybeSave("narrow-820x520");
 
         window->resize(1180, 730);
@@ -1655,6 +1744,7 @@ Host app-internal
         QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 14\n"));
         QTRY_COMPARE(theme.textSize(), 14);
         QTRY_VERIFY(connList->width() >= 400.0);
+        verifySidebarFooter();
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

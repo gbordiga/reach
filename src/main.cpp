@@ -61,17 +61,31 @@ int main(int argc, char *argv[]) {
     // Use an isolated path in --demo mode so preview launches never touch user config.
     Backend backend(demoMode ? QStringLiteral(":/demo-unused.json") : QString(), &picker, &keyring, &translator);
 
+    QString openWorkspaceArg;
+    QString openConnectId;
     if (demoMode) {
         backend.loadDemoData();
     } else {
-        // Optional file argument opens/imports an .rtsz or .json file directly.
+        // Optional flags open a workspace/host directly (used by the Omarchy bar plugin).
+        // A bare file argument opens/imports an .rtsz or .json file directly.
+        QString importArg;
         for (int i = 1; i < rawArgs.size(); ++i) {
             const QString arg = rawArgs.at(i);
+            if (arg == QStringLiteral("--workspace") && i + 1 < rawArgs.size()) {
+                openWorkspaceArg = rawArgs.at(++i);
+                continue;
+            }
+            if (arg == QStringLiteral("--connect") && i + 1 < rawArgs.size()) {
+                openConnectId = rawArgs.at(++i);
+                continue;
+            }
             if (arg == QStringLiteral("open") || arg.startsWith(QLatin1Char('-')))
                 continue;
-            backend.importFromPath(arg);
-            break;
+            if (importArg.isEmpty())
+                importArg = arg;
         }
+        if (!importArg.isEmpty() && openConnectId.isEmpty())
+            backend.importFromPath(importArg);
     }
 
     QQmlApplicationEngine engine;
@@ -82,6 +96,12 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    if (!openConnectId.isEmpty()) {
+        QTimer::singleShot(0, &backend, [&backend, openWorkspaceArg, openConnectId]() {
+            backend.openConnectionTarget(openWorkspaceArg, openConnectId);
+        });
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

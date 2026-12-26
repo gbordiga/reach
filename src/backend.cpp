@@ -862,6 +862,55 @@ void Backend::switchWorkspace(const QString &id) {
     setStatus(StatusKind::WorkspaceSwitched, false, {currentWorkspace().meta.name});
 }
 
+bool Backend::openConnectionTarget(const QString &workspaceRef, const QString &hostId) {
+    const QString wantedId = hostId.trimmed();
+    if (wantedId.isEmpty())
+        return false;
+
+    const QString ref = workspaceRef.trimmed();
+    if (!ref.isEmpty()) {
+        int matchedWs = -1;
+        for (int i = 0; i < m_workspaces.size(); ++i) {
+            const WorkspaceData &ws = m_workspaces[i];
+            const QString slug = QFileInfo(ws.filePath).completeBaseName();
+            if (ws.meta.id == ref
+                || slug.compare(ref, Qt::CaseInsensitive) == 0
+                || ws.meta.name.compare(ref, Qt::CaseInsensitive) == 0) {
+                matchedWs = i;
+                break;
+            }
+        }
+        if (matchedWs >= 0 && matchedWs != m_activeWorkspaceIndex)
+            switchWorkspace(m_workspaces[matchedWs].meta.id);
+    }
+
+    int hostIdx = hostIndexById(wantedId);
+    if (hostIdx < 0 && ref.isEmpty()) {
+        for (int i = 0; i < m_workspaces.size(); ++i) {
+            for (int j = 0; j < m_workspaces[i].hosts.size(); ++j) {
+                if (m_workspaces[i].hosts[j].id == wantedId) {
+                    if (i != m_activeWorkspaceIndex)
+                        switchWorkspace(m_workspaces[i].meta.id);
+                    hostIdx = j;
+                    break;
+                }
+            }
+            if (hostIdx >= 0)
+                break;
+        }
+    }
+    if (hostIdx < 0)
+        return false;
+
+    setViewMode(QStringLiteral("hosts"));
+    setGroupFilter(QStringLiteral("__all__"));
+    setProtocolFilter(QStringLiteral("all"));
+    setSearchQuery({});
+    setSelectedId(wantedId);
+    connectById(wantedId);
+    return true;
+}
+
 // --- Navigation & filters ---
 
 void Backend::setViewMode(const QString &mode) {

@@ -1,0 +1,30 @@
+{
+  "title": "Reach",
+  "tooltip.empty": "Nessun preferito",
+  "tooltip.summary": {
+    "one": "Reach · %1 preferito in %2 workspace",
+    "other": "Reach · %1 preferiti in %2 workspace"
+  },
+  "meta.loading": "Caricamento preferiti…",
+  "meta.error": "Impossibile caricare i preferiti",
+  "meta.empty": "Nessun host preferito",
+  "meta.summary": {
+    "one": "%1 preferito · %2 workspace",
+    "other": "%1 preferiti · %2 workspace"
+  },
+  "meta.summarySingle": {
+    "one": "%1 preferito",
+    "other": "%1 preferiti"
+  },
+  "action.connect": "Connetti",
+  "action.refresh": "Aggiorna preferiti",
+  "action.openApp": "Apri Reach",
+  "filter.all": "Tutti",
+  "search.placeholder": "Filtra preferiti…",
+  "search.empty": "Nessun preferito corrispondente",
+  "empty.title": "Nessuna connessione preferita",
+  "empty.body": "Aggiungi la stella agli host nei tuoi workspace Reach per avviarli rapidamente dalla barra.",
+  "error.missing": "Il comando reach non è stato trovato nel PATH.",
+  "error.parse": "Impossibile leggere l'elenco preferiti restituito da reach.",
+  "error.timeout": "Timeout durante il caricamento dei preferiti da reach."
+}

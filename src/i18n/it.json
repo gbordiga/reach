@@ -119,6 +119,7 @@
     "one": "Esportato %Ln host",
     "other": "Esportati %Ln host"
   },
+  "Export…": "Esporta…",
   "Extra SSH args (e.g. -J bastion)": "Opzioni SSH extra (es. -J bastion)",
   "Failed to connect to VNC server %1:%2.": "Impossibile connettersi al server VNC %1:%2.",
   "Favorite": "Preferita",
@@ -151,6 +152,7 @@
   "Ignore certificate errors": "Ignora errori certificato",
   "Import": "Importa",
   "Import (JSON, SSH config, .rtsz)": "Importa (JSON, SSH config, .rtsz)",
+  "Import / Export": "Importa / Esporta",
   "Import OpenSSH Config": "Importa configurazione OpenSSH",
   "Import Royal TS XML": "Importa XML Royal TS",
   "Import SSH hosts, users, ports, identity files, and ProxyJump rules.": "Importa host SSH, utenti, porte, chiavi e regole ProxyJump.",
@@ -187,7 +189,6 @@
   "NOTES": "NOTE",
   "Name": "Nome",
   "Never": "Mai",
-  "New": "Nuova",
   "New credential": "Nuova credenziale",
   "New folder": "Nuova cartella",
   "New host": "Nuovo host",
