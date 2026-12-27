@@ -1505,6 +1505,24 @@ Host app-internal
         QTRY_VERIFY(connDlg->property("opened").toBool());
         QCOMPARE(connDlg->property("currentProtocol").toString(), QString("rdp"));
         QCOMPARE(connDlg->findChild<QObject *>("dialogPortField")->property("text").toString(), QString("3390"));
+        // Regression: activating a device type must not break binding when reopening a host without one.
+        auto *typeBox = connDlg->findChild<QObject *>("dialogDeviceTypeBox");
+        QVERIFY(typeBox);
+        typeBox->setProperty("currentIndex", 5); // "router"
+        QMetaObject::invokeMethod(typeBox, "activated", Q_ARG(int, 5));
+        QCOMPARE(connDlg->property("selectedDeviceType").toString(), QString("router"));
+        QCOMPARE(typeBox->property("selectedType").toString(), QString("router"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        QVariantMap noTypeHost{{QStringLiteral("id"), QStringLiteral("tmp-no-type")},
+                               {QStringLiteral("name"), QStringLiteral("plain-host")},
+                               {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                               {QStringLiteral("host"), QStringLiteral("10.0.0.5")}};
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, noTypeHost));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        QCOMPARE(connDlg->property("selectedDeviceType").toString(), QString());
+        QCOMPARE(typeBox->property("selectedType").toString(), QString());
+        QCOMPARE(typeBox->property("currentIndex").toInt(), 0);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("visible").toBool());
         backend.resetConnectionDefaults();

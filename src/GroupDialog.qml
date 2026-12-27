@@ -62,6 +62,7 @@ Dialog {
         }
         parentBox.currentIndex = pIdx
         credBox.currentIndex = 0
+        grpTypeBox.syncIndex()
         open()
     }
 

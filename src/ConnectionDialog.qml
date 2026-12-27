@@ -318,6 +318,7 @@ Dialog {
         notesField.text = ""
         syncGroupBox()
         syncCredBox()
+        deviceTypeBox.syncIndex()
         open()
     }
 
@@ -331,14 +332,16 @@ Dialog {
         newFolderField.text = ""
         nameField.text = conn.name || ""
         const protos = ["ssh", "rdp", "vnc", "web"]
-        currentProtocol = protos.indexOf(conn.protocol || "ssh") >= 0 ? conn.protocol : "ssh"
+        const rawProto = conn.protocol || "ssh"
+        currentProtocol = protos.indexOf(rawProto) >= 0 ? rawProto : "ssh"
         selectedGroup = conn.group || ""
         selectedDeviceType = conn.deviceType || ""
         hostField.text = conn.host || ""
         portField.text = String(conn.port || backend.defaultPortFor(currentProtocol, conn.useTls !== false))
 
         const modes = ["inherit", "linked", "custom", "none"]
-        selectedCredMode = modes.indexOf(conn.credentialMode || "inherit") >= 0 ? conn.credentialMode : "inherit"
+        const rawMode = conn.credentialMode || "inherit"
+        selectedCredMode = modes.indexOf(rawMode) >= 0 ? rawMode : "inherit"
         selectedCredId = conn.credentialId || ""
         userField.text = conn.username || ""
         domainField.text = conn.domain || ""
@@ -354,6 +357,7 @@ Dialog {
         notesField.text = conn.notes || ""
         syncGroupBox()
         syncCredBox()
+        deviceTypeBox.syncIndex()
         open()
     }
 

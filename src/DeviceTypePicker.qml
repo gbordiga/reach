@@ -82,17 +82,23 @@ ComboBox {
         { value: "cloud", label: qsTr("Cloud"), icon: "cloud" }
     ]
 
-    currentIndex: {
-        const m = model
+    function syncIndex() {
+        const m = picker.model
+        let idx = 0
         for (let i = 0; i < m.length; ++i) {
-            if (m[i].value === picker.selectedType)
-                return i
+            if (m[i].value === picker.selectedType) {
+                idx = i
+                break
+            }
         }
-        return 0
+        if (picker.currentIndex !== idx)
+            picker.currentIndex = idx
     }
 
+    onSelectedTypeChanged: syncIndex()
+    Component.onCompleted: syncIndex()
+
     onActivated: {
-        picker.selectedType = currentValue
         picker.typeSelected(currentValue)
     }
 
@@ -108,8 +114,8 @@ ComboBox {
         Label {
             Layout.fillWidth: true
             Layout.rightMargin: 28
-            text: picker.currentIndex >= 0 && picker.model[picker.currentIndex]
-                ? picker.model[picker.currentIndex].label
+            text: picker.selectedType !== ""
+                ? picker.labelFor(picker.selectedType)
                 : picker.emptyLabel
             font.pixelSize: theme.fontPx(12)
             color: theme.foreground
