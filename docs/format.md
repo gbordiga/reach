@@ -7,9 +7,14 @@ plain, git-friendly, secret-free JSON file under:
 ~/.config/uplink/workspaces/<slug>.json
 ```
 
-You can also link, create, or move workspaces to dedicated **shared files**
+You can also open, create, or move workspaces to dedicated **external files**
 anywhere on disk (for example a Git repository, Syncthing/Nextcloud folder, or
-SMB/NFS share) via the workspace picker or `uplink workspaces link|unlink`.
+SMB/NFS share) via the workspace picker (`Open workspace…`, `New workspace… →
+External file…`, or `Properties… → Move to file…`) or `uplink workspaces
+link|unlink`. When moving a local workspace to an external file via the save
+dialog, confirming replacement updates the destination file in place (unless it
+lives inside `~/.config/uplink/workspaces/` or is actively used by a different
+workspace ID) without duplicating the link entry.
 Personal per-machine state is persisted separately in
 `~/.config/uplink/state.json` (`0600`):
 
