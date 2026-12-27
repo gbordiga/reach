@@ -1649,6 +1649,80 @@ size: 13
                                 }
                             }
 
+                            // Conflict / read-only / missing banner for shared or protected workspaces.
+                            Rectangle {
+                                id: workspaceStateBanner
+                                objectName: "workspaceStateBanner"
+                                Layout.fillWidth: true
+                                visible: backend.workspaceConflict || backend.activeWorkspaceMissing || backend.activeWorkspaceReadOnly
+                                implicitHeight: bannerRow.implicitHeight + 14
+                                radius: Math.min(6, theme.radius)
+                                color: (backend.workspaceConflict || backend.activeWorkspaceMissing)
+                                    ? Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.14)
+                                    : win.subtleBg
+                                border.width: 1
+                                border.color: (backend.workspaceConflict || backend.activeWorkspaceMissing)
+                                    ? Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.45)
+                                    : win.borderColor
+
+                                RowLayout {
+                                    id: bannerRow
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    IconGlyph {
+                                        name: backend.workspaceConflict || backend.activeWorkspaceMissing ? "alert" : "lock"
+                                        size: 13
+                                        color: (backend.workspaceConflict || backend.activeWorkspaceMissing) ? win.warnColor : win.mutedColor
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        font.pixelSize: theme.fontPx(11)
+                                        color: theme.foreground
+                                        wrapMode: Text.Wrap
+                                        text: backend.activeWorkspaceMissing
+                                            ? qsTr("Shared workspace file is currently unavailable.")
+                                            : (backend.workspaceConflict
+                                               ? qsTr("Workspace file changed on disk. Reload or save a copy.")
+                                               : qsTr("Read-only workspace — hosts and groups cannot be modified."))
+                                    }
+
+                                    Button {
+                                        visible: backend.workspaceConflict || backend.activeWorkspaceMissing
+                                        flat: true
+                                        implicitHeight: 26
+                                        leftPadding: 8
+                                        rightPadding: 8
+                                        text: qsTr("Reload")
+                                        onClicked: backend.reloadActiveWorkspace()
+                                        contentItem: Label {
+                                            text: parent.text
+                                            font.pixelSize: theme.fontPx(11)
+                                            font.bold: true
+                                            color: theme.accent
+                                        }
+                                    }
+
+                                    Button {
+                                        visible: backend.workspaceConflict
+                                        flat: true
+                                        implicitHeight: 26
+                                        leftPadding: 8
+                                        rightPadding: 8
+                                        text: qsTr("Save copy…")
+                                        onClicked: backend.openSaveCopyPicker()
+                                        contentItem: Label {
+                                            text: parent.text
+                                            font.pixelSize: theme.fontPx(11)
+                                            color: theme.foreground
+                                        }
+                                    }
+                                }
+                            }
+
                             // Host rows (flat list or collapsible accordion sections).
                             Item {
                                 Layout.fillWidth: true
@@ -3045,6 +3119,24 @@ size: 28
                                                 wrapMode: Text.Wrap
                                                 text: qsTr("Saved keyring password is not auto-filled for SSH — SSH will prompt or use your agent.")
                                             }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: !!(credCard.res.keyFile) && !!win.selected.keyFileMissing
+                                                font.pixelSize: theme.fontPx(11)
+                                                color: win.warnColor
+                                                wrapMode: Text.Wrap
+                                                text: qsTr("SSH key file not found on this machine: %1").arg(credCard.res.keyFile || "")
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: win.selected.protocol === "ssh" && backend.activeWorkspaceLinked && !!(win.selected.extraArgs)
+                                                font.pixelSize: theme.fontPx(11)
+                                                color: win.warnColor
+                                                wrapMode: Text.Wrap
+                                                text: qsTr("Shared host uses custom SSH flags: %1").arg(win.selected.extraArgs || "")
+                                            }
                                         }
                                     }
 
@@ -3528,12 +3620,43 @@ size: 28
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0
-                            Label { Layout.fillWidth: true; text: modelData.name; font.pixelSize: theme.fontPx(12); font.bold: modelData.isActive; elide: Text.ElideRight }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.name
+                                    font.pixelSize: theme.fontPx(12)
+                                    font.bold: modelData.isActive
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    visible: !!modelData.linked || !!modelData.missing
+                                    implicitWidth: wsBadgeLabel.implicitWidth + 8
+                                    implicitHeight: 15
+                                    radius: 3
+                                    color: modelData.missing
+                                        ? Qt.rgba(win.warnColor.r, win.warnColor.g, win.warnColor.b, 0.2)
+                                        : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
+                                    Label {
+                                        id: wsBadgeLabel
+                                        anchors.centerIn: parent
+                                        text: modelData.missing
+                                            ? qsTr("Missing")
+                                            : (modelData.readOnly ? qsTr("RO") : qsTr("Shared"))
+                                        font.pixelSize: theme.fontPx(9)
+                                        font.bold: true
+                                        color: modelData.missing ? win.warnColor : theme.accent
+                                    }
+                                }
+                            }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("%Ln hosts", "", modelData.hostCount) + " · " + qsTr("%Ln credentials", "", modelData.credentialCount)
+                                text: modelData.missing
+                                    ? qsTr("Unavailable")
+                                    : (qsTr("%Ln hosts", "", modelData.hostCount) + " · " + qsTr("%Ln credentials", "", modelData.credentialCount))
                                 font.pixelSize: theme.fontPx(10)
-                                color: win.mutedColor
+                                color: modelData.missing ? win.warnColor : win.mutedColor
                                 elide: Text.ElideRight
                             }
                         }
@@ -3589,6 +3712,52 @@ size: 28
                 Material.roundedScale: theme.radius
                 onClicked: {
                     workspacePopup.close()
+                    backend.openLinkWorkspacePicker()
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "link"; size: 13; color: theme.foreground }
+                    Label { Layout.fillWidth: true; text: qsTr("Link file…"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                visible: backend.activeWorkspaceLinked && !backend.activeWorkspaceMissing
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    const ws = backend.activeWorkspace
+                    backend.setWorkspaceReadOnly(ws.id, !ws.configuredReadOnly)
+                    workspacePopup.close()
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: backend.activeWorkspace.configuredReadOnly ? "edit" : "lock"; size: 13; color: theme.foreground }
+                    Label {
+                        Layout.fillWidth: true
+                        text: backend.activeWorkspace.configuredReadOnly ? qsTr("Allow editing") : qsTr("Set read-only")
+                        font.pixelSize: theme.fontPx(12)
+                        color: theme.foreground
+                    }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                enabled: !backend.activeWorkspaceReadOnly && !backend.activeWorkspaceMissing
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
                     workspaceDialog.openEdit(backend.activeWorkspace)
                 }
                 contentItem: RowLayout {
@@ -3609,12 +3778,24 @@ size: 28
                 Material.roundedScale: theme.radius
                 onClicked: {
                     workspacePopup.close()
-                    deleteDialog.openForWorkspace(backend.activeWorkspace)
+                    if (backend.activeWorkspaceLinked)
+                        deleteDialog.openForUnlinkWorkspace(backend.activeWorkspace)
+                    else
+                        deleteDialog.openForWorkspace(backend.activeWorkspace)
                 }
                 contentItem: RowLayout {
                     spacing: 8
-                    IconGlyph { name: "trash"; size: 13; color: win.dangerColor }
-                    Label { Layout.fillWidth: true; text: qsTr("Delete active workspace"); font.pixelSize: theme.fontPx(12); color: win.dangerColor }
+                    IconGlyph {
+                        name: backend.activeWorkspaceLinked ? "x" : "trash"
+                        size: 13
+                        color: backend.activeWorkspaceLinked ? theme.foreground : win.dangerColor
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: backend.activeWorkspaceLinked ? qsTr("Unlink shared workspace") : qsTr("Delete active workspace")
+                        font.pixelSize: theme.fontPx(12)
+                        color: backend.activeWorkspaceLinked ? theme.foreground : win.dangerColor
+                    }
                 }
             }
         }
@@ -4217,6 +4398,15 @@ size: 28
             open()
         }
 
+        function openForUnlinkWorkspace(ws) {
+            deleteKind = "unlink"
+            targetId = ws.id || ""
+            targetName = ws.name || ""
+            usageCount = ws.hostCount || 0
+            resolvedHostCount = 0
+            open()
+        }
+
         contentItem: Item {
             implicitWidth: 360
             implicitHeight: deleteMsg.implicitHeight
@@ -4227,7 +4417,9 @@ size: 28
                 id: deleteMsg
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: deleteDialog.deleteKind === "workspace"
+                text: deleteDialog.deleteKind === "unlink"
+                    ? qsTr("Unlink shared workspace \"%1\"? The file on disk will not be deleted.").arg(deleteDialog.targetName)
+                    : (deleteDialog.deleteKind === "workspace"
                     ? qsTr("Permanently delete workspace \"%1\" and its %2 host entries? This cannot be undone.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
                     : (deleteDialog.deleteKind === "credential"
                        ? (deleteDialog.resolvedHostCount > 0 || deleteDialog.usageCount > 0
@@ -4237,7 +4429,7 @@ size: 28
                           ? (deleteDialog.usageCount > 0
                              ? qsTr("Remove folder \"%1\"? %2 host(s) inside will be moved out, not deleted. You can undo with Ctrl+Z.").arg(deleteDialog.targetName).arg(deleteDialog.usageCount)
                              : qsTr("Remove empty folder \"%1\"? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))
-                          : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName)))
+                          : qsTr("Remove \"%1\" from this workspace? You can undo with Ctrl+Z.").arg(deleteDialog.targetName))))
             }
         }
 
@@ -4274,7 +4466,7 @@ size: 28
                 }
                 Button {
                     id: confirmDeleteBtn
-                    text: qsTr("Delete")
+                    text: deleteDialog.deleteKind === "unlink" ? qsTr("Unlink") : qsTr("Delete")
                     implicitHeight: 36
                     topInset: 0
                     bottomInset: 0
@@ -4288,7 +4480,9 @@ size: 28
                         opacity: !confirmDeleteBtn.enabled ? 0.45 : (confirmDeleteBtn.down ? 0.84 : (confirmDeleteBtn.hovered ? 0.92 : 1.0))
                     }
                     onClicked: {
-                        if (deleteDialog.deleteKind === "workspace")
+                        if (deleteDialog.deleteKind === "unlink")
+                            backend.unlinkWorkspace(deleteDialog.targetId)
+                        else if (deleteDialog.deleteKind === "workspace")
                             backend.deleteWorkspace(deleteDialog.targetId)
                         else if (deleteDialog.deleteKind === "credential")
                             backend.deleteCredential(deleteDialog.targetId)

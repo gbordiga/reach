@@ -1,11 +1,19 @@
 #pragma once
 
+#include <QDateTime>
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
 #include <functional>
+
+struct SaveWorkspaceOptions {
+    bool omitKeyringFlags = false;
+    bool omitLocalFields = false;
+};
 
 struct Credential {
     QString id;
@@ -21,7 +29,7 @@ struct Credential {
     static bool isValidKind(const QString &kind);
     static QString newId();
 
-    QJsonObject toJson() const;
+    QJsonObject toJson(const SaveWorkspaceOptions &opts = {}) const;
     static Credential fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;
     static Credential fromVariantMap(const QVariantMap &map);
@@ -72,7 +80,7 @@ struct Connection {
     static int defaultPort(const QString &protocol, bool useTls = true);
     static QString newId();
 
-    QJsonObject toJson() const;
+    QJsonObject toJson(const SaveWorkspaceOptions &opts = {}) const;
     static Connection fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;
     static Connection fromVariantMap(const QVariantMap &map);
@@ -101,7 +109,7 @@ struct WorkspaceMeta {
     static QString sanitizeSlug(const QString &name);
     static int clampSidebarWidth(int w);
     static int clampInspectorWidth(int w);
-    QJsonObject toJson() const;
+    QJsonObject toJson(const SaveWorkspaceOptions &opts = {}) const;
     static WorkspaceMeta fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;
 };
@@ -152,12 +160,38 @@ struct ResolvedCredential {
     QVariantMap toVariantMap() const;
 };
 
+struct LinkedWorkspaceEntry {
+    QString path;
+    bool readOnly = false;
+};
+
+struct LocalWorkspaceState {
+    int sidebarWidth = 0;
+    int inspectorWidth = 0;
+    QHash<QString, QString> lastConnected; // hostId -> ISO timestamp
+    QSet<QString> favorites;               // hostIds
+    QSet<QString> localKeyringIds;         // credentialId or hostId saved in this machine's keyring
+};
+
+struct AppState {
+    QString activeWorkspaceId;
+    ConnectionDefaults connectionDefaults;
+    QList<LinkedWorkspaceEntry> linkedWorkspaces;
+    QHash<QString, LocalWorkspaceState> workspaceStates; // keyed by workspaceId
+};
+
 struct WorkspaceData {
     WorkspaceMeta meta;
     QList<Credential> credentials;
     QList<GroupConfig> groups;
     QList<Connection> hosts;
     QString filePath;
+    bool linked = false;
+    bool readOnly = false;           // effective read-only (configured or filesystem non-writable)
+    bool configuredReadOnly = false; // user's readOnly preference for linked workspace
+    bool missing = false;            // linked path currently unavailable on disk
+    QString contentHash;             // SHA-256 hex of the file bytes last loaded/saved
+    QDateTime lastModified;          // mtime last loaded/saved
 
     ResolvedCredential resolveCredential(const Connection &host) const;
     int credentialUsageCount(const QString &credId) const;
@@ -203,8 +237,21 @@ QString defaultConfigPath();
 QString defaultStatePath();
 QString workspaceSlugPath(const QString &workspacesDir, const QString &nameOrSlug);
 
+QString expandUserPath(const QString &path);
+bool isKeyFileMissingLocal(const QString &keyFile);
+QString fileContentHash(const QString &path);
+bool isPathReadOnly(const QString &path);
+QString canonicalWorkspacePath(const QString &path);
+
+bool loadAppState(const QString &statePath, AppState *out);
+bool saveAppState(const QString &statePath, const AppState &state);
+void applyLocalWorkspaceState(WorkspaceData &ws, const LocalWorkspaceState &local,
+                              bool hasSavedState, bool trustFileKeyringFlag);
+void captureLocalWorkspaceState(const WorkspaceData &ws, LocalWorkspaceState &local);
+
 bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error);
-bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error);
+bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error,
+                       const SaveWorkspaceOptions &opts = {});
 
 // Legacy convenience wrappers kept for single-file callers/tests.
 bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *error);

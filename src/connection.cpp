@@ -1,6 +1,8 @@
 #include "connection.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -135,17 +137,20 @@ QString Credential::newId() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
-QJsonObject Credential::toJson() const {
-    return {
+QJsonObject Credential::toJson(const SaveWorkspaceOptions &opts) const {
+    // Secrets are never serialized to disk; on shared files hasKeyringPassword is omitted too.
+    QJsonObject obj{
         {QStringLiteral("id"), id.isEmpty() ? newId() : id},
         {QStringLiteral("name"), name},
         {QStringLiteral("kind"), isValidKind(kind) ? kind.toLower() : QStringLiteral("password")},
         {QStringLiteral("username"), username},
         {QStringLiteral("domain"), domain},
         {QStringLiteral("keyFile"), keyFile},
-        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
         {QStringLiteral("notes"), notes},
     };
+    if (!opts.omitKeyringFlags)
+        obj.insert(QStringLiteral("hasKeyringPassword"), hasKeyringPassword);
+    return obj;
 }
 
 Credential Credential::fromJson(const QJsonObject &obj) {
@@ -349,8 +354,8 @@ QString Connection::newId() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
-QJsonObject Connection::toJson() const {
-    // Secrets are never serialized to disk; only the keyring flag is kept.
+QJsonObject Connection::toJson(const SaveWorkspaceOptions &opts) const {
+    // Secrets are never serialized to disk; on shared/local-state-managed files personal fields are omitted.
     QJsonObject obj{
         {QStringLiteral("id"), id.isEmpty() ? newId() : id},
         {QStringLiteral("name"), name},
@@ -369,11 +374,14 @@ QJsonObject Connection::toJson() const {
         {QStringLiteral("fullscreen"), fullscreen},
         {QStringLiteral("audio"), audio},
         {QStringLiteral("dynamicRes"), dynamicRes},
-        {QStringLiteral("favorite"), favorite},
-        {QStringLiteral("hasKeyringPassword"), hasKeyringPassword},
         {QStringLiteral("notes"), notes},
-        {QStringLiteral("lastConnected"), lastConnected},
     };
+    if (!opts.omitLocalFields) {
+        obj.insert(QStringLiteral("favorite"), favorite);
+        obj.insert(QStringLiteral("lastConnected"), lastConnected);
+    }
+    if (!opts.omitKeyringFlags)
+        obj.insert(QStringLiteral("hasKeyringPassword"), hasKeyringPassword);
     const QString dt = deviceType.trimmed().toLower();
     if (!dt.isEmpty() && deviceTypes().contains(dt))
         obj.insert(QStringLiteral("deviceType"), dt);
@@ -768,7 +776,7 @@ int WorkspaceMeta::clampInspectorWidth(int w) {
     return w > 0 ? qBound(228, w, 520) : 0;
 }
 
-QJsonObject WorkspaceMeta::toJson() const {
+QJsonObject WorkspaceMeta::toJson(const SaveWorkspaceOptions &opts) const {
     QJsonObject obj{
         {QStringLiteral("id"), id.isEmpty() ? Connection::newId() : id},
         {QStringLiteral("name"), name.isEmpty() ? QStringLiteral("Default") : name},
@@ -776,12 +784,14 @@ QJsonObject WorkspaceMeta::toJson() const {
         {QStringLiteral("defaultCredentialId"), defaultCredentialId},
         {QStringLiteral("notes"), notes},
     };
-    const int sw = clampSidebarWidth(sidebarWidth);
-    const int iw = clampInspectorWidth(inspectorWidth);
-    if (sw > 0)
-        obj.insert(QStringLiteral("sidebarWidth"), sw);
-    if (iw > 0)
-        obj.insert(QStringLiteral("inspectorWidth"), iw);
+    if (!opts.omitLocalFields) {
+        const int sw = clampSidebarWidth(sidebarWidth);
+        const int iw = clampInspectorWidth(inspectorWidth);
+        if (sw > 0)
+            obj.insert(QStringLiteral("sidebarWidth"), sw);
+        if (iw > 0)
+            obj.insert(QStringLiteral("inspectorWidth"), iw);
+    }
     return obj;
 }
 
@@ -1279,6 +1289,238 @@ QString workspaceSlugPath(const QString &workspacesDir, const QString &nameOrSlu
     return QDir(workspacesDir).filePath(WorkspaceMeta::sanitizeSlug(nameOrSlug) + QStringLiteral(".json"));
 }
 
+QString expandUserPath(const QString &path) {
+    const QString trimmed = path.trimmed();
+    if (trimmed == QStringLiteral("~"))
+        return QDir::homePath();
+    if (trimmed.startsWith(QStringLiteral("~/")))
+        return QDir::home().filePath(trimmed.mid(2));
+    return trimmed;
+}
+
+bool isKeyFileMissingLocal(const QString &keyFile) {
+    const QString trimmed = keyFile.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    return !QFileInfo::exists(expandUserPath(trimmed));
+}
+
+QString fileContentHash(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+}
+
+bool isPathReadOnly(const QString &path) {
+    const QFileInfo fi(path);
+    if (fi.exists())
+        return !fi.isWritable();
+    QDir dir(fi.absolutePath());
+    while (!dir.exists()) {
+        const QString parent = QFileInfo(dir.absolutePath()).absolutePath();
+        if (parent == dir.absolutePath())
+            return true;
+        dir.setPath(parent);
+    }
+    return !QFileInfo(dir.absolutePath()).isWritable();
+}
+
+QString canonicalWorkspacePath(const QString &path) {
+    const QString expanded = expandUserPath(path);
+    const QFileInfo fi(expanded);
+    const QString canon = fi.canonicalFilePath();
+    return canon.isEmpty() ? fi.absoluteFilePath() : canon;
+}
+
+bool loadAppState(const QString &statePath, AppState *out) {
+    AppState state;
+    QFile file(statePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (out)
+            *out = state;
+        return false;
+    }
+    const QJsonObject obj = QJsonDocument::fromJson(file.readAll()).object();
+    state.activeWorkspaceId = obj.value(QStringLiteral("activeWorkspaceId")).toString();
+    if (obj.contains(QStringLiteral("connectionDefaults")))
+        state.connectionDefaults = ConnectionDefaults::fromJson(obj.value(QStringLiteral("connectionDefaults")).toObject());
+
+    QSet<QString> seenPaths;
+    for (const QJsonValue &val : obj.value(QStringLiteral("linkedWorkspaces")).toArray()) {
+        if (!val.isObject())
+            continue;
+        const QJsonObject lo = val.toObject();
+        const QString rawPath = lo.value(QStringLiteral("path")).toString().trimmed();
+        if (rawPath.isEmpty())
+            continue;
+        const QString normPath = canonicalWorkspacePath(rawPath);
+        if (seenPaths.contains(normPath))
+            continue;
+        seenPaths.insert(normPath);
+        state.linkedWorkspaces.append(LinkedWorkspaceEntry{
+            expandUserPath(rawPath),
+            lo.value(QStringLiteral("readOnly")).toBool(false),
+        });
+    }
+
+    const QJsonObject wsStatesObj = obj.value(QStringLiteral("workspaceStates")).toObject();
+    for (auto it = wsStatesObj.constBegin(); it != wsStatesObj.constEnd(); ++it) {
+        if (!it.value().isObject())
+            continue;
+        const QJsonObject so = it.value().toObject();
+        LocalWorkspaceState ls;
+        ls.sidebarWidth = WorkspaceMeta::clampSidebarWidth(so.value(QStringLiteral("sidebarWidth")).toInt(0));
+        ls.inspectorWidth = WorkspaceMeta::clampInspectorWidth(so.value(QStringLiteral("inspectorWidth")).toInt(0));
+        const QJsonObject lastObj = so.value(QStringLiteral("lastConnected")).toObject();
+        for (auto lit = lastObj.constBegin(); lit != lastObj.constEnd(); ++lit) {
+            const QString ts = lit.value().toString();
+            if (!ts.isEmpty())
+                ls.lastConnected.insert(lit.key(), ts);
+        }
+        for (const QJsonValue &fv : so.value(QStringLiteral("favorites")).toArray()) {
+            const QString id = fv.toString();
+            if (!id.isEmpty())
+                ls.favorites.insert(id);
+        }
+        for (const QJsonValue &kv : so.value(QStringLiteral("localKeyringIds")).toArray()) {
+            const QString id = kv.toString();
+            if (!id.isEmpty())
+                ls.localKeyringIds.insert(id);
+        }
+        state.workspaceStates.insert(it.key(), ls);
+    }
+
+    if (out)
+        *out = state;
+    return true;
+}
+
+bool saveAppState(const QString &statePath, const AppState &state) {
+    if (statePath.isEmpty())
+        return false;
+    const QFileInfo info(statePath);
+    QDir().mkpath(info.absolutePath());
+
+    QJsonArray linkedArr;
+    for (const LinkedWorkspaceEntry &entry : state.linkedWorkspaces) {
+        if (entry.path.trimmed().isEmpty())
+            continue;
+        linkedArr.append(QJsonObject{
+            {QStringLiteral("path"), entry.path},
+            {QStringLiteral("readOnly"), entry.readOnly},
+        });
+    }
+
+    QJsonObject wsStatesObj;
+    for (auto it = state.workspaceStates.constBegin(); it != state.workspaceStates.constEnd(); ++it) {
+        const LocalWorkspaceState &ls = it.value();
+        QJsonObject so;
+        if (ls.sidebarWidth > 0)
+            so.insert(QStringLiteral("sidebarWidth"), WorkspaceMeta::clampSidebarWidth(ls.sidebarWidth));
+        if (ls.inspectorWidth > 0)
+            so.insert(QStringLiteral("inspectorWidth"), WorkspaceMeta::clampInspectorWidth(ls.inspectorWidth));
+        if (!ls.lastConnected.isEmpty()) {
+            QJsonObject lastObj;
+            for (auto lit = ls.lastConnected.constBegin(); lit != ls.lastConnected.constEnd(); ++lit) {
+                if (!lit.value().isEmpty())
+                    lastObj.insert(lit.key(), lit.value());
+            }
+            if (!lastObj.isEmpty())
+                so.insert(QStringLiteral("lastConnected"), lastObj);
+        }
+        if (!ls.favorites.isEmpty()) {
+            QStringList favList = ls.favorites.values();
+            std::sort(favList.begin(), favList.end());
+            QJsonArray favArr;
+            for (const QString &id : favList)
+                favArr.append(id);
+            so.insert(QStringLiteral("favorites"), favArr);
+        }
+        if (!ls.localKeyringIds.isEmpty()) {
+            QStringList kList = ls.localKeyringIds.values();
+            std::sort(kList.begin(), kList.end());
+            QJsonArray kArr;
+            for (const QString &id : kList)
+                kArr.append(id);
+            so.insert(QStringLiteral("localKeyringIds"), kArr);
+        }
+        if (!so.isEmpty())
+            wsStatesObj.insert(it.key(), so);
+    }
+
+    QJsonObject obj{
+        {QStringLiteral("activeWorkspaceId"), state.activeWorkspaceId},
+        {QStringLiteral("connectionDefaults"), state.connectionDefaults.toJson()},
+    };
+    if (!linkedArr.isEmpty())
+        obj.insert(QStringLiteral("linkedWorkspaces"), linkedArr);
+    if (!wsStatesObj.isEmpty())
+        obj.insert(QStringLiteral("workspaceStates"), wsStatesObj);
+
+    QSaveFile file(statePath);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    const bool ok = file.write(bytes) == bytes.size() && file.commit();
+    if (ok)
+        QFile::setPermissions(statePath, QFile::ReadOwner | QFile::WriteOwner);
+    return ok;
+}
+
+void applyLocalWorkspaceState(WorkspaceData &ws, const LocalWorkspaceState &local,
+                              bool hasSavedState, bool trustFileKeyringFlag) {
+    if (hasSavedState) {
+        ws.meta.sidebarWidth = WorkspaceMeta::clampSidebarWidth(local.sidebarWidth);
+        ws.meta.inspectorWidth = WorkspaceMeta::clampInspectorWidth(local.inspectorWidth);
+    } else if (!trustFileKeyringFlag) {
+        ws.meta.sidebarWidth = 0;
+        ws.meta.inspectorWidth = 0;
+    }
+
+    for (Credential &c : ws.credentials) {
+        if (trustFileKeyringFlag)
+            c.hasKeyringPassword = c.hasKeyringPassword || local.localKeyringIds.contains(c.id);
+        else
+            c.hasKeyringPassword = local.localKeyringIds.contains(c.id);
+    }
+
+    for (Connection &h : ws.hosts) {
+        if (hasSavedState) {
+            h.favorite = local.favorites.contains(h.id);
+            h.lastConnected = local.lastConnected.value(h.id);
+        } else if (!trustFileKeyringFlag) {
+            h.favorite = false;
+            h.lastConnected.clear();
+        }
+        if (trustFileKeyringFlag)
+            h.hasKeyringPassword = h.hasKeyringPassword || local.localKeyringIds.contains(h.id);
+        else
+            h.hasKeyringPassword = local.localKeyringIds.contains(h.id);
+    }
+}
+
+void captureLocalWorkspaceState(const WorkspaceData &ws, LocalWorkspaceState &local) {
+    local.sidebarWidth = WorkspaceMeta::clampSidebarWidth(ws.meta.sidebarWidth);
+    local.inspectorWidth = WorkspaceMeta::clampInspectorWidth(ws.meta.inspectorWidth);
+    local.favorites.clear();
+    local.lastConnected.clear();
+    local.localKeyringIds.clear();
+    for (const Credential &c : ws.credentials) {
+        if (c.hasKeyringPassword)
+            local.localKeyringIds.insert(c.id);
+    }
+    for (const Connection &h : ws.hosts) {
+        if (h.favorite)
+            local.favorites.insert(h.id);
+        if (!h.lastConnected.isEmpty())
+            local.lastConnected.insert(h.id, h.lastConnected);
+        if (h.hasKeyringPassword)
+            local.localKeyringIds.insert(h.id);
+    }
+}
+
 bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) {
     QFile file(path);
     if (!file.exists()) {
@@ -1297,8 +1539,15 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
             *error = trConnArg("Could not open %1.", path);
         return false;
     }
+    constexpr qint64 kMaxWorkspaceFileBytes = 32 * 1024 * 1024;
+    if (file.size() > kMaxWorkspaceFileBytes) {
+        if (error)
+            *error = trConnArg("Workspace file is too large: %1", path);
+        return false;
+    }
+    const QByteArray rawBytes = file.readAll();
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QJsonDocument doc = QJsonDocument::fromJson(rawBytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
             *error = trConnArg("Invalid JSON in %1.", path);
@@ -1308,6 +1557,9 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
     const QJsonObject root = doc.object();
     WorkspaceData ws;
     ws.filePath = path;
+    ws.contentHash = QString::fromLatin1(QCryptographicHash::hash(rawBytes, QCryptographicHash::Sha256).toHex());
+    ws.lastModified = QFileInfo(path).lastModified();
+    ws.readOnly = isPathReadOnly(path);
 
     // Accepting "hosts" also loads legacy reach.workspace/v2 files transparently.
     if (root.value(QStringLiteral("schema")).toString() == QLatin1String(kWorkspaceSchema)
@@ -1345,7 +1597,8 @@ bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) 
     return true;
 }
 
-bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error) {
+bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error,
+                       const SaveWorkspaceOptions &opts) {
     const QFileInfo info(path);
     if (!QDir().mkpath(info.absolutePath())) {
         if (error)
@@ -1355,7 +1608,7 @@ bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *er
 
     QJsonArray credsArr;
     for (const Credential &c : ws.credentials)
-        credsArr.append(c.toJson());
+        credsArr.append(c.toJson(opts));
     QJsonArray groupsArr;
     for (const GroupConfig &g : ws.groups) {
         if (!g.path.isEmpty())
@@ -1363,12 +1616,12 @@ bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *er
     }
     QJsonArray hostsArr;
     for (const Connection &h : ws.hosts)
-        hostsArr.append(h.toJson());
+        hostsArr.append(h.toJson(opts));
 
     QJsonObject root;
     root.insert(QStringLiteral("$schema"), QString::fromLatin1(kSchemaUrl));
     root.insert(QStringLiteral("schema"), QString::fromLatin1(kWorkspaceSchema));
-    root.insert(QStringLiteral("workspace"), ws.meta.toJson());
+    root.insert(QStringLiteral("workspace"), ws.meta.toJson(opts));
     root.insert(QStringLiteral("credentials"), credsArr);
     root.insert(QStringLiteral("groups"), groupsArr);
     root.insert(QStringLiteral("hosts"), hostsArr);
@@ -1790,7 +2043,22 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
     }
 
     if (proto == QStringLiteral("web")) {
+        const QString rawHost = connection.host.trimmed();
+        if (rawHost.startsWith(QLatin1Char('-'))
+            || (rawHost.contains(QStringLiteral("://"))
+                && !rawHost.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+                && !rawHost.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive))) {
+            cmd.error = trConn("Only http:// and https:// URLs are supported.");
+            return cmd;
+        }
         const QString url = connection.targetUrl();
+        const QUrl parsed(url);
+        const QString scheme = parsed.scheme().toLower();
+        if (!parsed.isValid() || (scheme != QStringLiteral("http") && scheme != QStringLiteral("https"))
+            || parsed.host().isEmpty()) {
+            cmd.error = trConn("Invalid web URL.");
+            return cmd;
+        }
         auto appendInsecureChromiumArgs = [](QStringList &args) {
             QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
             if (cacheRoot.isEmpty())
@@ -1842,6 +2110,15 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.error = trConn("ssh is not installed.");
             return cmd;
         }
+        if (targetHost.startsWith(QLatin1Char('-')) || targetHost.contains(QLatin1Char('\n')) || targetHost.contains(QLatin1Char('\r'))) {
+            cmd.error = trConn("Invalid SSH host.");
+            return cmd;
+        }
+        if (resolved.username.startsWith(QLatin1Char('-')) || resolved.username.contains(QLatin1Char('@'))
+            || resolved.username.contains(QLatin1Char(' ')) || resolved.username.contains(QLatin1Char('\n'))) {
+            cmd.error = trConn("Invalid SSH username.");
+            return cmd;
+        }
         QStringList sshArgs;
         sshArgs << ssh;
         const int p = connection.effectivePort();
@@ -1851,7 +2128,9 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             sshArgs << QStringLiteral("-i") << resolved.keyFile;
         if (!connection.extraArgs.isEmpty())
             sshArgs << QProcess::splitCommand(connection.extraArgs);
-        sshArgs << (resolved.username.isEmpty()
+        // Terminate option parsing before the destination so host/user values cannot inject flags.
+        sshArgs << QStringLiteral("--")
+                << (resolved.username.isEmpty()
                         ? targetHost
                         : QStringLiteral("%1@%2").arg(resolved.username, targetHost));
 

@@ -116,6 +116,18 @@ PortalFilePicker::~PortalFilePicker() {
 }
 
 void PortalFilePicker::openImport(const QString &formatHint) {
+    if (formatHint == QStringLiteral("link-workspace")) {
+        QVariantMap options;
+        options.insert(QStringLiteral("accept_label"), tr("Link"));
+        options.insert(QStringLiteral("modal"), true);
+        options.insert(QStringLiteral("multiple"), false);
+        options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder(formatHint)));
+        const PortalFileFilter active = jsonFilter();
+        options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{active, allFilter()}));
+        options.insert(QStringLiteral("current_filter"), QVariant::fromValue(active));
+        requestFile(QStringLiteral("OpenFile"), tr("Link Shared Workspace"), options, Action::Import, formatHint);
+        return;
+    }
     QVariantMap options;
     options.insert(QStringLiteral("accept_label"), tr("Import"));
     options.insert(QStringLiteral("modal"), true);
@@ -148,7 +160,8 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &forma
     const QFileInfo target(suggestedUrl.toLocalFile());
 
     QVariantMap options;
-    options.insert(QStringLiteral("accept_label"), tr("Export"));
+    const bool isCopy = (format == QStringLiteral("copy"));
+    options.insert(QStringLiteral("accept_label"), isCopy ? tr("Save copy") : tr("Export"));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
     options.insert(QStringLiteral("current_name"), target.fileName());
@@ -157,7 +170,9 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &forma
     options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{active, allFilter()}));
     options.insert(QStringLiteral("current_filter"), QVariant::fromValue(active));
 
-    const QString title = (format == QStringLiteral("ssh")) ? tr("Export OpenSSH Config") : tr("Export Workspace");
+    const QString title = (format == QStringLiteral("ssh"))
+        ? tr("Export OpenSSH Config")
+        : (isCopy ? tr("Save Workspace Copy") : tr("Export Workspace"));
     requestFile(QStringLiteral("SaveFile"), title, options, Action::Export, format);
 }
 

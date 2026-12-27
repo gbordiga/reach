@@ -15,6 +15,7 @@
 
 class FilePicker;
 class Keyring;
+class QFileSystemWatcher;
 class Translator;
 
 using LaunchRunner = std::function<bool(const LaunchCommand &cmd, const QByteArray &stdinData, QString *error)>;
@@ -25,6 +26,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList workspaces READ workspaces NOTIFY workspacesChanged)
     Q_PROPERTY(QVariantMap activeWorkspace READ activeWorkspace NOTIFY workspacesChanged)
     Q_PROPERTY(QString activeWorkspaceId READ activeWorkspaceId NOTIFY workspacesChanged)
+    Q_PROPERTY(bool activeWorkspaceReadOnly READ activeWorkspaceReadOnly NOTIFY workspacesChanged)
+    Q_PROPERTY(bool activeWorkspaceLinked READ activeWorkspaceLinked NOTIFY workspacesChanged)
+    Q_PROPERTY(bool activeWorkspaceMissing READ activeWorkspaceMissing NOTIFY workspacesChanged)
+    Q_PROPERTY(bool workspaceConflict READ workspaceConflict NOTIFY workspacesChanged)
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
 
     // Hosts view.
@@ -79,6 +84,10 @@ public:
     QVariantList workspaces() const { return m_workspaceList; }
     QVariantMap activeWorkspace() const;
     QString activeWorkspaceId() const;
+    bool activeWorkspaceReadOnly() const;
+    bool activeWorkspaceLinked() const;
+    bool activeWorkspaceMissing() const;
+    bool workspaceConflict() const { return m_workspaceConflict; }
     QString viewMode() const { return m_viewMode; }
 
     QVariantList connections() const { return m_filteredHosts; }
@@ -121,6 +130,13 @@ public:
     Q_INVOKABLE bool updateWorkspace(const QString &id, const QString &name, const QString &color,
                                      const QString &defaultCredentialId, const QString &notes = {});
     Q_INVOKABLE bool deleteWorkspace(const QString &id);
+    Q_INVOKABLE void openLinkWorkspacePicker();
+    Q_INVOKABLE bool linkWorkspace(const QString &path, bool readOnly = false);
+    Q_INVOKABLE bool unlinkWorkspace(const QString &id);
+    Q_INVOKABLE bool setWorkspaceReadOnly(const QString &id, bool readOnly);
+    Q_INVOKABLE void reloadActiveWorkspace();
+    Q_INVOKABLE void openSaveCopyPicker();
+    Q_INVOKABLE bool saveWorkspaceCopy(const QString &destPath);
     Q_INVOKABLE void switchWorkspace(const QString &id);
     Q_INVOKABLE bool selectWorkspaceTarget(const QString &workspaceRef);
     Q_INVOKABLE bool openConnectionTarget(const QString &workspaceRef, const QString &hostId);
@@ -232,6 +248,9 @@ private:
         WorkspaceCreated,
         WorkspaceUpdated,
         WorkspaceDeleted,
+        WorkspaceLinked,
+        WorkspaceUnlinked,
+        WorkspaceReloaded,
         WorkspaceSwitched,
         Added,
         Updated,
@@ -280,6 +299,9 @@ private:
     int credIndexById(const QString &id) const;
     void loadMultiWorkspaceStore();
     void saveState();
+    void syncFileWatcher();
+    void handleWatchedFileChanged();
+    bool ensureWritable();
     void pushUndoSnapshot();
     bool save(bool reportError = true);
     void rebuildWorkspacesList();
@@ -325,7 +347,11 @@ private:
     int m_probeTimeoutMs = 1500;
 
     QList<WorkspaceData> m_workspaces;
+    QList<LinkedWorkspaceEntry> m_linkedWorkspaces;
+    QHash<QString, LocalWorkspaceState> m_workspaceStates;
     int m_activeWorkspaceIndex = 0;
+    bool m_workspaceConflict = false;
+    QFileSystemWatcher *m_fileWatcher = nullptr;
     QVariantList m_workspaceList;
     QString m_viewMode = QStringLiteral("hosts"); // hosts | credentials
 

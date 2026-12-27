@@ -22,10 +22,14 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
 
     auto *proc = new QProcess(this);
     auto locker = std::make_shared<QEventLoopLocker>();
+    auto done = std::make_shared<bool>(false);
     const QString itemLabel = label.isEmpty() ? tr("Uplink connection") : tr("Uplink: %1").arg(label);
 
     connect(proc, &QProcess::finished, this,
-            [proc, locker, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+            [proc, locker, done, callback](int exitCode, QProcess::ExitStatus status) {
+                if (*done)
+                    return;
+                *done = true;
                 const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
                 proc->deleteLater();
                 if (!callback)
@@ -36,12 +40,13 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
                     callback(false, err.isEmpty() ? tr("Could not store password in keyring.") : err);
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [proc, locker, callback](QProcess::ProcessError) {
-                if (proc->state() == QProcess::NotRunning) {
-                    proc->deleteLater();
-                    if (callback)
-                        callback(false, tr("Could not start secret-tool."));
-                }
+            [proc, locker, done, callback](QProcess::ProcessError) {
+                if (*done || proc->state() != QProcess::NotRunning)
+                    return;
+                *done = true;
+                proc->deleteLater();
+                if (callback)
+                    callback(false, tr("Could not start secret-tool."));
             });
 
     // secret-tool reads the secret from stdin, never from argv.
@@ -63,8 +68,12 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
     }
 
     auto *proc = new QProcess(this);
+    auto done = std::make_shared<bool>(false);
     connect(proc, &QProcess::finished, this,
-            [proc, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+            [proc, done, callback](int exitCode, QProcess::ExitStatus status) {
+                if (*done)
+                    return;
+                *done = true;
                 QByteArray out = proc->readAllStandardOutput();
                 while (out.endsWith('\n') || out.endsWith('\r'))
                     out.chop(1);
@@ -78,12 +87,13 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
                     callback(false, {}, err.isEmpty() ? tr("No password found in keyring.") : err);
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [proc, callback](QProcess::ProcessError) {
-                if (proc->state() == QProcess::NotRunning) {
-                    proc->deleteLater();
-                    if (callback)
-                        callback(false, {}, tr("Could not start secret-tool."));
-                }
+            [proc, done, callback](QProcess::ProcessError) {
+                if (*done || proc->state() != QProcess::NotRunning)
+                    return;
+                *done = true;
+                proc->deleteLater();
+                if (callback)
+                    callback(false, {}, tr("Could not start secret-tool."));
             });
 
     proc->start(tool, {QStringLiteral("lookup"),
@@ -101,8 +111,12 @@ void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callb
 
     auto *proc = new QProcess(this);
     auto locker = std::make_shared<QEventLoopLocker>();
+    auto done = std::make_shared<bool>(false);
     connect(proc, &QProcess::finished, this,
-            [proc, locker, callback = std::move(callback)](int exitCode, QProcess::ExitStatus status) {
+            [proc, locker, done, callback](int exitCode, QProcess::ExitStatus status) {
+                if (*done)
+                    return;
+                *done = true;
                 const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
                 proc->deleteLater();
                 if (!callback)
@@ -113,12 +127,13 @@ void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callb
                     callback(false, err.isEmpty() ? tr("Could not remove password from keyring.") : err);
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [proc, locker, callback](QProcess::ProcessError) {
-                if (proc->state() == QProcess::NotRunning) {
-                    proc->deleteLater();
-                    if (callback)
-                        callback(false, tr("Could not start secret-tool."));
-                }
+            [proc, locker, done, callback](QProcess::ProcessError) {
+                if (*done || proc->state() != QProcess::NotRunning)
+                    return;
+                *done = true;
+                proc->deleteLater();
+                if (callback)
+                    callback(false, tr("Could not start secret-tool."));
             });
 
     proc->start(tool, {QStringLiteral("clear"),

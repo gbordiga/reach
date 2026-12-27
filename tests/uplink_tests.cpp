@@ -2786,6 +2786,200 @@ Host app-internal
         QCOMPARE(backend.filteredCount(), 1);
         backend.clearFilters();
     }
+
+    void sharedLinkedWorkspacesAndLocalState() {
+        QTemporaryDir dir;
+        const QString xdgDir = dir.filePath(QStringLiteral("config"));
+        const QString sharedDir = dir.filePath(QStringLiteral("shared"));
+        QDir().mkpath(xdgDir);
+        QDir().mkpath(sharedDir);
+
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", xdgDir.toUtf8());
+        const auto restoreXdg = qScopeGuard([&] {
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+
+        // Create a shared file simulating another machine (includes remote hasKeyringPassword/favorite/lastConnected).
+        const QString sharedPath = QDir(sharedDir).filePath(QStringLiteral("team.json"));
+        WorkspaceData sharedWs;
+        sharedWs.meta.id = QStringLiteral("ws-team-shared");
+        sharedWs.meta.name = QStringLiteral("Team Infra");
+        sharedWs.meta.color = QStringLiteral("green");
+        sharedWs.meta.sidebarWidth = 340;
+        Connection h;
+        h.id = QStringLiteral("host-shared-1");
+        h.name = QStringLiteral("edge-fw-01");
+        h.protocol = QStringLiteral("ssh");
+        h.host = QStringLiteral("10.20.30.1");
+        h.favorite = true;
+        h.hasKeyringPassword = true;
+        h.credentialMode = QStringLiteral("custom");
+        h.lastConnected = QStringLiteral("2026-01-01T00:00:00Z");
+        h.keyFile = QStringLiteral("/nonexistent/user/id_ed25519");
+        sharedWs.hosts.append(h);
+        QVERIFY(saveWorkspaceFile(sharedPath, sharedWs, nullptr));
+
+        // 1) CLI link, list, remove-refusal, read-only guard, and unlink.
+        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
+            QProcess proc;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("XDG_CONFIG_HOME"), xdgDir);
+            proc.setProcessEnvironment(env);
+            proc.start(bin, args);
+            proc.waitForFinished(5000);
+            return {proc.exitCode(), proc.readAllStandardOutput()};
+        };
+        auto [linkCode, linkOut] = run({"workspaces", "link", sharedPath, "--read-only", "--json"});
+        QCOMPARE(linkCode, 0);
+        QCOMPARE(QJsonDocument::fromJson(linkOut).object().value("linked").toBool(), true);
+        QCOMPARE(QJsonDocument::fromJson(linkOut).object().value("readOnly").toBool(), true);
+
+        auto [wsListCode, wsListOut] = run({"workspaces", "list", "--json"});
+        QCOMPARE(wsListCode, 0);
+        const QJsonArray wsArr = QJsonDocument::fromJson(wsListOut).array();
+        QCOMPARE(wsArr.size(), 1);
+        QCOMPARE(wsArr.at(0).toObject().value("linked").toBool(), true);
+        QCOMPARE(wsArr.at(0).toObject().value("readOnly").toBool(), true);
+
+        // Removing a linked workspace via CLI must fail and keep the file intact.
+        auto [rmCode, rmOut] = run({"workspaces", "remove", "team"});
+        Q_UNUSED(rmOut);
+        QVERIFY(rmCode != 0);
+        QVERIFY(QFile::exists(sharedPath));
+
+        // Adding a host to a read-only linked workspace via CLI must fail.
+        auto [roAddCode, roAddOut] = run({"add", "--workspace", "team", "--name", "nope", "--protocol", "ssh", "--host", "10.0.0.9"});
+        Q_UNUSED(roAddOut);
+        QVERIFY(roAddCode != 0);
+
+        // 2) Backend loads linked workspace, ignores remote hasKeyringPassword/favorite/lastConnected/widths,
+        //    and lets user set personal favorite + column widths in state.json even while read-only.
+        FakeKeyring keyring;
+        {
+            Backend backend({}, nullptr, &keyring);
+            // Create a local workspace so unlink can leave at least one workspace.
+            backend.createWorkspace(QStringLiteral("Local"), QStringLiteral("blue"));
+            QVERIFY(backend.selectWorkspaceTarget(QStringLiteral("ws-team-shared")));
+            QVERIFY(backend.activeWorkspaceLinked());
+            QVERIFY(backend.activeWorkspaceReadOnly());
+            QCOMPARE(backend.sidebarWidth(), 0);
+            QCOMPARE(backend.totalCount(), 1);
+            const QVariantMap hostMap = backend.selectedConnection();
+            QCOMPARE(hostMap.value("favorite").toBool(), false);
+            QCOMPARE(hostMap.value("hasKeyringPassword").toBool(), false);
+            QCOMPARE(hostMap.value("lastConnected").toString(), QString());
+            QCOMPARE(hostMap.value("keyFileMissing").toBool(), true);
+
+            // Personal favorite & column widths succeed on read-only linked workspace.
+            backend.toggleFavorite(h.id);
+            backend.setColumnWidths(280, 360);
+            QCOMPARE(backend.selectedConnection().value("favorite").toBool(), true);
+            QCOMPARE(backend.sidebarWidth(), 280);
+            QCOMPARE(backend.inspectorWidth(), 360);
+
+            // Shared workspace rejects deleteWorkspace() and mutations while read-only.
+            QVERIFY(!backend.deleteWorkspace(sharedWs.meta.id));
+            QVERIFY(QFile::exists(sharedPath));
+            QVERIFY(backend.addConnection(QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("blocked")},
+                {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                {QStringLiteral("host"), QStringLiteral("10.0.0.9")},
+            }).isEmpty());
+
+            // Enable editing on the linked workspace, add a host, and confirm shared JSON omits local & keyring fields.
+            QVERIFY(backend.setWorkspaceReadOnly(sharedWs.meta.id, false));
+            QVERIFY(!backend.activeWorkspaceReadOnly());
+            const QString addedId = backend.addConnection(QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("shared-added")},
+                {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                {QStringLiteral("host"), QStringLiteral("10.20.30.2")},
+                {QStringLiteral("credentialMode"), QStringLiteral("custom")},
+                {QStringLiteral("username"), QStringLiteral("ops")},
+            }, QStringLiteral("local-secret"));
+            QVERIFY(!addedId.isEmpty());
+
+            QFile f(sharedPath);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+            const QJsonObject wsMetaObj = root.value("workspace").toObject();
+            QVERIFY(!wsMetaObj.contains("sidebarWidth"));
+            QVERIFY(!wsMetaObj.contains("inspectorWidth"));
+            for (const QJsonValue &hv : root.value("hosts").toArray()) {
+                const QJsonObject ho = hv.toObject();
+                QVERIFY(!ho.contains("hasKeyringPassword"));
+                QVERIFY(!ho.contains("favorite"));
+                QVERIFY(!ho.contains("lastConnected"));
+            }
+
+            // Simulate external edit on disk without firing watcher: save must detect conflict and NOT overwrite.
+            WorkspaceData ext = sharedWs;
+            Connection extHost;
+            extHost.id = QStringLiteral("host-ext-99");
+            extHost.name = QStringLiteral("external-node");
+            extHost.protocol = QStringLiteral("ssh");
+            extHost.host = QStringLiteral("10.99.99.99");
+            ext.hosts.append(extHost);
+            QVERIFY(saveWorkspaceFile(sharedPath, ext, nullptr, {true, true}));
+            QVERIFY(backend.addConnection(QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("should-conflict")},
+                {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                {QStringLiteral("host"), QStringLiteral("10.0.0.77")},
+            }).isEmpty() == false || backend.workspaceConflict());
+            QVERIFY(backend.workspaceConflict());
+
+            // Saving a copy succeeds cleanly.
+            const QString copyPath = dir.filePath(QStringLiteral("team-copy.json"));
+            QVERIFY(backend.saveWorkspaceCopy(copyPath));
+            QVERIFY(QFile::exists(copyPath));
+
+            // Reload clears conflict and picks up external-node while preserving personal favorite on host-shared-1.
+            backend.reloadActiveWorkspace();
+            QVERIFY(!backend.workspaceConflict());
+            QCOMPARE(backend.totalCount(), 2);
+            backend.setSelectedId(h.id);
+            QCOMPARE(backend.selectedConnection().value("favorite").toBool(), true);
+
+            // Unlink removes entry from state.json without touching sharedPath or keyring.
+            QVERIFY(backend.unlinkWorkspace(sharedWs.meta.id));
+            QVERIFY(QFile::exists(sharedPath));
+            QVERIFY(keyring.secrets.contains(addedId));
+        }
+
+        // 3) Personal favorite persists across CLI --all-workspaces --favorites and missing entry stays listed.
+        auto [relinkCode, relinkOut] = run({"workspaces", "link", sharedPath, "--json"});
+        Q_UNUSED(relinkOut);
+        QCOMPARE(relinkCode, 0);
+        auto [favCode, favOut] = run({"list", "--all-workspaces", "--favorites", "--json"});
+        QCOMPARE(favCode, 0);
+        const QJsonArray favArr = QJsonDocument::fromJson(favOut).array();
+        QCOMPARE(favArr.size(), 1);
+        QCOMPARE(favArr.at(0).toObject().value("id").toString(), h.id);
+
+        // Temporarily remove file on disk: workspaces list must still report it with missing=true.
+        QVERIFY(QFile::remove(sharedPath));
+        auto [missCode, missOut] = run({"workspaces", "list", "--json"});
+        QCOMPARE(missCode, 0);
+        bool sawMissing = false;
+        for (const QJsonValue &v : QJsonDocument::fromJson(missOut).array()) {
+            if (v.toObject().value("missing").toBool())
+                sawMissing = true;
+        }
+        QVERIFY(sawMissing);
+
+        // keyFile existence helper check.
+        const QString existingKey = dir.filePath(QStringLiteral("id_test"));
+        QFile kf(existingKey);
+        QVERIFY(kf.open(QIODevice::WriteOnly));
+        kf.write("dummy");
+        kf.close();
+        QVERIFY(!isKeyFileMissingLocal(existingKey));
+        QVERIFY(isKeyFileMissingLocal(dir.filePath(QStringLiteral("does_not_exist"))));
+    }
 };
 
 QTEST_MAIN(UplinkTests)
