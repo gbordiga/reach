@@ -118,14 +118,14 @@ PortalFilePicker::~PortalFilePicker() {
 void PortalFilePicker::openImport(const QString &formatHint) {
     if (formatHint == QStringLiteral("link-workspace")) {
         QVariantMap options;
-        options.insert(QStringLiteral("accept_label"), tr("Link"));
+        options.insert(QStringLiteral("accept_label"), tr("Open"));
         options.insert(QStringLiteral("modal"), true);
         options.insert(QStringLiteral("multiple"), false);
         options.insert(QStringLiteral("current_folder"), portalPathBytes(openFolder(formatHint)));
         const PortalFileFilter active = jsonFilter();
         options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{active, allFilter()}));
         options.insert(QStringLiteral("current_filter"), QVariant::fromValue(active));
-        requestFile(QStringLiteral("OpenFile"), tr("Link Shared Workspace"), options, Action::Import, formatHint);
+        requestFile(QStringLiteral("OpenFile"), tr("Open Workspace"), options, Action::Import, formatHint);
         return;
     }
     QVariantMap options;
@@ -162,10 +162,12 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &forma
     QVariantMap options;
     const bool isCopy = (format == QStringLiteral("copy"));
     const bool isCreateShared = (format == QStringLiteral("create-shared"));
+    const bool isPickNew = (format == QStringLiteral("pick-new-shared"));
     const bool isMoveShared = (format == QStringLiteral("move-shared"));
     options.insert(QStringLiteral("accept_label"),
                    isMoveShared ? tr("Move")
-                   : (isCreateShared ? tr("Create") : (isCopy ? tr("Save copy") : tr("Export"))));
+                   : (isPickNew ? tr("Select")
+                      : (isCreateShared ? tr("Create") : (isCopy ? tr("Save copy") : tr("Export")))));
     options.insert(QStringLiteral("modal"), true);
     options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
     options.insert(QStringLiteral("current_name"), target.fileName());
@@ -176,9 +178,10 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &forma
 
     const QString title = (format == QStringLiteral("ssh"))
         ? tr("Export OpenSSH Config")
-        : (isMoveShared ? tr("Move Workspace to Shared File")
-           : (isCreateShared ? tr("Create Shared Workspace")
-              : (isCopy ? tr("Save Workspace Copy") : tr("Export Workspace"))));
+        : (isMoveShared ? tr("Move Workspace to File")
+           : (isPickNew ? tr("Choose Workspace File")
+              : (isCreateShared ? tr("Create Workspace File")
+                 : (isCopy ? tr("Save Workspace Copy") : tr("Export Workspace")))));
     requestFile(QStringLiteral("SaveFile"), title, options, Action::Export, format);
 }
 

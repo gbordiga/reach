@@ -139,21 +139,22 @@ Item {
         sourceSize.height: Math.max(16, icon.size * 2)
         fillMode: Image.PreserveAspectFit
         smooth: true
+        cache: true
+        opacity: icon.color.a
         source: {
             if (icon.body === "")
                 return ""
-            // SVG rejects Qt's 8-digit #AARRGGBB format; emit #RRGGBB plus opacity.
+            // SVG rejects Qt's 8-digit #AARRGGBB format; apply alpha on the Image item
+            // so icons sharing RGB/shape share a single cached rasterized texture.
             const c = icon.color
             function hex2(v) {
                 const n = Math.max(0, Math.min(255, Math.round(v * 255)))
                 return (n < 16 ? "0" : "") + n.toString(16)
             }
             const rgb = "#" + hex2(c.r) + hex2(c.g) + hex2(c.b)
-            const op = c.a < 0.999 ? c.a.toFixed(2) : "1"
             const shapes = icon.body.replace(/COLOR/g, rgb)
             const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='"
-                + rgb + "' stroke-opacity='" + op + "' fill-opacity='" + op
-                + "' stroke-width='" + icon.strokeWidth + "' stroke-linecap='round' stroke-linejoin='round'>"
+                + rgb + "' stroke-width='" + icon.strokeWidth + "' stroke-linecap='round' stroke-linejoin='round'>"
                 + shapes + "</svg>"
             return "data:image/svg+xml;utf8," + encodeURIComponent(svg)
         }

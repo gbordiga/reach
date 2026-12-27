@@ -113,8 +113,10 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         connect(m_picker, &FilePicker::exportSelected, this, [this](const QUrl &url, const QString &format) {
             if (!url.isLocalFile())
                 return;
-            if (format == QStringLiteral("move-shared"))
-                moveWorkspaceToSharedFile(currentWorkspace().meta.id, url.toLocalFile());
+            if (format == QStringLiteral("pick-new-shared"))
+                emit newWorkspaceFilePicked(url.toLocalFile());
+            else if (format == QStringLiteral("move-shared"))
+                moveWorkspaceToSharedFile(currentWorkspace().meta.id, url.toLocalFile(), true);
             else if (format == QStringLiteral("create-shared"))
                 createSharedWorkspace(url.toLocalFile());
             else if (format == QStringLiteral("copy"))
@@ -473,12 +475,23 @@ void Backend::setColumnWidths(int sidebarWidth, int inspectorWidth) {
     emit columnWidthsChanged();
 }
 
+static QString shortenedParentFolder(const QString &filePath) {
+    if (filePath.isEmpty())
+        return {};
+    QString dir = QFileInfo(filePath).absolutePath();
+    const QString home = QDir::homePath();
+    if (!home.isEmpty() && (dir == home || dir.startsWith(home + QLatin1Char('/'))))
+        dir = QStringLiteral("~") + dir.mid(home.size());
+    return dir;
+}
+
 QVariantMap Backend::activeWorkspace() const {
     const WorkspaceData &ws = currentWorkspace();
     QVariantMap m = ws.meta.toVariantMap();
     m.insert(QStringLiteral("hostCount"), ws.hosts.size());
     m.insert(QStringLiteral("credentialCount"), ws.credentials.size());
     m.insert(QStringLiteral("filePath"), ws.filePath);
+    m.insert(QStringLiteral("parentFolder"), ws.linked ? shortenedParentFolder(ws.filePath) : QString());
     m.insert(QStringLiteral("linked"), ws.linked);
     m.insert(QStringLiteral("readOnly"), ws.readOnly);
     m.insert(QStringLiteral("configuredReadOnly"), ws.configuredReadOnly);
@@ -805,6 +818,7 @@ void Backend::rebuildWorkspacesList() {
         m.insert(QStringLiteral("hostCount"), ws.hosts.size());
         m.insert(QStringLiteral("credentialCount"), ws.credentials.size());
         m.insert(QStringLiteral("filePath"), ws.filePath);
+        m.insert(QStringLiteral("parentFolder"), ws.linked ? shortenedParentFolder(ws.filePath) : QString());
         m.insert(QStringLiteral("linked"), ws.linked);
         m.insert(QStringLiteral("readOnly"), ws.readOnly);
         m.insert(QStringLiteral("configuredReadOnly"), ws.configuredReadOnly);
@@ -1166,6 +1180,16 @@ void Backend::openCreateSharedWorkspacePicker() {
     m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("create-shared"));
 }
 
+void Backend::openPickNewWorkspaceFile(const QString &suggestedName) {
+    if (!m_picker)
+        return;
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
+    const QString slug = WorkspaceMeta::sanitizeSlug(suggestedName.isEmpty() ? QStringLiteral("workspace") : suggestedName);
+    const QString suggested = QDir(baseDir).filePath(slug + QStringLiteral(".uplink.json"));
+    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("pick-new-shared"));
+}
+
 void Backend::openMoveWorkspaceToSharedPicker() {
     if (!m_picker)
         return;
@@ -1179,7 +1203,15 @@ void Backend::openMoveWorkspaceToSharedPicker() {
     m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("move-shared"));
 }
 
-bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPath) {
+void Backend::copyFilePath(const QString &path) {
+    if (path.isEmpty())
+        return;
+    if (QClipboard *cb = QGuiApplication::clipboard())
+        cb->setText(path);
+    setStatus(StatusKind::Copied, false, {path});
+}
+
+bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPath, bool overwrite) {
     if (m_demoMode || m_singleFileMode)
         return false;
     const int idx = workspaceIndexById(id);
@@ -1187,7 +1219,7 @@ bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPa
         return false;
     WorkspaceData &ws = m_workspaces[idx];
     if (ws.linked) {
-        setRawError(tr("Workspace is already a shared file."));
+        setRawError(tr("Workspace is already an external file."));
         return false;
     }
     if (ws.missing) {
@@ -1212,11 +1244,21 @@ bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPa
         }
     }
     if (QFile::exists(expanded)) {
-        setRawError(tr("Destination file already exists. Choose a new file name."));
-        return false;
+        if (!overwrite) {
+            setRawError(tr("Destination file already exists. Choose a new file name."));
+            return false;
+        }
+        // Refuse to clobber a file actively linked to a different workspace.
+        for (const WorkspaceData &other : std::as_const(m_workspaces)) {
+            if (other.meta.id != ws.meta.id && !other.missing
+                && canonicalWorkspacePath(other.filePath) == canon) {
+                setRawError(tr("Destination file is already used by another workspace (%1).").arg(other.meta.name));
+                return false;
+            }
+        }
     }
 
-    // Write the clean shared file keeping the same workspace ID so personal state stays intact.
+    // Write the clean external file keeping the same workspace ID so personal state stays intact.
     QString err;
     SaveWorkspaceOptions opts;
     opts.omitKeyringFlags = true;
@@ -1241,7 +1283,17 @@ bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPa
     ws.contentHash = fileContentHash(absDest);
     ws.lastModified = QFileInfo(absDest).lastModified();
 
-    m_linkedWorkspaces.append(LinkedWorkspaceEntry{absDest, false});
+    bool alreadyLinked = false;
+    for (LinkedWorkspaceEntry &le : m_linkedWorkspaces) {
+        if (canonicalWorkspacePath(le.path) == canon) {
+            le.path = absDest;
+            le.readOnly = false;
+            alreadyLinked = true;
+            break;
+        }
+    }
+    if (!alreadyLinked)
+        m_linkedWorkspaces.append(LinkedWorkspaceEntry{absDest, false});
     saveState();
 
     if (!oldLocalPath.isEmpty() && canonicalWorkspacePath(oldLocalPath) != canonicalWorkspacePath(absDest))

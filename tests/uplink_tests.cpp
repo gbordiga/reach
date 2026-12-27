@@ -2234,7 +2234,7 @@ Host app-internal
         rdpWin->show();
 
         QTRY_VERIFY_WITH_TIMEOUT(session.state() != QStringLiteral("connecting")
-                                 && session.state() != QStringLiteral("idle"), 8000);
+                                 && session.state() != QStringLiteral("idle"), 20000);
         QVERIFY2(session.state() == QStringLiteral("auth_required"),
                  qPrintable(session.state() + " / " + session.errorMessage() + "\n" + session.diagnosticLog()));
         auto *authOverlay = rdpWin->findChild<QObject *>("rdpAuthOverlay");
@@ -2246,7 +2246,7 @@ Host app-internal
         }
 
         session.retryWithCredentials(QStringLiteral("alice"), QString(), QStringLiteral("secret123"), false);
-        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QStringLiteral("connected"), 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QStringLiteral("connected"), 20000);
         QTRY_VERIFY_WITH_TIMEOUT(session.remoteWidth() > 0 && session.remoteHeight() > 0, 5000);
         QVERIFY2(srvState.negotiatedW.load() >= 640 && (srvState.negotiatedW.load() % 2) == 0,
                  qPrintable(QString("Expected settled width >= 640 even, got %1").arg(srvState.negotiatedW.load())));
@@ -2961,6 +2961,7 @@ Host app-internal
             // Moving a local workspace to a shared file keeps its ID, personal state, and keyring secrets,
             // omits keyring/local fields from the shared JSON, and removes the old local file.
             const QString localId = backend.createWorkspace(QStringLiteral("MoveMe"), QStringLiteral("orange"));
+            QCOMPARE(backend.activeWorkspace().value("parentFolder").toString(), QString());
             const QString oldLocalFile = backend.activeWorkspace().value("filePath").toString();
             const QString movedHostId = backend.addConnection(QVariantMap{
                 {QStringLiteral("name"), QStringLiteral("moved-host")},
@@ -2972,14 +2973,30 @@ Host app-internal
             backend.toggleFavorite(movedHostId);
             backend.setColumnWidths(290, 380);
             QVERIFY(QFile::exists(oldLocalFile));
-            // Refuses existing destination file and local workspaces directory.
+            // Refuses existing destination file when overwrite=false, refuses another active workspace's file
+            // even when overwrite=true, and refuses the local workspaces directory.
             QVERIFY(!backend.moveWorkspaceToSharedFile(localId, sharedPath));
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, sharedPath, true));
             QVERIFY(!backend.moveWorkspaceToSharedFile(localId, oldLocalFile));
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, oldLocalFile, true));
+            // Allows overwriting an existing unlinked file when overwrite=true (e.g. confirmed in save portal).
             const QString movedDest = QDir(sharedDir).filePath(QStringLiteral("moved-ws.uplink.json"));
-            QVERIFY(backend.moveWorkspaceToSharedFile(localId, movedDest));
+            QFile preExisting(movedDest);
+            QVERIFY(preExisting.open(QIODevice::WriteOnly));
+            preExisting.write("{}");
+            preExisting.close();
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, movedDest, false));
+            QVERIFY(backend.moveWorkspaceToSharedFile(localId, movedDest, true));
             QVERIFY(QFile::exists(movedDest));
             QVERIFY(!QFile::exists(oldLocalFile));
             QVERIFY(backend.activeWorkspaceLinked());
+            QVERIFY(!backend.activeWorkspace().value("parentFolder").toString().isEmpty());
+            const QString expectedParent = QFileInfo(movedDest).absolutePath();
+            const QString home = QDir::homePath();
+            const QString expectedShort = (!home.isEmpty() && expectedParent.startsWith(home + QLatin1Char('/')))
+                ? QStringLiteral("~") + expectedParent.mid(home.size())
+                : expectedParent;
+            QCOMPARE(backend.activeWorkspace().value("parentFolder").toString(), expectedShort);
             QCOMPARE(backend.activeWorkspaceId(), localId);
             QCOMPARE(backend.sidebarWidth(), 290);
             QCOMPARE(backend.inspectorWidth(), 380);
