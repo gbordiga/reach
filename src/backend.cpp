@@ -664,6 +664,8 @@ void Backend::rebuildView() {
     for (const Connection &c : ws.hosts) {
         if (m_protocolFilter != QStringLiteral("all") && c.protocol != m_protocolFilter)
             continue;
+        if (m_deviceTypeFilter != QStringLiteral("all") && c.effectiveDeviceType() != m_deviceTypeFilter)
+            continue;
         if (!hostMatchesGroupFilter(c, m_groupFilter))
             continue;
         const ResolvedCredential resolved = ws.resolveCredential(c);
@@ -818,6 +820,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
     flushPendingKeyringRemovals(true);
     m_groupFilter = QStringLiteral("__all__");
     m_protocolFilter = QStringLiteral("all");
+    m_deviceTypeFilter = QStringLiteral("all");
     m_searchQuery.clear();
     m_selectedId.clear();
     m_selectedCredentialId.clear();
@@ -922,6 +925,7 @@ void Backend::switchWorkspace(const QString &id) {
     flushPendingKeyringRemovals(true);
     m_groupFilter = QStringLiteral("__all__");
     m_protocolFilter = QStringLiteral("all");
+    m_deviceTypeFilter = QStringLiteral("all");
     m_searchQuery.clear();
     m_credentialSearchQuery.clear();
     m_selectedId.clear();
@@ -1073,6 +1077,18 @@ void Backend::setProtocolFilter(const QString &protocol) {
     if (m_protocolFilter == normalized)
         return;
     m_protocolFilter = normalized;
+    emit filterChanged();
+    rebuildView();
+}
+
+void Backend::setDeviceTypeFilter(const QString &deviceType) {
+    const QString raw = deviceType.trimmed().toLower();
+    const QString normalized = (raw.isEmpty() || raw == QStringLiteral("all") || !Connection::deviceTypes().contains(raw))
+        ? QStringLiteral("all")
+        : raw;
+    if (m_deviceTypeFilter == normalized)
+        return;
+    m_deviceTypeFilter = normalized;
     emit filterChanged();
     rebuildView();
 }
@@ -1333,6 +1349,7 @@ void Backend::setSortMode(const QString &mode) {
 void Backend::clearFilters() {
     m_searchQuery.clear();
     m_protocolFilter = QStringLiteral("all");
+    m_deviceTypeFilter = QStringLiteral("all");
     m_groupFilter = QStringLiteral("__all__");
     emit filterChanged();
     rebuildView();

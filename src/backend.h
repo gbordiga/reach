@@ -36,6 +36,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString selectedId READ selectedId WRITE setSelectedId NOTIFY selectionChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterChanged)
     Q_PROPERTY(QString protocolFilter READ protocolFilter WRITE setProtocolFilter NOTIFY filterChanged)
+    Q_PROPERTY(QString deviceTypeFilter READ deviceTypeFilter WRITE setDeviceTypeFilter NOTIFY filterChanged)
     Q_PROPERTY(QString groupFilter READ groupFilter WRITE setGroupFilter NOTIFY filterChanged)
     Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY filterChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY connectionsChanged)
@@ -88,6 +89,7 @@ public:
     QString selectedId() const { return m_selectedId; }
     QString searchQuery() const { return m_searchQuery; }
     QString protocolFilter() const { return m_protocolFilter; }
+    QString deviceTypeFilter() const { return m_deviceTypeFilter; }
     QString groupFilter() const { return m_groupFilter; }
     QString sortMode() const { return m_sortMode; }
     int totalCount() const;
@@ -132,6 +134,7 @@ public:
     Q_INVOKABLE void setSearchQuery(const QString &query);
     Q_INVOKABLE void setCredentialSearchQuery(const QString &query);
     Q_INVOKABLE void setProtocolFilter(const QString &protocol);
+    Q_INVOKABLE void setDeviceTypeFilter(const QString &deviceType);
     Q_INVOKABLE void setGroupFilter(const QString &group);
     Q_INVOKABLE void toggleGroupExpanded(const QString &groupPath);
     Q_INVOKABLE void toggleSectionExpanded(const QString &sectionKey);
@@ -348,6 +351,7 @@ private:
     QString m_searchQuery;
     QString m_credentialSearchQuery;
     QString m_protocolFilter = QStringLiteral("all");
+    QString m_deviceTypeFilter = QStringLiteral("all");
     QString m_groupFilter = QStringLiteral("__all__");
     QString m_sortMode = QStringLiteral("name");
 

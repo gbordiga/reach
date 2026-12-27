@@ -2678,6 +2678,34 @@ Host app-internal
         auto [badCode, badOut] = run({"add", "--name", "box-02", "--protocol", "ssh", "--host", "10.0.0.3", "--type", "toaster", "--json"});
         Q_UNUSED(badOut);
         QVERIFY(badCode != 0);
+        auto [pcCode, pcOut] = run({"add", "--name", "pc-01", "--protocol", "rdp", "--host", "10.0.0.4", "--json"});
+        Q_UNUSED(pcOut);
+        QCOMPARE(pcCode, 0);
+        auto [listCode, listOut] = run({"list", "--type", "network", "--json"});
+        QCOMPARE(listCode, 0);
+        const QJsonArray listArr = QJsonDocument::fromJson(listOut).array();
+        QCOMPARE(listArr.size(), 1);
+        QCOMPARE(listArr.at(0).toObject().value("name").toString(), QString("box-01"));
+
+        // Backend deviceTypeFilter combines with protocolFilter and resets on clearFilters().
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        const auto restoreXdg = qScopeGuard([&] {
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        Backend backend;
+        QCOMPARE(backend.totalCount(), 2);
+        backend.setDeviceTypeFilter(QStringLiteral("pc"));
+        QCOMPARE(backend.filteredCount(), 1);
+        backend.setProtocolFilter(QStringLiteral("ssh"));
+        QCOMPARE(backend.filteredCount(), 0);
+        backend.clearFilters();
+        QCOMPARE(backend.deviceTypeFilter(), QStringLiteral("all"));
+        QCOMPARE(backend.protocolFilter(), QStringLiteral("all"));
+        QCOMPARE(backend.filteredCount(), 2);
     }
 };
 

@@ -1288,59 +1288,7 @@ size: 13
                                 }
                             }
 
-                            // Protocol filter chips.
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 6
-
-                                Repeater {
-                                    model: [
-                                        { key: "all", label: qsTr("All"), dot: "" },
-                                        { key: "ssh", label: "SSH", dot: "ssh" },
-                                        { key: "rdp", label: "RDP", dot: "rdp" },
-                                        { key: "vnc", label: "VNC", dot: "vnc" },
-                                        { key: "web", label: "Web", dot: "web" }
-                                    ]
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        readonly property bool active: backend.protocolFilter === modelData.key
-                                        implicitWidth: chipRow.implicitWidth + 18
-                                        implicitHeight: theme.spacePx(26)
-                                        radius: Math.min(4, theme.radius)
-                                        color: active ? theme.accent : (chipHover.hovered ? win.hoverBg : win.panelColor)
-                                        border.width: 1
-                                        border.color: active ? theme.accent : win.borderColor
-
-                                        HoverHandler { id: chipHover }
-
-                                        RowLayout {
-                                            id: chipRow
-                                            anchors.centerIn: parent
-                                            spacing: 5
-                                            Rectangle {
-                                                visible: modelData.dot !== "" && !active
-                                                Layout.preferredWidth: 6
-                                                Layout.preferredHeight: 6
-                                                radius: 3
-                                                color: win.protoColor(modelData.dot)
-                                            }
-                                            Label {
-                                                text: modelData.label
-                                                font.pixelSize: theme.fontPx(11)
-                                                font.bold: active
-                                                color: active ? theme.accentForeground : theme.foreground
-                                            }
-                                        }
-                                        MouseArea {
-                                            cursorShape: Qt.PointingHandCursor
-                                            anchors.fill: parent
-                                            onClicked: backend.setProtocolFilter(modelData.key)
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Header + group actions menu.
+                            // Header + filter, probe, sort, and group actions.
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: win.ultraCompactCenter ? 6 : 8
@@ -1396,6 +1344,214 @@ size: 13
                                     font.family: theme.monoFont
                                     font.pixelSize: theme.fontPx(11)
                                     color: win.mutedColor
+                                }
+
+                                Button {
+                                    id: protoFilterBtn
+                                    objectName: "protoFilterButton"
+                                    flat: true
+                                    readonly property bool hasProto: backend.protocolFilter !== "all"
+                                    readonly property bool hasType: backend.deviceTypeFilter !== "all"
+                                    readonly property int activeCount: (hasProto ? 1 : 0) + (hasType ? 1 : 0)
+                                    readonly property bool filtered: activeCount > 0
+                                    readonly property string activeLabel: {
+                                        if (activeCount > 1)
+                                            return String(activeCount)
+                                        if (hasProto)
+                                            return backend.protocolFilter === "web" ? "Web" : backend.protocolFilter.toUpperCase()
+                                        if (hasType)
+                                            return win.deviceTypeName(backend.deviceTypeFilter)
+                                        return ""
+                                    }
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: filtered ? (filterBtnRow.implicitWidth + 14) : theme.spacePx(32)
+                                    implicitHeight: theme.spacePx(32)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    verticalPadding: 0
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Filters")
+                                    ToolTip.visible: hovered && !protoFilterMenu.opened
+                                    ToolTip.text: qsTr("Filters")
+                                    onClicked: protoFilterMenu.open()
+                                    background: Rectangle {
+                                        radius: Math.min(4, theme.radius)
+                                        color: protoFilterBtn.filtered
+                                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, protoFilterBtn.hovered ? 0.22 : 0.14)
+                                            : (protoFilterBtn.down ? win.pressedBg : (protoFilterBtn.hovered ? win.hoverBg : "transparent"))
+                                        border.width: protoFilterBtn.filtered ? 1 : 0
+                                        border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.42)
+                                    }
+                                    contentItem: RowLayout {
+                                        id: filterBtnRow
+                                        spacing: 5
+                                        Item { Layout.fillWidth: !protoFilterBtn.filtered }
+                                        IconGlyph {
+                                            name: "filter"
+                                            size: 13
+                                            color: protoFilterBtn.filtered ? theme.accent : theme.foreground
+                                        }
+                                        Label {
+                                            visible: protoFilterBtn.filtered
+                                            text: protoFilterBtn.activeLabel
+                                            font.pixelSize: theme.fontPx(11)
+                                            font.bold: true
+                                            color: theme.accent
+                                        }
+                                        Item { Layout.fillWidth: !protoFilterBtn.filtered }
+                                    }
+
+                                    Menu {
+                                        id: protoFilterMenu
+                                        y: protoFilterBtn.height + 4
+                                        x: protoFilterBtn.width - width
+                                        width: 196
+                                        Material.roundedScale: theme.radius
+
+                                        MenuItem {
+                                            enabled: false
+                                            height: 24
+                                            contentItem: Label {
+                                                text: qsTr("PROTOCOL")
+                                                font.pixelSize: theme.fontPx(9)
+                                                font.bold: true
+                                                font.letterSpacing: 0.8
+                                                color: win.mutedColor
+                                                verticalAlignment: Text.AlignBottom
+                                            }
+                                        }
+
+                                        Repeater {
+                                            model: [
+                                                { key: "all", label: qsTr("All"), dot: "" },
+                                                { key: "ssh", label: "SSH", dot: "ssh" },
+                                                { key: "rdp", label: "RDP", dot: "rdp" },
+                                                { key: "vnc", label: "VNC", dot: "vnc" },
+                                                { key: "web", label: "Web", dot: "web" }
+                                            ]
+                                            delegate: MenuItem {
+                                                required property var modelData
+                                                readonly property bool active: backend.protocolFilter === modelData.key
+                                                width: parent.width
+                                                height: 30
+                                                onTriggered: backend.setProtocolFilter(modelData.key)
+                                                contentItem: RowLayout {
+                                                    spacing: 8
+                                                    Item {
+                                                        Layout.preferredWidth: 12
+                                                        Layout.preferredHeight: 12
+                                                        Rectangle {
+                                                            visible: modelData.dot !== ""
+                                                            anchors.centerIn: parent
+                                                            width: 7
+                                                            height: 7
+                                                            radius: 3.5
+                                                            color: modelData.dot !== "" ? win.protoColor(modelData.dot) : "transparent"
+                                                        }
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.label
+                                                        font.pixelSize: theme.fontPx(12)
+                                                        font.bold: active
+                                                        color: active ? theme.accent : theme.foreground
+                                                    }
+                                                    IconGlyph {
+                                                        visible: active
+                                                        name: "check"
+                                                        size: 12
+                                                        color: theme.accent
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        MenuSeparator {}
+
+                                        MenuItem {
+                                            enabled: false
+                                            height: 24
+                                            contentItem: Label {
+                                                text: qsTr("TYPE")
+                                                font.pixelSize: theme.fontPx(9)
+                                                font.bold: true
+                                                font.letterSpacing: 0.8
+                                                color: win.mutedColor
+                                                verticalAlignment: Text.AlignBottom
+                                            }
+                                        }
+
+                                        Repeater {
+                                            model: [
+                                                { key: "all", label: qsTr("All"), icon: "" },
+                                                { key: "server", label: qsTr("Server"), icon: "server" },
+                                                { key: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
+                                                { key: "network", label: qsTr("Network"), icon: "network" },
+                                                { key: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
+                                                { key: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
+                                                { key: "printer", label: qsTr("Printer"), icon: "printer" }
+                                            ]
+                                            delegate: MenuItem {
+                                                required property var modelData
+                                                readonly property bool active: backend.deviceTypeFilter === modelData.key
+                                                width: parent.width
+                                                height: 30
+                                                onTriggered: backend.setDeviceTypeFilter(modelData.key)
+                                                contentItem: RowLayout {
+                                                    spacing: 8
+                                                    Item {
+                                                        Layout.preferredWidth: 12
+                                                        Layout.preferredHeight: 12
+                                                        IconGlyph {
+                                                            visible: modelData.icon !== ""
+                                                            anchors.centerIn: parent
+                                                            name: modelData.icon
+                                                            size: 12
+                                                            color: active ? theme.accent : win.mutedColor
+                                                        }
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.label
+                                                        font.pixelSize: theme.fontPx(12)
+                                                        font.bold: active
+                                                        color: active ? theme.accent : theme.foreground
+                                                    }
+                                                    IconGlyph {
+                                                        visible: active
+                                                        name: "check"
+                                                        size: 12
+                                                        color: theme.accent
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        MenuSeparator { visible: protoFilterBtn.filtered; height: protoFilterBtn.filtered ? implicitHeight : 0 }
+
+                                        MenuItem {
+                                            visible: protoFilterBtn.filtered
+                                            width: parent.width
+                                            height: protoFilterBtn.filtered ? 30 : 0
+                                            onTriggered: {
+                                                backend.setProtocolFilter("all")
+                                                backend.setDeviceTypeFilter("all")
+                                            }
+                                            contentItem: RowLayout {
+                                                spacing: 8
+                                                IconGlyph { name: "x"; size: 12; color: win.mutedColor }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: qsTr("Clear filters")
+                                                    font.pixelSize: theme.fontPx(12)
+                                                    color: win.mutedColor
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Button {
@@ -1831,6 +1987,7 @@ size: 13
                                     width: Math.min(360, parent.width - 32)
                                     readonly property bool emptyFolder: backend.totalCount > 0 && win.isSpecificGroup
                                         && backend.searchQuery === "" && backend.protocolFilter === "all"
+                                        && backend.deviceTypeFilter === "all"
 
                                     IconGlyph {
                                         Layout.alignment: Qt.AlignHCenter

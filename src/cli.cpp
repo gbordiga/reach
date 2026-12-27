@@ -58,7 +58,7 @@ QString helpText() {
         "  uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
         "  uplink workspaces list|create|remove [--color <c>] [--json]\n"
         "  uplink credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
-        "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
+        "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--type <server|pc|network|hypervisor|storage|printer>] [--group <name>] [--search <text>] [--json]\n"
         "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type <auto|server|pc|network|hypervisor|storage|printer>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
@@ -236,6 +236,7 @@ int runCli(const QStringList &rawArgs) {
         const bool allWorkspaces = takeFlag(args, QStringLiteral("--all-workspaces"));
         const bool favoritesOnly = takeFlag(args, QStringLiteral("--favorites"));
         const QString proto = takeOption(args, QStringLiteral("--protocol")).toLower();
+        const QString typeFilter = takeOption(args, QStringLiteral("--type")).trimmed().toLower();
         const QString group = takeOption(args, QStringLiteral("--group"));
         const QString search = takeOption(args, QStringLiteral("--search"));
 
@@ -246,6 +247,9 @@ int runCli(const QStringList &rawArgs) {
                 if (favoritesOnly && !c.favorite)
                     continue;
                 if (!proto.isEmpty() && c.protocol != proto)
+                    continue;
+                if (!typeFilter.isEmpty() && typeFilter != QStringLiteral("all")
+                    && c.effectiveDeviceType() != typeFilter)
                     continue;
                 if (!group.isEmpty() && c.group != group && !c.group.startsWith(group + QStringLiteral(" / ")))
                     continue;
