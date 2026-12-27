@@ -17,7 +17,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
   - **VNC** via built-in Qt Quick viewer (`libvncserver` / `libvncclient`) with fit/1:1 scaling, view-only mode, clipboard sync, `Ctrl+Alt+Del`, and keyring password prompts
   - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with an optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports as `web` `/ui/`)
 - **Omarchy bar plugin:** launch favorite hosts from any workspace straight from the top bar — see [Omarchy Bar Plugin](#omarchy-bar-plugin).
-- **On-demand TCP reachability checks:** parallel async probes with millisecond latency badges and unreachable markers. No background polling.
+- **On-demand TCP reachability checks:** parallel async probes with status dots, unreachable markers, and latency in tooltips and the inspector. No background polling.
 - **Clean import & export:** open, git-friendly JSON workspaces (`uplink.workspace/v2`), OpenSSH `~/.ssh/config` blocks, and optional unencrypted Royal TS `.rtsz` XML import that automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
 - **Keyboard control & headless CLI:** instant search, single-key navigation, protocol filters (`1`–`5`), `V` to switch between Hosts and Credentials, multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, and a `--json` CLI for scripting.
 - **Live Omarchy integration:** follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language (`en`, `it`, `da`, plus RTL mirroring) live, with resizable side columns that scale down cleanly to narrow splits.
@@ -34,8 +34,8 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]
 uplink workspaces list|create|remove [--color <c>] [--json]
 uplink credentials list|add|remove [--workspace <name>] [--json]
-uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--group <path>] [--search <text>] [--json]
-uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--json]
+uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--type server|pc|network|hypervisor|storage|printer] [--group <path>] [--search <text>] [--json]
+uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type auto|server|pc|network|hypervisor|storage|printer] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--json]
 uplink remove <id> [--workspace <name>] [--json]
 uplink import <file> [--format auto|json|ssh|rtsz] [--workspace <name>] [--json]
 uplink export <file> [--format json|ssh] [--workspace <name>] [--json]
