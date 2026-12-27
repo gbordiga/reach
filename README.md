@@ -8,8 +8,8 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 
 ## Features
 
-- **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`, or link external shared workspace files (Git, Syncthing, Nextcloud, SMB/NFS) with read-only mode, live reload, conflict detection, and personal state (`favorites`, `lastConnected`, column widths, and local keyring presence) kept strictly in `~/.config/uplink/state.json`.
-- **Hierarchical groups:** organize hosts in nested, collapsible groups (`Cloud / Production`, `Lab / Linux`, …), toggle grouping between `Group` and `Protocol`, and assign a default credential and icon to any group.
+- **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`. You can also **create**, **link**, or **move** a local workspace to a dedicated shared JSON file (Git, Syncthing, Nextcloud, SMB/NFS) straight from the workspace picker — with read-only mode, live reload, SHA-256 conflict detection, a storage info card in workspace properties, and personal state (`favorites`, `lastConnected`, column widths, and local keyring presence) kept strictly in `~/.config/uplink/state.json`.
+- **Hierarchical groups & device categories:** organize hosts in nested, collapsible groups (`Cloud / Production`, `Lab / Linux`, …), toggle grouping between `Group` and `Protocol`, assign a default credential and default icon to any group, and classify hosts across 17 categories (`server`, `pc`, `laptop`, `network`, `router`, `switch`, `firewall`, `ap`, `hypervisor`, `container`, `database`, `storage`, `printer`, `camera`, `ups`, `industrial`, `cloud`) with high-precision auto-detection and icon-visible pickers.
 - **Inherited credentials in your OS keyring:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace or group and inherit them down the tree (`inherit`, `linked`, `custom`, or `none`). Secrets stay strictly in the OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
 - **Four protocols in one place:**
   - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so errors stay readable
@@ -19,7 +19,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 - **Omarchy bar plugin:** launch favorite hosts from any workspace straight from the top bar — see [Omarchy Bar Plugin](#omarchy-bar-plugin).
 - **On-demand TCP reachability checks:** parallel async probes with status dots, unreachable markers, and latency in tooltips and the inspector. No background polling.
 - **Clean import & export:** open, git-friendly JSON workspaces (`uplink.workspace/v2`), OpenSSH `~/.ssh/config` blocks, and optional unencrypted Royal TS `.rtsz` XML import that automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
-- **Keyboard control & headless CLI:** instant search, single-key navigation, protocol filters (`1`–`5`), `V` to switch between Hosts and Credentials, multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, and a `--json` CLI for scripting.
+- **Keyboard control & headless CLI:** instant search, single-key navigation, compact `[▽]` filter menu for both protocol (`1`–`5`) and device type, `V` to switch between Hosts and Credentials, multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, and a `--json` CLI for scripting.
 - **Live Omarchy integration:** follows your Omarchy theme (light or dark), Hyprland corner rounding, and desktop language (`en`, `it`, `da`, plus RTL mirroring) live, with resizable side columns that scale down cleanly to narrow splits.
 
 ## More views
@@ -81,7 +81,7 @@ It reads favorites across all workspaces via `uplink list --all-workspaces --fav
 
 ## Notes on format, packaging & CI
 
-- Workspace files follow `uplink.workspace/v2`, validated by [`schemas/uplink-workspace.schema.json`](schemas/uplink-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` and `reach.workspace/v2` files migrate automatically.
+- Workspace files follow `uplink.workspace/v2`, validated by [`schemas/uplink-workspace.schema.json`](schemas/uplink-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` and `reach.workspace/v2` files migrate automatically. JSON exports and shared workspace files omit `hasKeyringPassword` and personal fields (`favorite`, `lastConnected`, column widths).
 - Import/export dialogs use native `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
 - `.github/workflows/test.yml` reads dependencies from `omacom/omarchy-pkgs` once `pkgbuilds/uplink/PKGBUILD` lands there and falls back to Uplink's Arch dependency list until then so CI runs cleanly on every push.
 

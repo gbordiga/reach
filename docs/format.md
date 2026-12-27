@@ -7,7 +7,17 @@ plain, git-friendly, secret-free JSON file under:
 ~/.config/uplink/workspaces/<slug>.json
 ```
 
-Active UI selection is persisted separately in `~/.config/uplink/state.json`.
+You can also link, create, or move workspaces to dedicated **shared files**
+anywhere on disk (for example a Git repository, Syncthing/Nextcloud folder, or
+SMB/NFS share) via the workspace picker or `uplink workspaces link|unlink`.
+Personal per-machine state is persisted separately in
+`~/.config/uplink/state.json` (`0600`):
+
+- `activeWorkspaceId` and `connectionDefaults`
+- `linkedWorkspaces` (`[{ "path": "...", "readOnly": false }]`)
+- `workspaceStates.<workspaceId>`: `sidebarWidth`, `inspectorWidth`,
+  `favorites`, `lastConnected`, and `localKeyringIds`
+
 Legacy single-file v1 inventories (`~/.config/uplink/connections.json`) and
 legacy `reach.workspace/v2` workspace files are still readable and migrate
 automatically when saved.
@@ -15,10 +25,18 @@ automatically when saved.
 ## Design principles
 
 1. **Zero secrets on disk:** passwords and passphrases are never written to
-   JSON. Only `hasKeyringPassword: true` is recorded; the secret itself lives
-   in the OS keyring (`secret-tool` / `org.freedesktop.secrets`) keyed by
-   `app=uplink, id=<uuid>`.
-2. **Centralized credentials & inheritance:** reusable `credentials` entries
+   JSON. On local workspace files `hasKeyringPassword: true` may be recorded for
+   compatibility; on linked/shared and exported JSON files it is omitted so each
+   machine tracks only its own keyring in `state.json` (`localKeyringIds`). The
+   secret itself always lives in the OS keyring (`secret-tool` /
+   `org.freedesktop.secrets`) keyed by `app=uplink, id=<uuid>`.
+2. **Clean shared files:** personal fields (`favorite`, `lastConnected`,
+   `sidebarWidth`, `inspectorWidth`) are kept in `state.json` and omitted from
+   workspace files managed in multi-workspace mode, keeping Git diffs and sync
+   folders clean. Linked files are watched via `QFileSystemWatcher` and checked
+   against a SHA-256 hash before saving so external changes never get silently
+   overwritten.
+3. **Centralized credentials & inheritance:** reusable `credentials` entries
    are defined once per workspace and resolved for every host according to
    `credentialMode`:
    - `inherit` *(default)*: walks up the host's `group` hierarchy
@@ -27,11 +45,17 @@ automatically when saved.
    - `custom`: uses host-local `username`, `domain`, `keyFile`, and optional
      keyring secret.
    - `none`: passes no credential (prompt on connect).
-3. **Environment separation via Workspaces:** each workspace carries an
+4. **Device categories & group default icons:** hosts and groups accept an
+   optional `deviceType` / `defaultDeviceType` (`server`, `pc`, `laptop`,
+   `network`, `router`, `switch`, `firewall`, `ap`, `hypervisor`, `container`,
+   `database`, `storage`, `printer`, `camera`, `ups`, `industrial`, `cloud`).
+   When omitted, hosts inherit their group's `defaultDeviceType` (walking up
+   parent groups) before falling back to a high-precision local heuristic.
+5. **Environment separation via Workspaces:** each workspace carries an
    optional semantic color tag (`blue`, `green`, `orange`, `red`, `cyan`,
    `magenta`) to distinguish environments such as Production, Staging, Lab, or
    separate clients.
-4. **Open interoperability:**
+6. **Open interoperability:**
    - Primary format: `uplink.workspace/v2` JSON (validated against
      [`schemas/uplink-workspace.schema.json`](../schemas/uplink-workspace.schema.json)).
    - Standard SSH interop: import and export OpenSSH `~/.ssh/config` blocks
@@ -60,14 +84,14 @@ automatically when saved.
       "username": "ops",
       "domain": "",
       "keyFile": "~/.ssh/id_ed25519",
-      "hasKeyringPassword": false,
       "notes": ""
     }
   ],
   "groups": [
     {
       "path": "Lab / Linux",
-      "defaultCredentialId": "cred-ssh-ops"
+      "defaultCredentialId": "cred-ssh-ops",
+      "defaultDeviceType": "server"
     }
   ],
   "hosts": [
@@ -75,13 +99,13 @@ automatically when saved.
       "id": "host-pve-01",
       "name": "pve-01",
       "protocol": "ssh",
+      "deviceType": "hypervisor",
       "group": "Lab / Linux",
       "host": "10.0.10.20",
       "port": 22,
       "credentialMode": "inherit",
       "credentialId": "",
-      "useTls": true,
-      "favorite": true
+      "useTls": true
     }
   ]
 }
