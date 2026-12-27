@@ -2657,6 +2657,9 @@ Host app-internal
         QCOMPARE(make("Office CUPS", "web", "http://10.0.0.10:631", 631).effectiveDeviceType(), QString("printer"));
         QCOMPARE(make("nvr-01", "web", "http://10.0.0.11", 80).effectiveDeviceType(), QString("camera"));
         QCOMPARE(make("rack-ups", "web", "http://10.0.0.12", 80).effectiveDeviceType(), QString("ups"));
+        QCOMPARE(make("plc-linea1", "vnc", "10.0.0.13").effectiveDeviceType(), QString("industrial"));
+        QCOMPARE(make("HMI Panel", "vnc", "10.0.0.14").effectiveDeviceType(), QString("industrial"));
+        QCOMPARE(make("scada-01", "rdp", "10.0.0.15").effectiveDeviceType(), QString("industrial"));
         QCOMPARE(make("pc-alice", "rdp", "10.0.0.50").effectiveDeviceType(), QString("pc"));
         QCOMPARE(make("macbook-pro", "vnc", "10.0.0.51").effectiveDeviceType(), QString("laptop"));
         QCOMPARE(make("workstation-02", "rdp", "10.0.0.52").effectiveDeviceType(), QString("pc"));
@@ -2932,10 +2935,28 @@ Host app-internal
             }).isEmpty() == false || backend.workspaceConflict());
             QVERIFY(backend.workspaceConflict());
 
-            // Saving a copy succeeds cleanly.
+            // Saving a copy succeeds cleanly with a fresh workspace ID (so linking it never collides).
             const QString copyPath = dir.filePath(QStringLiteral("team-copy.json"));
             QVERIFY(backend.saveWorkspaceCopy(copyPath));
             QVERIFY(QFile::exists(copyPath));
+            WorkspaceData copyLoaded;
+            QVERIFY(loadWorkspaceFile(copyPath, &copyLoaded, nullptr));
+            QVERIFY(copyLoaded.meta.id != sharedWs.meta.id);
+
+            // Linking a file with a duplicate workspace ID is rejected.
+            const QString dupIdPath = dir.filePath(QStringLiteral("dup-id.json"));
+            QVERIFY(saveWorkspaceFile(dupIdPath, sharedWs, nullptr, {true, true}));
+            QVERIFY(!backend.linkWorkspace(dupIdPath, false));
+
+            // Creating a shared workspace directly creates a clean file outside workspaces/ and links it.
+            const QString newSharedPath = QDir(sharedDir).filePath(QStringLiteral("site-b.uplink.json"));
+            const QString newSharedId = backend.createSharedWorkspace(newSharedPath);
+            QVERIFY(!newSharedId.isEmpty());
+            QVERIFY(QFile::exists(newSharedPath));
+            QVERIFY(backend.activeWorkspaceLinked());
+            QCOMPARE(backend.activeWorkspace().value("name").toString(), QStringLiteral("site b"));
+            QVERIFY(backend.unlinkWorkspace(newSharedId));
+            QVERIFY(backend.selectWorkspaceTarget(sharedWs.meta.id));
 
             // Reload clears conflict and picks up external-node while preserving personal favorite on host-shared-1.
             backend.reloadActiveWorkspace();

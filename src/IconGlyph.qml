@@ -104,6 +104,8 @@ Item {
             return "<path d='m22 8-6 4 6 4V8Z'/><rect x='2' y='6' width='14' height='12' rx='2'/>"
         case "zap":
             return "<polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/>"
+        case "factory":
+            return "<path d='M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z'/><line x1='17' y1='17' x2='17.01' y2='17'/><line x1='12' y1='17' x2='12.01' y2='17'/><line x1='7' y1='17' x2='7.01' y2='17'/>"
         case "cloud":
             return "<path d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z'/>"
         case "filter":

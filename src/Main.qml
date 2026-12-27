@@ -138,6 +138,7 @@ ApplicationWindow {
         case "printer": return "printer"
         case "camera": return "video"
         case "ups": return "zap"
+        case "industrial": return "factory"
         case "cloud": return "cloud"
         default: return ""
         }
@@ -160,6 +161,7 @@ ApplicationWindow {
         case "printer": return qsTr("Printer")
         case "camera": return qsTr("Camera / NVR")
         case "ups": return qsTr("UPS / Power")
+        case "industrial": return qsTr("Industrial / PLC")
         case "cloud": return qsTr("Cloud")
         default: return ""
         }
@@ -1529,6 +1531,7 @@ size: 13
                                                 { key: "printer", label: qsTr("Printer"), icon: "printer" },
                                                 { key: "camera", label: qsTr("Camera / NVR"), icon: "video" },
                                                 { key: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+                                                { key: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
                                                 { key: "cloud", label: qsTr("Cloud"), icon: "cloud" }
                                             ]
                                             delegate: MenuItem {
@@ -3712,6 +3715,25 @@ size: 28
                 Material.roundedScale: theme.radius
                 onClicked: {
                     workspacePopup.close()
+                    backend.openCreateSharedWorkspacePicker()
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "file"; size: 13; color: theme.accent }
+                    Label { Layout.fillWidth: true; text: qsTr("New shared workspace…"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
                     backend.openLinkWorkspacePicker()
                 }
                 contentItem: RowLayout {
@@ -3753,7 +3775,6 @@ size: 28
                 topInset: 0
                 bottomInset: 0
                 verticalPadding: 0
-                enabled: !backend.activeWorkspaceReadOnly && !backend.activeWorkspaceMissing
                 flat: true
                 Material.roundedScale: theme.radius
                 onClicked: {
@@ -3990,6 +4011,7 @@ size: 28
                         { value: "printer", label: qsTr("Printer"), icon: "printer" },
                         { value: "camera", label: qsTr("Camera / NVR"), icon: "video" },
                         { value: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+                        { value: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
                         { value: "cloud", label: qsTr("Cloud"), icon: "cloud" }
                     ]
                     delegate: Rectangle {

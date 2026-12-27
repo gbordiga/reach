@@ -31,6 +31,7 @@ ComboBox {
         case "printer": return "printer"
         case "camera": return "video"
         case "ups": return "zap"
+        case "industrial": return "factory"
         case "cloud": return "cloud"
         default: return ""
         }
@@ -53,6 +54,7 @@ ComboBox {
         case "printer": return qsTr("Printer")
         case "camera": return qsTr("Camera / NVR")
         case "ups": return qsTr("UPS / Power")
+        case "industrial": return qsTr("Industrial / PLC")
         case "cloud": return qsTr("Cloud")
         default: return ""
         }
@@ -79,6 +81,7 @@ ComboBox {
         { value: "printer", label: qsTr("Printer"), icon: "printer" },
         { value: "camera", label: qsTr("Camera / NVR"), icon: "video" },
         { value: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+        { value: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
         { value: "cloud", label: qsTr("Cloud"), icon: "cloud" }
     ]
 

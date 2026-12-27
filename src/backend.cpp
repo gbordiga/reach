@@ -13,6 +13,7 @@
 #include <QMap>
 #include <QProcess>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
@@ -112,7 +113,9 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         connect(m_picker, &FilePicker::exportSelected, this, [this](const QUrl &url, const QString &format) {
             if (!url.isLocalFile())
                 return;
-            if (format == QStringLiteral("copy"))
+            if (format == QStringLiteral("create-shared"))
+                createSharedWorkspace(url.toLocalFile());
+            else if (format == QStringLiteral("copy"))
                 saveWorkspaceCopy(url.toLocalFile());
             else
                 exportToPath(url.toLocalFile(), format);
@@ -149,54 +152,12 @@ void Backend::loadMultiWorkspaceStore() {
     m_workspaceStates = state.workspaceStates;
 
     const QDir dir(m_workspacesDir);
-    const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    Q_UNUSED(dir);
 
     m_workspaces.clear();
-    QSet<QString> seenPaths;
-    for (const QFileInfo &fi : files) {
-        WorkspaceData ws;
-        QString err;
-        if (!loadWorkspaceFile(fi.filePath(), &ws, &err))
-            continue;
-        ws.linked = false;
-        ws.configuredReadOnly = false;
-        ws.readOnly = isPathReadOnly(fi.filePath());
-        const bool hasSaved = m_workspaceStates.contains(ws.meta.id);
-        applyLocalWorkspaceState(ws, m_workspaceStates.value(ws.meta.id), hasSaved, true);
-        if (!hasSaved) {
-            LocalWorkspaceState migrated;
-            captureLocalWorkspaceState(ws, migrated);
-            m_workspaceStates.insert(ws.meta.id, migrated);
-        }
-        seenPaths.insert(canonicalWorkspacePath(fi.filePath()));
-        m_workspaces.append(ws);
-    }
-
-    for (const LinkedWorkspaceEntry &le : std::as_const(m_linkedWorkspaces)) {
-        const QString canon = canonicalWorkspacePath(le.path);
-        if (seenPaths.contains(canon))
-            continue;
-        seenPaths.insert(canon);
-        const QFileInfo fi(le.path);
-        WorkspaceData ws;
-        ws.linked = true;
-        ws.configuredReadOnly = le.readOnly;
-        ws.filePath = le.path;
-        if (!fi.exists() || !loadWorkspaceFile(le.path, &ws, nullptr)) {
-            ws.missing = true;
-            ws.readOnly = true;
-            ws.meta.id = QStringLiteral("missing:") + canon;
-            ws.meta.name = fi.completeBaseName().isEmpty() ? le.path : fi.completeBaseName();
-            m_workspaces.append(ws);
-            continue;
-        }
-        ws.linked = true;
-        ws.configuredReadOnly = le.readOnly;
-        ws.readOnly = le.readOnly || isPathReadOnly(le.path);
-        const bool hasSaved = m_workspaceStates.contains(ws.meta.id);
-        applyLocalWorkspaceState(ws, m_workspaceStates.value(ws.meta.id), hasSaved, false);
-        m_workspaces.append(ws);
-    }
+    const QList<DiscoveredWorkspace> discovered = loadAllWorkspaces(m_workspacesDir, state, &m_workspaceStates);
+    for (const DiscoveredWorkspace &entry : discovered)
+        m_workspaces.append(entry.ws);
 
     // Auto-migrate legacy v1 connections.json on first v2 launch.
     if (m_workspaces.isEmpty()) {
@@ -299,17 +260,37 @@ void Backend::handleWatchedFileChanged() {
         syncFileWatcher();
         return;
     }
-
-    // Reload automatically from disk when changed externally.
-    WorkspaceData reloaded;
-    QString err;
-    if (!loadWorkspaceFile(path, &reloaded, &err)) {
-        m_workspaceConflict = true;
-        rebuildWorkspacesList();
-        setRawError(err);
+    if (m_workspaceConflict) {
         syncFileWatcher();
         return;
     }
+
+    reloadActiveWorkspaceFromDisk(true);
+}
+
+bool Backend::reloadActiveWorkspaceFromDisk(bool fromWatcher) {
+    WorkspaceData &ws = currentWorkspace();
+    const QString path = m_singleFileMode ? m_singleFilePath : ws.filePath;
+    if (path.isEmpty() || !QFile::exists(path)) {
+        ws.missing = true;
+        ws.readOnly = true;
+        rebuildWorkspacesList();
+        if (!fromWatcher)
+            setRawError(tr("Workspace file is unavailable: %1").arg(path));
+        return false;
+    }
+
+    WorkspaceData reloaded;
+    QString err;
+    if (!loadWorkspaceFile(path, &reloaded, &err)) {
+        if (fromWatcher)
+            m_workspaceConflict = true;
+        rebuildWorkspacesList();
+        setRawError(err);
+        syncFileWatcher();
+        return false;
+    }
+
     const QString prevSelected = m_selectedId;
     const QString prevCred = m_selectedCredentialId;
     reloaded.linked = ws.linked;
@@ -324,8 +305,10 @@ void Backend::handleWatchedFileChanged() {
     m_workspaceConflict = false;
     m_undoStack.clear();
     m_redoStack.clear();
-    m_selectedId = prevSelected;
-    m_selectedCredentialId = prevCred;
+    if (fromWatcher) {
+        m_selectedId = prevSelected;
+        m_selectedCredentialId = prevCred;
+    }
     emit historyChanged();
     rebuildWorkspacesList();
     rebuildCredentialsView();
@@ -333,6 +316,38 @@ void Backend::handleWatchedFileChanged() {
     emit columnWidthsChanged();
     syncFileWatcher();
     setStatus(StatusKind::WorkspaceReloaded, false, {ws.meta.name});
+    return true;
+}
+
+void Backend::activateWorkspace(bool saveCurrentBeforeState) {
+    m_workspaceConflict = false;
+    m_probeQueue.clear();
+    if (!m_launchingId.isEmpty()) {
+        m_launchingId.clear();
+        emit launchingChanged();
+    }
+    m_undoStack.clear();
+    m_redoStack.clear();
+    flushPendingKeyringRemovals(true);
+    m_groupFilter = QStringLiteral("__all__");
+    m_protocolFilter = QStringLiteral("all");
+    m_deviceTypeFilter = QStringLiteral("all");
+    m_searchQuery.clear();
+    m_credentialSearchQuery.clear();
+    m_selectedId.clear();
+    m_selectedCredentialId.clear();
+    m_collapsedGroups.clear();
+    m_collapsedSections.clear();
+    if (saveCurrentBeforeState)
+        save();
+    saveState();
+    emit historyChanged();
+    emit filterChanged();
+    rebuildWorkspacesList();
+    rebuildCredentialsView();
+    rebuildView();
+    emit columnWidthsChanged();
+    syncFileWatcher();
 }
 
 bool Backend::ensureWritable() {
@@ -1053,29 +1068,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
 
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
-    m_probeQueue.clear();
-    if (!m_launchingId.isEmpty()) {
-        m_launchingId.clear();
-        emit launchingChanged();
-    }
-    m_undoStack.clear();
-    m_redoStack.clear();
-    flushPendingKeyringRemovals(true);
-    m_groupFilter = QStringLiteral("__all__");
-    m_protocolFilter = QStringLiteral("all");
-    m_deviceTypeFilter = QStringLiteral("all");
-    m_searchQuery.clear();
-    m_selectedId.clear();
-    m_selectedCredentialId.clear();
-    m_collapsedSections.clear();
-    save();
-    saveState();
-    emit historyChanged();
-    emit filterChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
+    activateWorkspace(true);
     setStatus(StatusKind::WorkspaceCreated, false, {trimmed});
     return ws.meta.id;
 }
@@ -1142,15 +1135,6 @@ bool Backend::deleteWorkspace(const QString &id) {
         QFile::remove(removed.filePath);
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
-    m_workspaceConflict = false;
-    m_probeQueue.clear();
-    if (!m_launchingId.isEmpty()) {
-        m_launchingId.clear();
-        emit launchingChanged();
-    }
-    m_undoStack.clear();
-    m_redoStack.clear();
-    flushPendingKeyringRemovals(true);
     if (m_keyring && !m_demoMode) {
         for (const Credential &c : removed.credentials) {
             if (c.hasKeyringPassword)
@@ -1161,17 +1145,7 @@ bool Backend::deleteWorkspace(const QString &id) {
                 m_keyring->remove(h.id, [](bool, const QString &) {});
         }
     }
-    m_groupFilter = QStringLiteral("__all__");
-    m_selectedId.clear();
-    m_selectedCredentialId.clear();
-    saveState();
-    emit historyChanged();
-    emit filterChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
-    syncFileWatcher();
+    activateWorkspace();
     setStatus(StatusKind::WorkspaceDeleted, false, {removed.meta.name});
     return true;
 }
@@ -1179,6 +1153,83 @@ bool Backend::deleteWorkspace(const QString &id) {
 void Backend::openLinkWorkspacePicker() {
     if (m_picker)
         m_picker->openImport(QStringLiteral("link-workspace"));
+}
+
+void Backend::openCreateSharedWorkspacePicker() {
+    if (!m_picker)
+        return;
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
+    const QString suggested = QDir(baseDir).filePath(QStringLiteral("shared-workspace.uplink.json"));
+    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("create-shared"));
+}
+
+QString Backend::createSharedWorkspace(const QString &path, const QString &name,
+                                       const QString &color, const QString &notes) {
+    QString expanded = expandUserPath(path);
+    if (expanded.isEmpty()) {
+        setRawError(tr("Workspace file path cannot be empty."));
+        return {};
+    }
+    if (!expanded.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        expanded.append(QStringLiteral(".json"));
+
+    const QString canon = canonicalWorkspacePath(expanded);
+    if (!m_workspacesDir.isEmpty()) {
+        const QString wsDirCanon = canonicalWorkspacePath(m_workspacesDir);
+        if (canon.startsWith(wsDirCanon + QLatin1Char('/'))) {
+            setRawError(tr("Choose a location outside the local workspaces folder."));
+            return {};
+        }
+    }
+    if (QFile::exists(expanded)) {
+        // Existing file selected in Save dialog — link it safely instead of overwriting data.
+        return linkWorkspace(expanded, false) ? currentWorkspace().meta.id : QString();
+    }
+
+    QString derivedName = name.trimmed();
+    if (derivedName.isEmpty()) {
+        derivedName = QFileInfo(expanded).completeBaseName();
+        if (derivedName.endsWith(QStringLiteral(".uplink"), Qt::CaseInsensitive))
+            derivedName.chop(7);
+        derivedName.replace(QLatin1Char('-'), QLatin1Char(' '));
+        derivedName.replace(QLatin1Char('_'), QLatin1Char(' '));
+        derivedName = derivedName.trimmed();
+        if (derivedName.isEmpty())
+            derivedName = tr("Shared workspace");
+    }
+
+    WorkspaceData &prev = currentWorkspace();
+    if (!m_demoMode && !m_singleFileMode && !prev.linked && !prev.filePath.isEmpty() && !QFile::exists(prev.filePath))
+        save(false);
+
+    WorkspaceData ws;
+    ws.meta.id = Connection::newId();
+    ws.meta.name = derivedName;
+    ws.meta.color = WorkspaceMeta::colors().contains(color) ? color : QStringLiteral("green");
+    ws.meta.notes = notes;
+    ws.filePath = QFileInfo(expanded).absoluteFilePath();
+    ws.linked = true;
+    ws.configuredReadOnly = false;
+    ws.readOnly = false;
+
+    QString err;
+    SaveWorkspaceOptions opts;
+    opts.omitKeyringFlags = true;
+    opts.omitLocalFields = true;
+    if (!saveWorkspaceFile(ws.filePath, ws, &err, opts)) {
+        setRawError(err);
+        return {};
+    }
+    ws.contentHash = fileContentHash(ws.filePath);
+    ws.lastModified = QFileInfo(ws.filePath).lastModified();
+
+    m_linkedWorkspaces.append(LinkedWorkspaceEntry{ws.filePath, false});
+    m_workspaces.append(ws);
+    m_activeWorkspaceIndex = m_workspaces.size() - 1;
+    activateWorkspace();
+    setStatus(StatusKind::WorkspaceCreated, false, {ws.meta.name});
+    return ws.meta.id;
 }
 
 bool Backend::linkWorkspace(const QString &path, bool readOnly) {
@@ -1189,6 +1240,13 @@ bool Backend::linkWorkspace(const QString &path, bool readOnly) {
         return false;
     }
     const QString canon = canonicalWorkspacePath(expanded);
+    if (!m_workspacesDir.isEmpty()) {
+        const QString wsDirCanon = canonicalWorkspacePath(m_workspacesDir);
+        if (canon.startsWith(wsDirCanon + QLatin1Char('/'))) {
+            setRawError(tr("File is already inside the local workspaces folder."));
+            return false;
+        }
+    }
     for (const WorkspaceData &existing : std::as_const(m_workspaces)) {
         if (canonicalWorkspacePath(existing.filePath) == canon) {
             switchWorkspace(existing.meta.id);
@@ -1201,6 +1259,12 @@ bool Backend::linkWorkspace(const QString &path, bool readOnly) {
         setRawError(err);
         return false;
     }
+    for (const WorkspaceData &existing : std::as_const(m_workspaces)) {
+        if (!existing.missing && existing.meta.id == ws.meta.id) {
+            setRawError(tr("A workspace with the same ID already exists (%1).").arg(existing.meta.name));
+            return false;
+        }
+    }
     ws.linked = true;
     ws.configuredReadOnly = readOnly;
     ws.readOnly = readOnly || isPathReadOnly(expanded);
@@ -1210,27 +1274,7 @@ bool Backend::linkWorkspace(const QString &path, bool readOnly) {
     m_linkedWorkspaces.append(LinkedWorkspaceEntry{fi.absoluteFilePath(), readOnly});
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
-    m_workspaceConflict = false;
-    m_probeQueue.clear();
-    m_undoStack.clear();
-    m_redoStack.clear();
-    m_groupFilter = QStringLiteral("__all__");
-    m_protocolFilter = QStringLiteral("all");
-    m_deviceTypeFilter = QStringLiteral("all");
-    m_searchQuery.clear();
-    m_credentialSearchQuery.clear();
-    m_selectedId.clear();
-    m_selectedCredentialId.clear();
-    m_collapsedGroups.clear();
-    m_collapsedSections.clear();
-    saveState();
-    emit historyChanged();
-    emit filterChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
-    syncFileWatcher();
+    activateWorkspace();
     setStatus(StatusKind::WorkspaceLinked, false, {ws.meta.name});
     return true;
 }
@@ -1251,25 +1295,7 @@ bool Backend::unlinkWorkspace(const QString &id) {
     }
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
-    m_workspaceConflict = false;
-    m_probeQueue.clear();
-    if (!m_launchingId.isEmpty()) {
-        m_launchingId.clear();
-        emit launchingChanged();
-    }
-    m_undoStack.clear();
-    m_redoStack.clear();
-    m_groupFilter = QStringLiteral("__all__");
-    m_selectedId.clear();
-    m_selectedCredentialId.clear();
-    saveState();
-    emit historyChanged();
-    emit filterChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
-    syncFileWatcher();
+    activateWorkspace();
     setStatus(StatusKind::WorkspaceUnlinked, false, {removed.meta.name});
     return true;
 }
@@ -1294,40 +1320,7 @@ bool Backend::setWorkspaceReadOnly(const QString &id, bool readOnly) {
 }
 
 void Backend::reloadActiveWorkspace() {
-    WorkspaceData &ws = currentWorkspace();
-    const QString path = m_singleFileMode ? m_singleFilePath : ws.filePath;
-    if (path.isEmpty() || !QFile::exists(path)) {
-        ws.missing = true;
-        ws.readOnly = true;
-        rebuildWorkspacesList();
-        setRawError(tr("Workspace file is unavailable: %1").arg(path));
-        return;
-    }
-    WorkspaceData reloaded;
-    QString err;
-    if (!loadWorkspaceFile(path, &reloaded, &err)) {
-        setRawError(err);
-        return;
-    }
-    reloaded.linked = ws.linked;
-    reloaded.configuredReadOnly = ws.configuredReadOnly;
-    reloaded.readOnly = ws.configuredReadOnly || isPathReadOnly(path);
-    reloaded.missing = false;
-    if (!m_singleFileMode) {
-        const bool hasSaved = m_workspaceStates.contains(reloaded.meta.id);
-        applyLocalWorkspaceState(reloaded, m_workspaceStates.value(reloaded.meta.id), hasSaved, !reloaded.linked);
-    }
-    ws = reloaded;
-    m_workspaceConflict = false;
-    m_undoStack.clear();
-    m_redoStack.clear();
-    emit historyChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
-    syncFileWatcher();
-    setStatus(StatusKind::WorkspaceReloaded, false, {ws.meta.name});
+    reloadActiveWorkspaceFromDisk(false);
 }
 
 void Backend::openSaveCopyPicker() {
@@ -1341,14 +1334,16 @@ void Backend::openSaveCopyPicker() {
 
 bool Backend::saveWorkspaceCopy(const QString &destPath) {
     QString err;
+    WorkspaceData copy = currentWorkspace();
+    copy.meta.id = Connection::newId();
     SaveWorkspaceOptions opts;
     opts.omitKeyringFlags = true;
     opts.omitLocalFields = true;
-    if (!saveWorkspaceFile(destPath, currentWorkspace(), &err, opts)) {
+    if (!saveWorkspaceFile(destPath, copy, &err, opts)) {
         setRawError(err);
         return false;
     }
-    setStatus(StatusKind::Exported, false, {QFileInfo(destPath).fileName()}, currentWorkspace().hosts.size());
+    setStatus(StatusKind::Exported, false, {QFileInfo(destPath).fileName()}, copy.hosts.size());
     return true;
 }
 
@@ -1357,32 +1352,7 @@ void Backend::switchWorkspace(const QString &id) {
     if (idx < 0 || idx == m_activeWorkspaceIndex)
         return;
     m_activeWorkspaceIndex = idx;
-    m_workspaceConflict = false;
-    m_probeQueue.clear();
-    if (!m_launchingId.isEmpty()) {
-        m_launchingId.clear();
-        emit launchingChanged();
-    }
-    m_undoStack.clear();
-    m_redoStack.clear();
-    flushPendingKeyringRemovals(true);
-    m_groupFilter = QStringLiteral("__all__");
-    m_protocolFilter = QStringLiteral("all");
-    m_deviceTypeFilter = QStringLiteral("all");
-    m_searchQuery.clear();
-    m_credentialSearchQuery.clear();
-    m_selectedId.clear();
-    m_selectedCredentialId.clear();
-    m_collapsedGroups.clear();
-    m_collapsedSections.clear();
-    saveState();
-    emit historyChanged();
-    emit filterChanged();
-    rebuildWorkspacesList();
-    rebuildCredentialsView();
-    rebuildView();
-    emit columnWidthsChanged();
-    syncFileWatcher();
+    activateWorkspace();
     setStatus(StatusKind::WorkspaceSwitched, false, {currentWorkspace().meta.name});
 }
 
@@ -2856,14 +2826,16 @@ bool Backend::exportToPath(const QString &path, const QString &format) {
         setStatus(StatusKind::ExportedSsh, false, {QFileInfo(path).fileName()}, sshCount);
         return true;
     }
+    WorkspaceData copy = currentWorkspace();
+    copy.meta.id = Connection::newId();
     SaveWorkspaceOptions exportOpts;
     exportOpts.omitKeyringFlags = true;
     exportOpts.omitLocalFields = true;
-    if (!saveWorkspaceFile(path, currentWorkspace(), &err, exportOpts)) {
+    if (!saveWorkspaceFile(path, copy, &err, exportOpts)) {
         setRawError(err);
         return false;
     }
-    setStatus(StatusKind::Exported, false, {QFileInfo(path).fileName()}, currentWorkspace().hosts.size());
+    setStatus(StatusKind::Exported, false, {QFileInfo(path).fileName()}, copy.hosts.size());
     return true;
 }
 

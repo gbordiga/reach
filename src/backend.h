@@ -131,6 +131,10 @@ public:
                                      const QString &defaultCredentialId, const QString &notes = {});
     Q_INVOKABLE bool deleteWorkspace(const QString &id);
     Q_INVOKABLE void openLinkWorkspacePicker();
+    Q_INVOKABLE void openCreateSharedWorkspacePicker();
+    Q_INVOKABLE QString createSharedWorkspace(const QString &path, const QString &name = {},
+                                              const QString &color = QStringLiteral("blue"),
+                                              const QString &notes = {});
     Q_INVOKABLE bool linkWorkspace(const QString &path, bool readOnly = false);
     Q_INVOKABLE bool unlinkWorkspace(const QString &id);
     Q_INVOKABLE bool setWorkspaceReadOnly(const QString &id, bool readOnly);
@@ -301,6 +305,8 @@ private:
     void saveState();
     void syncFileWatcher();
     void handleWatchedFileChanged();
+    bool reloadActiveWorkspaceFromDisk(bool fromWatcher);
+    void activateWorkspace(bool saveCurrentBeforeState = false);
     bool ensureWritable();
     void pushUndoSnapshot();
     bool save(bool reportError = true);

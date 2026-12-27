@@ -21,8 +21,17 @@ Dialog {
     property string editId: ""
     property string selectedColor: "blue"
     property string selectedDefaultCredId: ""
+    property bool isLinked: false
+    property bool isReadOnly: false
+    property bool isMissing: false
+    property string filePath: ""
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
+    readonly property color borderColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.045 : 0.055)
+    readonly property color warnColor: theme.colors.yellow || "#e5a00d"
+    readonly property bool fieldsEditable: !editing || (!isReadOnly && !isMissing)
 
     function colorHex(name) {
         switch (name) {
@@ -44,6 +53,10 @@ Dialog {
         selectedColor = "blue"
         selectedDefaultCredId = ""
         notesField.text = ""
+        isLinked = false
+        isReadOnly = false
+        isMissing = false
+        filePath = ""
         open()
     }
 
@@ -54,6 +67,10 @@ Dialog {
         selectedColor = ws.color || "blue"
         selectedDefaultCredId = ws.defaultCredentialId || ""
         notesField.text = ws.notes || ""
+        isLinked = !!ws.linked
+        isReadOnly = !!ws.readOnly
+        isMissing = !!ws.missing
+        filePath = ws.filePath || ""
         let targetIdx = 0
         for (let i = 0; i < backend.allCredentials.length; ++i) {
             if (backend.allCredentials[i].id === selectedDefaultCredId) {
@@ -66,6 +83,10 @@ Dialog {
     }
 
     function submit() {
+        if (!fieldsEditable) {
+            close()
+            return
+        }
         const name = nameField.text.trim()
         if (name === "") {
             nameField.forceActiveFocus()
@@ -97,6 +118,7 @@ Dialog {
                 id: nameField
                 objectName: "wsNameField"
                 Layout.fillWidth: true
+                enabled: dlg.fieldsEditable
                 placeholderText: qsTr("Workspace name (e.g. Homelab, Client A)")
                 onAccepted: dlg.submit()
             }
@@ -108,11 +130,12 @@ Dialog {
                 Label {
                     text: qsTr("Color tag")
                     font.pixelSize: theme.fontPx(11)
-                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
+                    color: dlg.mutedColor
                 }
 
                 RowLayout {
                     spacing: 10
+                    opacity: dlg.fieldsEditable ? 1.0 : 0.45
                     Repeater {
                         model: ["blue", "green", "orange", "red", "cyan", "magenta"]
                         delegate: Rectangle {
@@ -136,7 +159,8 @@ Dialog {
 
                             MouseArea {
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
+                                enabled: dlg.fieldsEditable
+                                cursorShape: dlg.fieldsEditable ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: dlg.selectedColor = modelData
                             }
                         }
@@ -148,6 +172,7 @@ Dialog {
                 id: defaultCredBox
                 Layout.fillWidth: true
                 visible: dlg.editing
+                enabled: dlg.fieldsEditable
                 Material.roundedScale: theme.radius
                 textRole: "label"
                 valueRole: "id"
@@ -166,8 +191,93 @@ Dialog {
                 id: notesField
                 Layout.fillWidth: true
                 Layout.preferredHeight: 62
+                enabled: dlg.fieldsEditable
                 placeholderText: qsTr("Notes")
                 wrapMode: TextEdit.Wrap
+            }
+
+            // Storage origin & file path card (shared linked file vs local user file).
+            Rectangle {
+                id: storageCard
+                objectName: "wsStorageCard"
+                Layout.fillWidth: true
+                visible: dlg.editing && dlg.filePath !== ""
+                implicitHeight: storageCol.implicitHeight + 20
+                radius: Math.min(6, theme.radius)
+                color: dlg.subtleBg
+                border.width: 1
+                border.color: dlg.isMissing
+                    ? Qt.rgba(dlg.warnColor.r, dlg.warnColor.g, dlg.warnColor.b, 0.45)
+                    : dlg.borderColor
+
+                ColumnLayout {
+                    id: storageCol
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+
+                        IconGlyph {
+                            name: dlg.isMissing ? "alert" : (dlg.isLinked ? "link" : "file")
+                            size: 13
+                            color: dlg.isMissing ? dlg.warnColor : (dlg.isLinked ? theme.accent : dlg.mutedColor)
+                        }
+
+                        Label {
+                            text: dlg.isLinked ? qsTr("Shared file") : qsTr("Local user file")
+                            font.pixelSize: theme.fontPx(11)
+                            font.bold: true
+                            color: dlg.isLinked ? theme.accent : theme.foreground
+                        }
+
+                        Rectangle {
+                            visible: dlg.isMissing
+                            implicitWidth: missPill.implicitWidth + 10
+                            implicitHeight: 16
+                            radius: 3
+                            color: Qt.rgba(dlg.warnColor.r, dlg.warnColor.g, dlg.warnColor.b, 0.2)
+                            Label {
+                                id: missPill
+                                anchors.centerIn: parent
+                                text: qsTr("Missing")
+                                font.pixelSize: theme.fontPx(9)
+                                font.bold: true
+                                color: dlg.warnColor
+                            }
+                        }
+
+                        Rectangle {
+                            visible: !dlg.isMissing && dlg.isReadOnly
+                            implicitWidth: roPill.implicitWidth + 10
+                            implicitHeight: 16
+                            radius: 3
+                            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.1)
+                            Label {
+                                id: roPill
+                                anchors.centerIn: parent
+                                text: qsTr("Read-only")
+                                font.pixelSize: theme.fontPx(9)
+                                font.bold: true
+                                color: dlg.mutedColor
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    Label {
+                        objectName: "wsFilePathLabel"
+                        Layout.fillWidth: true
+                        text: dlg.filePath
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(10)
+                        color: dlg.mutedColor
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
             }
         }
     }
@@ -205,6 +315,7 @@ Dialog {
             }
             Button {
                 id: saveWsBtn
+                visible: dlg.fieldsEditable
                 text: dlg.editing ? qsTr("Save") : qsTr("Create")
                 implicitHeight: 36
                 topInset: 0

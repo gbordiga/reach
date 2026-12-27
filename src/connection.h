@@ -249,6 +249,16 @@ void applyLocalWorkspaceState(WorkspaceData &ws, const LocalWorkspaceState &loca
                               bool hasSavedState, bool trustFileKeyringFlag);
 void captureLocalWorkspaceState(const WorkspaceData &ws, LocalWorkspaceState &local);
 
+struct DiscoveredWorkspace {
+    QString slug;
+    WorkspaceData ws;
+};
+
+QList<DiscoveredWorkspace> loadAllWorkspaces(
+    const QString &workspacesDir,
+    const AppState &state,
+    QHash<QString, LocalWorkspaceState> *migratedOut = nullptr);
+
 bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error);
 bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error,
                        const SaveWorkspaceOptions &opts = {});

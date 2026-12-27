@@ -289,6 +289,7 @@ QStringList Connection::deviceTypes() {
         QStringLiteral("printer"),
         QStringLiteral("camera"),
         QStringLiteral("ups"),
+        QStringLiteral("industrial"),
         QStringLiteral("cloud"),
     };
 }
@@ -639,6 +640,12 @@ QString Connection::inferredDeviceType() const {
         QStringLiteral("(?:^|[^a-z0-9])ups(?:$|[^a-z0-9])"));
     if (upsRe.match(target).hasMatch())
         return QStringLiteral("ups");
+
+    // Industrial controllers, PLC/HMI panels, SCADA.
+    static const QRegularExpression industrialRe(
+        QStringLiteral("(?:^|[^a-z0-9])(plc|hmi|scada|modbus|profinet|siemens|beckhoff|omron|schneider|allen-bradley|rockwell|panelview)(?:$|[^a-z0-9])"));
+    if (industrialRe.match(target).hasMatch())
+        return QStringLiteral("industrial");
 
     // Laptops.
     static const QRegularExpression laptopRe(
@@ -1519,6 +1526,68 @@ void captureLocalWorkspaceState(const WorkspaceData &ws, LocalWorkspaceState &lo
         if (h.hasKeyringPassword)
             local.localKeyringIds.insert(h.id);
     }
+}
+
+QList<DiscoveredWorkspace> loadAllWorkspaces(
+    const QString &workspacesDir,
+    const AppState &state,
+    QHash<QString, LocalWorkspaceState> *migratedOut) {
+    QList<DiscoveredWorkspace> loaded;
+    QSet<QString> seenPaths;
+    QSet<QString> seenIds;
+
+    for (const QFileInfo &fi : QDir(workspacesDir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        WorkspaceData ws;
+        if (!loadWorkspaceFile(fi.filePath(), &ws, nullptr))
+            continue;
+        if (seenIds.contains(ws.meta.id))
+            continue;
+        ws.linked = false;
+        ws.configuredReadOnly = false;
+        ws.readOnly = isPathReadOnly(fi.filePath());
+        const bool hasSaved = state.workspaceStates.contains(ws.meta.id);
+        applyLocalWorkspaceState(ws, state.workspaceStates.value(ws.meta.id), hasSaved, true);
+        if (!hasSaved && migratedOut) {
+            LocalWorkspaceState migrated;
+            captureLocalWorkspaceState(ws, migrated);
+            migratedOut->insert(ws.meta.id, migrated);
+        }
+        seenPaths.insert(canonicalWorkspacePath(fi.filePath()));
+        seenIds.insert(ws.meta.id);
+        loaded.append(DiscoveredWorkspace{fi.completeBaseName(), ws});
+    }
+
+    for (const LinkedWorkspaceEntry &le : state.linkedWorkspaces) {
+        const QString canon = canonicalWorkspacePath(le.path);
+        if (seenPaths.contains(canon))
+            continue;
+        seenPaths.insert(canon);
+        const QFileInfo fi(le.path);
+        WorkspaceData ws;
+        ws.linked = true;
+        ws.configuredReadOnly = le.readOnly;
+        ws.filePath = le.path;
+        if (!fi.exists() || !loadWorkspaceFile(le.path, &ws, nullptr)) {
+            ws.missing = true;
+            ws.readOnly = true;
+            ws.meta.id = QStringLiteral("missing:") + canon;
+            ws.meta.name = fi.completeBaseName().isEmpty() ? le.path : fi.completeBaseName();
+            loaded.append(DiscoveredWorkspace{fi.completeBaseName(), ws});
+            continue;
+        }
+        // Skip linked duplicates sharing a workspace ID with an already-loaded workspace.
+        if (seenIds.contains(ws.meta.id))
+            continue;
+        ws.linked = true;
+        ws.configuredReadOnly = le.readOnly;
+        ws.readOnly = le.readOnly || isPathReadOnly(le.path);
+        const bool hasSaved = state.workspaceStates.contains(ws.meta.id);
+        applyLocalWorkspaceState(ws, state.workspaceStates.value(ws.meta.id), hasSaved, false);
+        seenIds.insert(ws.meta.id);
+        loaded.append(DiscoveredWorkspace{fi.completeBaseName(), ws});
+    }
+
+    return loaded;
 }
 
 bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) {

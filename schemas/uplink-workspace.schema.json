@@ -54,7 +54,7 @@
           "defaultCredentialId": { "type": "string" },
           "defaultDeviceType": {
             "type": "string",
-            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "cloud"]
+            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "industrial", "cloud"]
           }
         }
       }
@@ -73,7 +73,7 @@
           },
           "deviceType": {
             "type": "string",
-            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "cloud"]
+            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "industrial", "cloud"]
           },
           "group": { "type": "string" },
           "host": { "type": "string", "minLength": 1 },

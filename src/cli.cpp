@@ -80,61 +80,31 @@ void clearKeyringSecretBestEffort(const QString &id) {
     proc.waitForFinished(3000);
 }
 
-struct CliWorkspaceEntry {
-    QString slug;
-    WorkspaceData ws;
-};
-
-QList<CliWorkspaceEntry> loadAllCliWorkspaces(const QString &wsDir, const AppState &state) {
-    QList<CliWorkspaceEntry> loaded;
-    QSet<QString> seenPaths;
-
-    for (const QFileInfo &fi : QDir(wsDir).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
-        WorkspaceData ws;
-        if (!loadWorkspaceFile(fi.filePath(), &ws, nullptr))
-            continue;
-        ws.linked = false;
-        const bool hasSaved = state.workspaceStates.contains(ws.meta.id);
-        applyLocalWorkspaceState(ws, state.workspaceStates.value(ws.meta.id), hasSaved, true);
-        seenPaths.insert(canonicalWorkspacePath(fi.filePath()));
-        loaded.append({fi.completeBaseName(), ws});
-    }
-
-    for (const LinkedWorkspaceEntry &le : state.linkedWorkspaces) {
-        const QString canon = canonicalWorkspacePath(le.path);
-        if (seenPaths.contains(canon))
-            continue;
-        seenPaths.insert(canon);
-        const QFileInfo fi(le.path);
-        WorkspaceData ws;
-        ws.linked = true;
-        ws.configuredReadOnly = le.readOnly;
-        ws.filePath = le.path;
-        if (!fi.exists()) {
-            ws.missing = true;
-            ws.readOnly = true;
-            ws.meta.id = QStringLiteral("missing:") + canon;
-            ws.meta.name = fi.completeBaseName().isEmpty() ? le.path : fi.completeBaseName();
-            loaded.append({fi.completeBaseName(), ws});
-            continue;
+int findLinkedWorkspaceIndex(const AppState &state, const QString &needle) {
+    const QString needleCanon = canonicalWorkspacePath(needle);
+    const QString needleSlug = WorkspaceMeta::sanitizeSlug(needle);
+    for (int i = 0; i < state.linkedWorkspaces.size(); ++i) {
+        const QString &p = state.linkedWorkspaces[i].path;
+        const QFileInfo fi(p);
+        if (canonicalWorkspacePath(p) == needleCanon
+            || WorkspaceMeta::sanitizeSlug(fi.completeBaseName()) == needleSlug) {
+            return i;
         }
-        if (!loadWorkspaceFile(le.path, &ws, nullptr)) {
-            ws.missing = true;
-            ws.readOnly = true;
-            ws.meta.id = QStringLiteral("invalid:") + canon;
-            ws.meta.name = fi.completeBaseName().isEmpty() ? le.path : fi.completeBaseName();
-            loaded.append({fi.completeBaseName(), ws});
-            continue;
+        WorkspaceData probe;
+        if (fi.exists() && loadWorkspaceFile(p, &probe, nullptr)) {
+            if (probe.meta.id == needle
+                || probe.meta.name.compare(needle, Qt::CaseInsensitive) == 0
+                || WorkspaceMeta::sanitizeSlug(probe.meta.name) == needleSlug) {
+                return i;
+            }
         }
-        ws.linked = true;
-        ws.configuredReadOnly = le.readOnly;
-        ws.readOnly = le.readOnly || isPathReadOnly(le.path);
-        const bool hasSaved = state.workspaceStates.contains(ws.meta.id);
-        applyLocalWorkspaceState(ws, state.workspaceStates.value(ws.meta.id), hasSaved, false);
-        loaded.append({fi.completeBaseName(), ws});
     }
+    return -1;
+}
 
-    std::sort(loaded.begin(), loaded.end(), [](const CliWorkspaceEntry &a, const CliWorkspaceEntry &b) {
+QList<DiscoveredWorkspace> loadAllCliWorkspaces(const QString &wsDir, const AppState &state) {
+    QList<DiscoveredWorkspace> loaded = loadAllWorkspaces(wsDir, state);
+    std::sort(loaded.begin(), loaded.end(), [](const DiscoveredWorkspace &a, const DiscoveredWorkspace &b) {
         return a.ws.meta.name.compare(b.ws.meta.name, Qt::CaseInsensitive) < 0;
     });
     return loaded;
@@ -176,26 +146,12 @@ QString resolveTargetPath(const QString &configArg, const QString &workspaceArg,
         const QString localPath = workspaceSlugPath(wsDir, workspaceArg);
         if (QFile::exists(localPath))
             return localPath;
-        const QString needleCanon = canonicalWorkspacePath(workspaceArg);
-        const QString needleSlug = WorkspaceMeta::sanitizeSlug(workspaceArg);
-        for (const LinkedWorkspaceEntry &le : state.linkedWorkspaces) {
-            const QFileInfo fi(le.path);
-            if (canonicalWorkspacePath(le.path) == needleCanon
-                || WorkspaceMeta::sanitizeSlug(fi.completeBaseName()) == needleSlug) {
-                if (outLinked) *outLinked = true;
-                if (outConfiguredReadOnly) *outConfiguredReadOnly = le.readOnly;
-                return le.path;
-            }
-            WorkspaceData probe;
-            if (fi.exists() && loadWorkspaceFile(le.path, &probe, nullptr)) {
-                if (probe.meta.id == workspaceArg
-                    || probe.meta.name.compare(workspaceArg, Qt::CaseInsensitive) == 0
-                    || WorkspaceMeta::sanitizeSlug(probe.meta.name) == needleSlug) {
-                    if (outLinked) *outLinked = true;
-                    if (outConfiguredReadOnly) *outConfiguredReadOnly = le.readOnly;
-                    return le.path;
-                }
-            }
+        const int linkedIdx = findLinkedWorkspaceIndex(state, workspaceArg);
+        if (linkedIdx >= 0) {
+            const LinkedWorkspaceEntry &le = state.linkedWorkspaces[linkedIdx];
+            if (outLinked) *outLinked = true;
+            if (outConfiguredReadOnly) *outConfiguredReadOnly = le.readOnly;
+            return le.path;
         }
         return localPath;
     }
@@ -265,8 +221,8 @@ int runCli(const QStringList &rawArgs) {
         if (sub == QStringLiteral("list")) {
             QJsonArray arr;
             QStringList lines;
-            const QList<CliWorkspaceEntry> all = loadAllCliWorkspaces(wsDir, appState);
-            for (const CliWorkspaceEntry &entry : all) {
+            const QList<DiscoveredWorkspace> all = loadAllCliWorkspaces(wsDir, appState);
+            for (const DiscoveredWorkspace &entry : all) {
                 const WorkspaceData &ws = entry.ws;
                 QJsonObject o = ws.meta.toJson({true, true});
                 o.insert(QStringLiteral("hosts"), ws.hosts.size());
@@ -322,7 +278,7 @@ int runCli(const QStringList &rawArgs) {
                     return 1;
                 }
             }
-            for (const CliWorkspaceEntry &existing : loadAllCliWorkspaces(wsDir, appState)) {
+            for (const DiscoveredWorkspace &existing : loadAllCliWorkspaces(wsDir, appState)) {
                 if (!existing.ws.missing && existing.ws.meta.id == ws.meta.id) {
                     writeErr(QStringLiteral("A workspace with id '%1' already exists (%2).").arg(ws.meta.id, existing.ws.meta.name));
                     return 1;
@@ -350,27 +306,7 @@ int runCli(const QStringList &rawArgs) {
                 return 1;
             }
             const QString needle = args.first();
-            const QString needleCanon = canonicalWorkspacePath(needle);
-            const QString needleSlug = WorkspaceMeta::sanitizeSlug(needle);
-            int match = -1;
-            for (int i = 0; i < appState.linkedWorkspaces.size(); ++i) {
-                const QString &p = appState.linkedWorkspaces[i].path;
-                const QFileInfo fi(p);
-                if (canonicalWorkspacePath(p) == needleCanon
-                    || WorkspaceMeta::sanitizeSlug(fi.completeBaseName()) == needleSlug) {
-                    match = i;
-                    break;
-                }
-                WorkspaceData probe;
-                if (fi.exists() && loadWorkspaceFile(p, &probe, nullptr)) {
-                    if (probe.meta.id == needle
-                        || probe.meta.name.compare(needle, Qt::CaseInsensitive) == 0
-                        || WorkspaceMeta::sanitizeSlug(probe.meta.name) == needleSlug) {
-                        match = i;
-                        break;
-                    }
-                }
-            }
+            const int match = findLinkedWorkspaceIndex(appState, needle);
             if (match < 0) {
                 writeErr(QStringLiteral("Linked workspace not found: %1").arg(needle));
                 return 1;
@@ -423,24 +359,9 @@ int runCli(const QStringList &rawArgs) {
                 return 1;
             }
             const QString needle = args.first();
-            const QString needleCanon = canonicalWorkspacePath(needle);
-            const QString needleSlug = WorkspaceMeta::sanitizeSlug(needle);
-            for (const LinkedWorkspaceEntry &le : appState.linkedWorkspaces) {
-                const QFileInfo fi(le.path);
-                if (canonicalWorkspacePath(le.path) == needleCanon
-                    || WorkspaceMeta::sanitizeSlug(fi.completeBaseName()) == needleSlug) {
-                    writeErr(QStringLiteral("Workspace is linked; use 'uplink workspaces unlink %1' instead.").arg(needle));
-                    return 1;
-                }
-                WorkspaceData probe;
-                if (fi.exists() && loadWorkspaceFile(le.path, &probe, nullptr)) {
-                    if (probe.meta.id == needle
-                        || probe.meta.name.compare(needle, Qt::CaseInsensitive) == 0
-                        || WorkspaceMeta::sanitizeSlug(probe.meta.name) == needleSlug) {
-                        writeErr(QStringLiteral("Workspace is linked; use 'uplink workspaces unlink %1' instead.").arg(needle));
-                        return 1;
-                    }
-                }
+            if (findLinkedWorkspaceIndex(appState, needle) >= 0) {
+                writeErr(QStringLiteral("Workspace is linked; use 'uplink workspaces unlink %1' instead.").arg(needle));
+                return 1;
             }
             const QString path = workspaceSlugPath(wsDir, needle);
             if (!QFile::exists(path)) {
@@ -519,8 +440,8 @@ int runCli(const QStringList &rawArgs) {
         };
 
         if (allWorkspaces && configArg.isEmpty()) {
-            const QList<CliWorkspaceEntry> loaded = loadAllCliWorkspaces(defaultWorkspacesDir(), appState);
-            for (const CliWorkspaceEntry &entry : loaded) {
+            const QList<DiscoveredWorkspace> loaded = loadAllCliWorkspaces(defaultWorkspacesDir(), appState);
+            for (const DiscoveredWorkspace &entry : loaded) {
                 if (entry.ws.missing)
                     continue;
                 appendWorkspaceHosts(entry.ws, entry.slug);
@@ -576,8 +497,8 @@ int runCli(const QStringList &rawArgs) {
         };
 
         if (allWorkspaces && configArg.isEmpty()) {
-            const QList<CliWorkspaceEntry> loaded = loadAllCliWorkspaces(defaultWorkspacesDir(), appState);
-            for (const CliWorkspaceEntry &entry : loaded) {
+            const QList<DiscoveredWorkspace> loaded = loadAllCliWorkspaces(defaultWorkspacesDir(), appState);
+            for (const DiscoveredWorkspace &entry : loaded) {
                 if (entry.ws.missing)
                     continue;
                 collect(entry.ws, entry.slug);
@@ -952,10 +873,12 @@ int runCli(const QStringList &rawArgs) {
                 return 1;
             }
         } else {
+            WorkspaceData exported = ws;
+            exported.meta.id = Connection::newId();
             SaveWorkspaceOptions exportOpts;
             exportOpts.omitKeyringFlags = true;
             exportOpts.omitLocalFields = true;
-            if (!saveWorkspaceFile(args.first(), ws, &err, exportOpts)) {
+            if (!saveWorkspaceFile(args.first(), exported, &err, exportOpts)) {
                 writeErr(err);
                 return 1;
             }
