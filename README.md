@@ -9,7 +9,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 ## Features
 
 - **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`.
-- **Hierarchical groups:** organize hosts in nested, collapsible groups (`Cloud / Production`, `Lab / Linux`, …), toggle grouping between `Group` and `Protocol`, and assign a default credential to any group.
+- **Hierarchical groups:** organize hosts in nested, collapsible groups (`Cloud / Production`, `Lab / Linux`, …), toggle grouping between `Group` and `Protocol`, and assign a default credential and icon to any group.
 - **Inherited credentials in your OS keyring:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace or group and inherit them down the tree (`inherit`, `linked`, `custom`, or `none`). Secrets stay strictly in the OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
 - **Four protocols in one place:**
   - **SSH** via `omarchy-launch-tui` (fallback `xdg-terminal-exec` / `foot`), keeping the terminal open on non-zero exit so errors stay readable
@@ -34,8 +34,8 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]
 uplink workspaces list|create|remove [--color <c>] [--json]
 uplink credentials list|add|remove [--workspace <name>] [--json]
-uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--type server|pc|network|hypervisor|storage|printer] [--group <path>] [--search <text>] [--json]
-uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type auto|server|pc|network|hypervisor|storage|printer] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--json]
+uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--type <type>] [--group <path>] [--search <text>] [--json]
+uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type auto|<type>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--json]
 uplink remove <id> [--workspace <name>] [--json]
 uplink import <file> [--format auto|json|ssh|rtsz] [--workspace <name>] [--json]
 uplink export <file> [--format json|ssh] [--workspace <name>] [--json]
