@@ -113,7 +113,9 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         connect(m_picker, &FilePicker::exportSelected, this, [this](const QUrl &url, const QString &format) {
             if (!url.isLocalFile())
                 return;
-            if (format == QStringLiteral("create-shared"))
+            if (format == QStringLiteral("move-shared"))
+                moveWorkspaceToSharedFile(currentWorkspace().meta.id, url.toLocalFile());
+            else if (format == QStringLiteral("create-shared"))
                 createSharedWorkspace(url.toLocalFile());
             else if (format == QStringLiteral("copy"))
                 saveWorkspaceCopy(url.toLocalFile());
@@ -1162,6 +1164,97 @@ void Backend::openCreateSharedWorkspacePicker() {
     const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
     const QString suggested = QDir(baseDir).filePath(QStringLiteral("shared-workspace.uplink.json"));
     m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("create-shared"));
+}
+
+void Backend::openMoveWorkspaceToSharedPicker() {
+    if (!m_picker)
+        return;
+    const WorkspaceData &ws = currentWorkspace();
+    if (ws.linked || ws.missing || m_singleFileMode)
+        return;
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
+    const QString slug = WorkspaceMeta::sanitizeSlug(ws.meta.name);
+    const QString suggested = QDir(baseDir).filePath(slug + QStringLiteral(".uplink.json"));
+    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("move-shared"));
+}
+
+bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPath) {
+    if (m_demoMode || m_singleFileMode)
+        return false;
+    const int idx = workspaceIndexById(id);
+    if (idx < 0)
+        return false;
+    WorkspaceData &ws = m_workspaces[idx];
+    if (ws.linked) {
+        setRawError(tr("Workspace is already a shared file."));
+        return false;
+    }
+    if (ws.missing) {
+        setRawError(tr("Workspace file is unavailable: %1").arg(ws.filePath));
+        return false;
+    }
+
+    QString expanded = expandUserPath(destPath);
+    if (expanded.isEmpty()) {
+        setRawError(tr("Workspace file path cannot be empty."));
+        return false;
+    }
+    if (!expanded.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        expanded.append(QStringLiteral(".json"));
+
+    const QString canon = canonicalWorkspacePath(expanded);
+    if (!m_workspacesDir.isEmpty()) {
+        const QString wsDirCanon = canonicalWorkspacePath(m_workspacesDir);
+        if (canon.startsWith(wsDirCanon + QLatin1Char('/'))) {
+            setRawError(tr("Choose a location outside the local workspaces folder."));
+            return false;
+        }
+    }
+    if (QFile::exists(expanded)) {
+        setRawError(tr("Destination file already exists. Choose a new file name."));
+        return false;
+    }
+
+    // Write the clean shared file keeping the same workspace ID so personal state stays intact.
+    QString err;
+    SaveWorkspaceOptions opts;
+    opts.omitKeyringFlags = true;
+    opts.omitLocalFields = true;
+    if (!saveWorkspaceFile(expanded, ws, &err, opts)) {
+        setRawError(err);
+        return false;
+    }
+
+    const QString absDest = QFileInfo(expanded).absoluteFilePath();
+    const QString oldLocalPath = ws.filePath;
+
+    LocalWorkspaceState ls = m_workspaceStates.value(ws.meta.id);
+    captureLocalWorkspaceState(ws, ls);
+    m_workspaceStates.insert(ws.meta.id, ls);
+
+    ws.filePath = absDest;
+    ws.linked = true;
+    ws.configuredReadOnly = false;
+    ws.readOnly = isPathReadOnly(absDest);
+    ws.missing = false;
+    ws.contentHash = fileContentHash(absDest);
+    ws.lastModified = QFileInfo(absDest).lastModified();
+
+    m_linkedWorkspaces.append(LinkedWorkspaceEntry{absDest, false});
+    saveState();
+
+    if (!oldLocalPath.isEmpty() && canonicalWorkspacePath(oldLocalPath) != canonicalWorkspacePath(absDest))
+        QFile::remove(oldLocalPath);
+
+    m_workspaceConflict = false;
+    rebuildWorkspacesList();
+    rebuildCredentialsView();
+    rebuildView();
+    if (idx == m_activeWorkspaceIndex)
+        syncFileWatcher();
+    setStatus(StatusKind::WorkspaceMovedShared, false, {ws.meta.name});
+    return true;
 }
 
 QString Backend::createSharedWorkspace(const QString &path, const QString &name,
@@ -2906,6 +2999,9 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::WorkspaceUnlinked:
         m_statusMessage = tr("Unlinked workspace %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::WorkspaceMovedShared:
+        m_statusMessage = tr("Moved %1 to shared file").arg(m_statusArgs.value(0));
         break;
     case StatusKind::WorkspaceReloaded:
         m_statusMessage = tr("Reloaded %1 from disk").arg(m_statusArgs.value(0));

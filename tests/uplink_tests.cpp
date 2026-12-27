@@ -2958,6 +2958,47 @@ Host app-internal
             QVERIFY(backend.unlinkWorkspace(newSharedId));
             QVERIFY(backend.selectWorkspaceTarget(sharedWs.meta.id));
 
+            // Moving a local workspace to a shared file keeps its ID, personal state, and keyring secrets,
+            // omits keyring/local fields from the shared JSON, and removes the old local file.
+            const QString localId = backend.createWorkspace(QStringLiteral("MoveMe"), QStringLiteral("orange"));
+            const QString oldLocalFile = backend.activeWorkspace().value("filePath").toString();
+            const QString movedHostId = backend.addConnection(QVariantMap{
+                {QStringLiteral("name"), QStringLiteral("moved-host")},
+                {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                {QStringLiteral("host"), QStringLiteral("10.50.0.1")},
+                {QStringLiteral("credentialMode"), QStringLiteral("custom")},
+                {QStringLiteral("username"), QStringLiteral("admin")},
+            }, QStringLiteral("move-secret"));
+            backend.toggleFavorite(movedHostId);
+            backend.setColumnWidths(290, 380);
+            QVERIFY(QFile::exists(oldLocalFile));
+            // Refuses existing destination file and local workspaces directory.
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, sharedPath));
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, oldLocalFile));
+            const QString movedDest = QDir(sharedDir).filePath(QStringLiteral("moved-ws.uplink.json"));
+            QVERIFY(backend.moveWorkspaceToSharedFile(localId, movedDest));
+            QVERIFY(QFile::exists(movedDest));
+            QVERIFY(!QFile::exists(oldLocalFile));
+            QVERIFY(backend.activeWorkspaceLinked());
+            QCOMPARE(backend.activeWorkspaceId(), localId);
+            QCOMPARE(backend.sidebarWidth(), 290);
+            QCOMPARE(backend.inspectorWidth(), 380);
+            QCOMPARE(backend.selectedConnection().value("favorite").toBool(), true);
+            QCOMPARE(backend.selectedConnection().value("hasKeyringPassword").toBool(), true);
+            QVERIFY(keyring.secrets.contains(movedHostId));
+            QVERIFY(!backend.moveWorkspaceToSharedFile(localId, QDir(sharedDir).filePath(QStringLiteral("again.json"))));
+            QFile movedJsonFile(movedDest);
+            QVERIFY(movedJsonFile.open(QIODevice::ReadOnly));
+            const QJsonObject movedRoot = QJsonDocument::fromJson(movedJsonFile.readAll()).object();
+            QCOMPARE(movedRoot.value("workspace").toObject().value("id").toString(), localId);
+            QVERIFY(!movedRoot.value("workspace").toObject().contains("sidebarWidth"));
+            const QJsonObject movedHostObj = movedRoot.value("hosts").toArray().at(0).toObject();
+            QVERIFY(!movedHostObj.contains("hasKeyringPassword"));
+            QVERIFY(!movedHostObj.contains("favorite"));
+            QVERIFY(!movedHostObj.contains("lastConnected"));
+            QVERIFY(backend.unlinkWorkspace(localId));
+            QVERIFY(backend.selectWorkspaceTarget(sharedWs.meta.id));
+
             // Reload clears conflict and picks up external-node while preserving personal favorite on host-shared-1.
             backend.reloadActiveWorkspace();
             QVERIFY(!backend.workspaceConflict());

@@ -3749,6 +3749,26 @@ size: 28
                 topInset: 0
                 bottomInset: 0
                 verticalPadding: 0
+                visible: !backend.activeWorkspaceLinked && !backend.activeWorkspaceMissing
+                flat: true
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    workspacePopup.close()
+                    backend.openMoveWorkspaceToSharedPicker()
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    IconGlyph { name: "folder-move"; size: 13; color: theme.foreground }
+                    Label { Layout.fillWidth: true; text: qsTr("Move to shared file…"); font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                topInset: 0
+                bottomInset: 0
+                verticalPadding: 0
                 visible: backend.activeWorkspaceLinked && !backend.activeWorkspaceMissing
                 flat: true
                 Material.roundedScale: theme.radius
