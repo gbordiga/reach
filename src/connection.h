@@ -210,19 +210,11 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                                  bool hasPassword,
                                  const ToolFinder &findTool = defaultToolFinder());
 
-enum class RdpExitOutcome {
-    Clean,
-    AuthError,
-    CertError,
-    ConnectError
-};
-
-RdpExitOutcome classifyRdpExit(int exitCode, bool ignoreCert, const QString &logText);
+void removeCredentialReferences(WorkspaceData &ws, const QString &credId);
+void mergeGroups(QList<GroupConfig> &dst, const QList<GroupConfig> &src);
+QString extractProxyJumpFromExtraArgs(const QString &extraArgs);
 
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error);
-bool launchDetachedWatchable(const QString &program, const QStringList &args,
-                             const QByteArray &stdinData, int *monitorReadFd,
-                             QString *logPathOut, QString *error);
 
 QList<WorkspaceData> demoWorkspaces();

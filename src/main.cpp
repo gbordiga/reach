@@ -86,6 +86,8 @@ int main(int argc, char *argv[]) {
         }
         if (!importArg.isEmpty() && openConnectId.isEmpty())
             backend.importFromPath(importArg);
+        else if (!openWorkspaceArg.isEmpty() && openConnectId.isEmpty())
+            backend.selectWorkspaceTarget(openWorkspaceArg);
     }
 
     QQmlApplicationEngine engine;

@@ -120,6 +120,7 @@ public:
                                      const QString &defaultCredentialId, const QString &notes = {});
     Q_INVOKABLE bool deleteWorkspace(const QString &id);
     Q_INVOKABLE void switchWorkspace(const QString &id);
+    Q_INVOKABLE bool selectWorkspaceTarget(const QString &workspaceRef);
     Q_INVOKABLE bool openConnectionTarget(const QString &workspaceRef, const QString &hostId);
     Q_INVOKABLE void setColumnWidths(int sidebarWidth, int inspectorWidth);
 
@@ -289,8 +290,9 @@ private:
     void proceedAfterPrecheck(const Connection &conn, bool forcePrompt);
     QVariantMap buildRdpPromptInfo(const Connection &conn, const ResolvedCredential &resolved,
                                    const QString &errorMessage = {}) const;
-    void watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
-                           const ResolvedCredential &resolved, const QString &wsId);
+    bool isKeyringIdReferenced(const QString &id) const;
+    bool isKeyringIdInAnyWorkspace(const QString &id) const;
+    void flushPendingKeyringRemovals(bool forceAll = false);
     void storeSecretForHostOrCredential(const QString &hostId, const QString &username,
                                         const QString &domain, const QString &password,
                                         bool saveToKeyring);
@@ -339,6 +341,7 @@ private:
 
     QList<WorkspaceData> m_undoStack;
     QList<WorkspaceData> m_redoStack;
+    QSet<QString> m_pendingKeyringRemovals;
 
     QString m_selectedId;
     QString m_selectedCredentialId;

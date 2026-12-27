@@ -11,7 +11,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTcpSocket>
 #include <QTextStream>
 #include <QTimer>
@@ -54,15 +56,28 @@ QString helpText() {
     return QStringLiteral(
         "Usage:\n"
         "  uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
-        "  uplink workspaces list|create|remove [--json]\n"
+        "  uplink workspaces list|create|remove [--color <c>] [--json]\n"
         "  uplink credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
-        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink check [<id>] [--timeout <ms>] [--workspace <name> | --all-workspaces] [--favorites] [--config <file>] [--json]\n"
         "  uplink --help | --version\n");
+}
+
+void clearKeyringSecretBestEffort(const QString &id) {
+    if (id.isEmpty())
+        return;
+    const QString tool = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+    if (tool.isEmpty())
+        return;
+    QProcess proc;
+    proc.start(tool, {QStringLiteral("clear"),
+                      QStringLiteral("app"), QStringLiteral("uplink"),
+                      QStringLiteral("id"), id});
+    proc.waitForFinished(3000);
 }
 
 QString resolveTargetPath(const QString &configArg, const QString &workspaceArg) {
@@ -149,17 +164,25 @@ int runCli(const QStringList &rawArgs) {
             return 0;
         }
         if (sub == QStringLiteral("create")) {
+            const QString color = takeOption(args, QStringLiteral("--color")).toLower();
             if (args.isEmpty()) {
                 writeErr(QStringLiteral("Missing workspace name."));
                 return 1;
             }
-            const QString name = args.first();
-            const QString color = takeOption(args, QStringLiteral("--color"));
+            const QString name = args.first().trimmed();
+            if (name.isEmpty()) {
+                writeErr(QStringLiteral("Missing workspace name."));
+                return 1;
+            }
+            const QString path = workspaceSlugPath(wsDir, name);
+            if (QFile::exists(path)) {
+                writeErr(QStringLiteral("Workspace already exists: %1").arg(name));
+                return 1;
+            }
             WorkspaceData ws;
             ws.meta.id = Connection::newId();
             ws.meta.name = name;
             ws.meta.color = WorkspaceMeta::colors().contains(color) ? color : QStringLiteral("blue");
-            const QString path = workspaceSlugPath(wsDir, name);
             QString err;
             if (!saveWorkspaceFile(path, ws, &err)) {
                 writeErr(err);
@@ -180,8 +203,23 @@ int runCli(const QStringList &rawArgs) {
                 return 1;
             }
             const QString path = workspaceSlugPath(wsDir, args.first());
-            if (!QFile::remove(path)) {
+            if (!QFile::exists(path)) {
                 writeErr(QStringLiteral("Workspace not found: %1").arg(args.first()));
+                return 1;
+            }
+            WorkspaceData doomed;
+            if (loadWorkspaceFile(path, &doomed, nullptr)) {
+                for (const Credential &c : doomed.credentials) {
+                    if (c.hasKeyringPassword)
+                        clearKeyringSecretBestEffort(c.id);
+                }
+                for (const Connection &h : doomed.hosts) {
+                    if (h.hasKeyringPassword)
+                        clearKeyringSecretBestEffort(h.id);
+                }
+            }
+            if (!QFile::remove(path)) {
+                writeErr(QStringLiteral("Could not remove workspace: %1").arg(args.first()));
                 return 1;
             }
             if (jsonOut)
@@ -336,7 +374,7 @@ int runCli(const QStringList &rawArgs) {
                         loop.quit();
                     continue;
                 }
-                auto *socket = new QTcpSocket();
+                auto *socket = new QTcpSocket(&loop);
                 auto *timer = new QTimer(socket);
                 auto *elapsed = new QElapsedTimer();
                 auto done = std::make_shared<bool>(false);
@@ -483,10 +521,13 @@ int runCli(const QStringList &rawArgs) {
                 return 1;
             }
             const Credential removed = ws.credentials.takeAt(match);
+            removeCredentialReferences(ws, removed.id);
             if (!saveWorkspaceFile(targetPath, ws, &err)) {
                 writeErr(err);
                 return 1;
             }
+            if (removed.hasKeyringPassword)
+                clearKeyringSecretBestEffort(removed.id);
             if (jsonOut)
                 writeOut(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("removed"), removed.id}}).toJson(QJsonDocument::Compact)));
             else
@@ -500,13 +541,19 @@ int runCli(const QStringList &rawArgs) {
     if (cmd == QStringLiteral("add")) {
         Connection c;
         c.id = Connection::newId();
+        c.favorite = takeFlag(args, QStringLiteral("--favorite"));
+        c.ignoreCert = takeFlag(args, QStringLiteral("--ignore-cert"));
+        c.useTls = !takeFlag(args, QStringLiteral("--no-tls"));
         c.name = takeOption(args, QStringLiteral("--name")).trimmed();
         c.protocol = takeOption(args, QStringLiteral("--protocol")).toLower();
         c.host = takeOption(args, QStringLiteral("--host")).trimmed();
         c.group = takeOption(args, QStringLiteral("--group")).trimmed();
         c.username = takeOption(args, QStringLiteral("--user")).trimmed();
         c.domain = takeOption(args, QStringLiteral("--domain")).trimmed();
-        c.credentialId = takeOption(args, QStringLiteral("--credential")).trimmed();
+        c.keyFile = takeOption(args, QStringLiteral("--key")).trimmed();
+        c.extraArgs = takeOption(args, QStringLiteral("--extra-args")).trimmed();
+        c.notes = takeOption(args, QStringLiteral("--notes"));
+        const QString requestedCred = takeOption(args, QStringLiteral("--credential")).trimmed();
         const QString portStr = takeOption(args, QStringLiteral("--port"));
         if (!Connection::isValidProtocol(c.protocol)) {
             writeErr(QStringLiteral("Invalid protocol (expected ssh, rdp, vnc, or web)."));
@@ -516,13 +563,27 @@ int runCli(const QStringList &rawArgs) {
             writeErr(QStringLiteral("Host is required (--host)."));
             return 1;
         }
+        if (!requestedCred.isEmpty()) {
+            QString resolvedCredId;
+            for (const Credential &cred : ws.credentials) {
+                if (cred.id == requestedCred || cred.id.startsWith(requestedCred)) {
+                    resolvedCredId = cred.id;
+                    break;
+                }
+            }
+            if (resolvedCredId.isEmpty()) {
+                writeErr(QStringLiteral("Credential not found: %1").arg(requestedCred));
+                return 1;
+            }
+            c.credentialId = resolvedCredId;
+        }
         if (c.name.isEmpty())
             c.name = c.probeHost();
         const int port = portStr.toInt();
         c.port = (port > 0 && port <= 65535) ? port : Connection::defaultPort(c.protocol, c.useTls);
         if (!c.credentialId.isEmpty())
             c.credentialMode = QStringLiteral("linked");
-        else if (!c.username.isEmpty() || !c.domain.isEmpty())
+        else if (!c.username.isEmpty() || !c.domain.isEmpty() || !c.keyFile.isEmpty())
             c.credentialMode = QStringLiteral("custom");
         else
             c.credentialMode = QStringLiteral("inherit");
@@ -561,6 +622,8 @@ int runCli(const QStringList &rawArgs) {
             writeErr(err);
             return 1;
         }
+        if (removed.hasKeyringPassword)
+            clearKeyringSecretBestEffort(removed.id);
         if (jsonOut)
             writeOut(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("removed"), removed.id}}).toJson(QJsonDocument::Compact)));
         else
@@ -581,7 +644,7 @@ int runCli(const QStringList &rawArgs) {
             return 1;
         }
         ws.credentials.append(imported.credentials);
-        ws.groups.append(imported.groups);
+        mergeGroups(ws.groups, imported.groups);
         ws.hosts.append(imported.hosts);
         if (!saveWorkspaceFile(targetPath, ws, &err)) {
             writeErr(err);

@@ -12,7 +12,6 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QUrl>
 #include <QUuid>
 #include <QXmlStreamReader>
@@ -543,6 +542,8 @@ QString Connection::copyText(const QString &effectiveUser, const QString &effect
         if (!key.isEmpty())
             parts << QStringLiteral("-i") << key;
         parts << (user.isEmpty() ? probeHost() : QStringLiteral("%1@%2").arg(user, probeHost()));
+        if (!extraArgs.isEmpty())
+            parts.append(QProcess::splitCommand(extraArgs));
         return parts.join(QLatin1Char(' '));
     }
     return QStringLiteral("%1:%2").arg(probeHost()).arg(effectivePort());
@@ -955,6 +956,49 @@ int WorkspaceData::credentialUsageCount(const QString &credId) const {
             ++count;
     }
     return count;
+}
+
+void removeCredentialReferences(WorkspaceData &ws, const QString &credId) {
+    if (credId.isEmpty())
+        return;
+    if (ws.meta.defaultCredentialId == credId)
+        ws.meta.defaultCredentialId.clear();
+    for (int i = ws.groups.size() - 1; i >= 0; --i) {
+        if (ws.groups[i].defaultCredentialId == credId)
+            ws.groups.removeAt(i);
+    }
+}
+
+void mergeGroups(QList<GroupConfig> &dst, const QList<GroupConfig> &src) {
+    for (const GroupConfig &incoming : src) {
+        const QString norm = normalizeGroupPath(incoming.path);
+        if (norm.isEmpty())
+            continue;
+        bool merged = false;
+        for (GroupConfig &existing : dst) {
+            if (normalizeGroupPath(existing.path) == norm) {
+                existing.path = norm;
+                if (existing.defaultCredentialId.isEmpty() && !incoming.defaultCredentialId.isEmpty())
+                    existing.defaultCredentialId = incoming.defaultCredentialId;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged)
+            dst.append({norm, incoming.defaultCredentialId});
+    }
+}
+
+QString extractProxyJumpFromExtraArgs(const QString &extraArgs) {
+    const QStringList tokens = QProcess::splitCommand(extraArgs);
+    for (int i = 0; i < tokens.size(); ++i) {
+        const QString &tok = tokens.at(i);
+        if (tok == QStringLiteral("-J") && i + 1 < tokens.size())
+            return tokens.at(i + 1).trimmed();
+        if (tok.startsWith(QStringLiteral("-J")) && tok.size() > 2)
+            return tok.mid(2).trimmed();
+    }
+    return {};
 }
 
 // --- Paths & Persistence ---
@@ -1408,6 +1452,9 @@ bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *
             lines << QStringLiteral("    User %1").arg(resolved.username);
         if (!resolved.keyFile.isEmpty())
             lines << QStringLiteral("    IdentityFile %1").arg(resolved.keyFile);
+        const QString proxyJump = extractProxyJumpFromExtraArgs(h.extraArgs);
+        if (!proxyJump.isEmpty())
+            lines << QStringLiteral("    ProxyJump %1").arg(proxyJump);
         lines << QString();
     }
 
@@ -1495,24 +1542,36 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
     if (proto == QStringLiteral("web")) {
         const QString url = connection.targetUrl();
+        auto appendInsecureChromiumArgs = [](QStringList &args) {
+            QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+            if (cacheRoot.isEmpty())
+                cacheRoot = QDir::tempPath();
+            const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("uplink/webapp-insecure"));
+            QDir().mkpath(profileDir);
+            // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
+            // even while the main browser is already running, without weakening normal browsing.
+            args << QStringLiteral("--ignore-certificate-errors")
+                 << QStringLiteral("--user-data-dir=%1").arg(profileDir)
+                 << QStringLiteral("--no-first-run")
+                 << QStringLiteral("--no-default-browser-check")
+                 << QStringLiteral("--test-type");
+        };
         if (const QString webapp = findTool(QStringLiteral("omarchy-launch-webapp")); !webapp.isEmpty()) {
             cmd.program = webapp;
             cmd.args = {url};
-            if (connection.ignoreCert) {
-                QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-                if (cacheRoot.isEmpty())
-                    cacheRoot = QDir::tempPath();
-                const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("uplink/webapp-insecure"));
-                QDir().mkpath(profileDir);
-                // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
-                // even while the main browser is already running, without weakening normal browsing.
-                cmd.args << QStringLiteral("--ignore-certificate-errors")
-                         << QStringLiteral("--user-data-dir=%1").arg(profileDir)
-                         << QStringLiteral("--no-first-run")
-                         << QStringLiteral("--no-default-browser-check")
-                         << QStringLiteral("--test-type");
-            }
+            if (connection.ignoreCert)
+                appendInsecureChromiumArgs(cmd.args);
             return cmd;
+        }
+        if (connection.ignoreCert) {
+            for (const QString &candidate : {QStringLiteral("chromium"), QStringLiteral("google-chrome"), QStringLiteral("brave")}) {
+                if (const QString bin = findTool(candidate); !bin.isEmpty()) {
+                    cmd.program = bin;
+                    cmd.args = {QStringLiteral("--app=%1").arg(url)};
+                    appendInsecureChromiumArgs(cmd.args);
+                    return cmd;
+                }
+            }
         }
         if (const QString browser = findTool(QStringLiteral("omarchy-launch-browser")); !browser.isEmpty()) {
             cmd.program = browser;
@@ -1611,94 +1670,12 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,
                              const QByteArray &stdinData, QString *error) {
-    return launchDetachedWatchable(program, args, stdinData, nullptr, nullptr, error);
-}
-
-RdpExitOutcome classifyRdpExit(int exitCode, bool ignoreCert, const QString &logText) {
-    if (exitCode == 0)
-        return RdpExitOutcome::Clean;
-
-    bool sawCancelled = false;
-    bool sawConnectError = false;
-    const QStringList lines = logText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString &raw : lines) {
-        const QString line = raw.trimmed().toLower();
-        if (line.contains(QStringLiteral("logon_failure"))
-            || line.contains(QStringLiteral("wrong_password"))
-            || line.contains(QStringLiteral("authentication_failed"))
-            || line.contains(QStringLiteral("authentication failed"))
-            || line.contains(QStringLiteral("access_denied"))
-            || line.contains(QStringLiteral("access denied"))
-            || line.contains(QStringLiteral("account_locked_out"))
-            || line.contains(QStringLiteral("account_disabled"))
-            || line.contains(QStringLiteral("account_expired"))
-            || line.contains(QStringLiteral("password_expired"))
-            || line.contains(QStringLiteral("password_must_change"))) {
-            return RdpExitOutcome::AuthError;
-        }
-        if (!ignoreCert) {
-            const bool isErrorLine = line.contains(QStringLiteral("[error]"));
-            if (line.contains(QStringLiteral("errconnect_tls_connect_failed"))
-                || line.contains(QStringLiteral("host key verification failed"))
-                || (isErrorLine && (line.contains(QStringLiteral("certificate"))
-                                    || line.contains(QStringLiteral("tls_connect_failed"))
-                                    || line.contains(QStringLiteral("tls_print_"))))) {
-                return RdpExitOutcome::CertError;
-            }
-        }
-        if (line.contains(QStringLiteral("errconnect_connect_cancelled"))) {
-            sawCancelled = true;
-        } else if (line.contains(QStringLiteral("errconnect_"))
-                   || (line.contains(QStringLiteral("[error]"))
-                       && (line.contains(QStringLiteral("unable to connect"))
-                           || line.contains(QStringLiteral("the connection failed"))
-                           || line.contains(QStringLiteral("freerdp_connect"))))) {
-            sawConnectError = true;
-        }
-    }
-    if (sawCancelled && !sawConnectError)
-        return RdpExitOutcome::Clean;
-    return sawConnectError ? RdpExitOutcome::ConnectError : RdpExitOutcome::Clean;
-}
-
-bool launchDetachedWatchable(const QString &program, const QStringList &args,
-                             const QByteArray &stdinData, int *monitorReadFd,
-                             QString *logPathOut, QString *error) {
 #ifdef Q_OS_UNIX
-    if (monitorReadFd)
-        *monitorReadFd = -1;
-    if (logPathOut)
-        logPathOut->clear();
-
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
         if (error)
             *error = trConn("Could not open pipe for credentials.");
         return false;
-    }
-
-    int exitPipe[2]{-1, -1};
-    int logFd = -1;
-    QString logPath;
-    if (monitorReadFd) {
-        if (pipe2(exitPipe, O_CLOEXEC) != 0) {
-            close(pipeFds[0]);
-            close(pipeFds[1]);
-            if (error)
-                *error = trConn("Could not start remote client.");
-            return false;
-        }
-        QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-        if (runtimeDir.isEmpty())
-            runtimeDir = QDir::tempPath();
-        QDir().mkpath(runtimeDir);
-        QTemporaryFile tmp(QDir(runtimeDir).filePath(QStringLiteral("uplink-client-XXXXXX.log")));
-        tmp.setAutoRemove(false);
-        if (tmp.open()) {
-            logPath = tmp.fileName();
-            logFd = ::open(logPath.toLocal8Bit().constData(), O_WRONLY | O_APPEND | O_CLOEXEC);
-            tmp.close();
-        }
     }
 
     QList<QByteArray> utf8Args;
@@ -1716,91 +1693,31 @@ bool launchDetachedWatchable(const QString &program, const QStringList &args,
     if (pid < 0) {
         close(pipeFds[0]);
         close(pipeFds[1]);
-        if (exitPipe[0] >= 0) close(exitPipe[0]);
-        if (exitPipe[1] >= 0) close(exitPipe[1]);
-        if (logFd >= 0) close(logFd);
-        if (!logPath.isEmpty()) QFile::remove(logPath);
         if (error)
             *error = trConn("Could not start remote client.");
         return false;
     }
     if (pid == 0) {
         close(pipeFds[1]);
-        if (exitPipe[0] >= 0)
-            close(exitPipe[0]);
         setsid();
-        const pid_t watcherPid = fork();
-        if (watcherPid != 0)
-            _exit(watcherPid < 0 ? 1 : 0);
+        const pid_t childPid = fork();
+        if (childPid != 0)
+            _exit(childPid < 0 ? 1 : 0);
 
-        if (!monitorReadFd) {
-            if (dup2(pipeFds[0], STDIN_FILENO) < 0)
-                _exit(127);
-            close(pipeFds[0]);
-            const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
-            if (devnull >= 0) {
-                dup2(devnull, STDOUT_FILENO);
-                dup2(devnull, STDERR_FILENO);
-                close(devnull);
-            }
-            execvp(argv[0], argv.data());
+        if (dup2(pipeFds[0], STDIN_FILENO) < 0)
             _exit(127);
-        }
-
-        // Wait on the remote client from a detached watcher so uplink receives the
-        // exact exit status and never treats a closing FD or clean exit as a failure.
-        const pid_t clientPid = fork();
-        if (clientPid < 0) {
-            const unsigned char fail = 127;
-            const ssize_t ignored = write(exitPipe[1], &fail, 1);
-            Q_UNUSED(ignored);
-            close(exitPipe[1]);
-            close(pipeFds[0]);
-            if (logFd >= 0)
-                close(logFd);
-            _exit(1);
-        }
-        if (clientPid == 0) {
-            close(exitPipe[1]);
-            if (dup2(pipeFds[0], STDIN_FILENO) < 0)
-                _exit(127);
-            close(pipeFds[0]);
-            const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
-            if (devnull >= 0) {
-                dup2(devnull, STDOUT_FILENO);
-                if (logFd < 0)
-                    dup2(devnull, STDERR_FILENO);
-                close(devnull);
-            }
-            if (logFd >= 0) {
-                dup2(logFd, STDERR_FILENO);
-                close(logFd);
-            }
-            execvp(argv[0], argv.data());
-            _exit(127);
-        }
-
         close(pipeFds[0]);
-        if (logFd >= 0)
-            close(logFd);
-        int clientStatus = 0;
-        while (waitpid(clientPid, &clientStatus, 0) < 0 && errno == EINTR) {}
-        unsigned char code = 1;
-        if (WIFEXITED(clientStatus))
-            code = static_cast<unsigned char>(WEXITSTATUS(clientStatus));
-        else if (WIFSIGNALED(clientStatus))
-            code = static_cast<unsigned char>(128 + WTERMSIG(clientStatus));
-        const ssize_t ignored = write(exitPipe[1], &code, 1);
-        Q_UNUSED(ignored);
-        close(exitPipe[1]);
-        _exit(0);
+        const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        execvp(argv[0], argv.data());
+        _exit(127);
     }
 
     close(pipeFds[0]);
-    if (exitPipe[1] >= 0)
-        close(exitPipe[1]);
-    if (logFd >= 0)
-        close(logFd);
     const char *ptr = stdinData.constData();
     ssize_t remaining = stdinData.size();
     while (remaining > 0) {
@@ -1816,17 +1733,11 @@ bool launchDetachedWatchable(const QString &program, const QStringList &args,
     close(pipeFds[1]);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (monitorReadFd)
-        *monitorReadFd = exitPipe[0];
-    if (logPathOut)
-        *logPathOut = logPath;
     return true;
 #else
     Q_UNUSED(program);
     Q_UNUSED(args);
     Q_UNUSED(stdinData);
-    Q_UNUSED(monitorReadFd);
-    Q_UNUSED(logPathOut);
     if (error)
         *error = trConn("Passing credentials over stdin is unsupported on this platform.");
     return false;

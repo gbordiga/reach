@@ -870,64 +870,22 @@ Host app-internal
         QTRY_COMPARE(promptPayload.value("id").toString(), rdpId);
         QCOMPARE(launches, 2);
 
-        // Regression tests for FreeRDP exit classification and detached exit-code monitor.
-        // 1) Clean exit (0) never triggers a certificate error even if TOFU/ignore warnings logged.
-        QCOMPARE(classifyRdpExit(0, false, "[WARN][com.freerdp.crypto] - [verify_cb]: Certificate verification failure\n[ERROR][com.winpr] - minor"),
-                 RdpExitOutcome::Clean);
-        // 2) ignoreCert (/cert:ignore) logs "[DANGER] Certificate not checked" + channel errors: never blame cert.
-        QCOMPARE(classifyRdpExit(1, true, "[WARN][com.freerdp.crypto] - [tls_verify_certificate]: [DANGER] Certificate not checked\n[ERROR][com.freerdp.channels] - warn"),
-                 RdpExitOutcome::Clean);
-        // 3) User closing the FreeRDP window (ERRCONNECT_CONNECT_CANCELLED) is not a failure.
-        QCOMPARE(classifyRdpExit(131, true, "[WARN][com.freerdp.crypto] - [tls_verify_certificate]: [DANGER] Certificate not checked\n[ERROR][com.freerdp.core] - [abortConnect]: ERRCONNECT_CONNECT_CANCELLED [0x0002000B]"),
-                 RdpExitOutcome::Clean);
-        // 3b) Even with !ignoreCert, TOFU [WARN] + user closing ([X] ERRCONNECT_CONNECT_CANCELLED) is Clean.
-        QCOMPARE(classifyRdpExit(131, false, "[WARN][com.freerdp.crypto] - [verify_cb]: Certificate verification failure\n[ERROR][com.freerdp.core] - [abortConnect]: ERRCONNECT_CONNECT_CANCELLED [0x0002000B]"),
-                 RdpExitOutcome::Clean);
-        // 4) Real certificate mismatch / failure with !ignoreCert reports CertError.
-        QCOMPARE(classifyRdpExit(131, false, "[ERROR][com.freerdp.crypto] - [tls_print_new_certificate_warn]: Host key verification failed."),
-                 RdpExitOutcome::CertError);
-        // 5) Real authentication failure reports AuthError.
-        QCOMPARE(classifyRdpExit(131, true, "[ERROR][com.freerdp.core] - [freerdp_connect]: ERRCONNECT_LOGON_FAILURE"),
-                 RdpExitOutcome::AuthError);
-
+        // Regression test for detached launch piping stdin cleanly.
 #ifdef Q_OS_UNIX
-        int cleanFd = -1;
-        QString cleanLog;
-        QString launchErr;
-        QVERIFY2(launchDetachedWatchable(
-                     QStringLiteral("/bin/sh"),
-                     {QStringLiteral("-c"), QStringLiteral("echo '[WARN] Certificate not checked' >&2; exit 0")},
-                     {}, &cleanFd, &cleanLog, &launchErr),
-                 qPrintable(launchErr));
-        QVERIFY(cleanFd >= 0);
-        pollfd pfd{cleanFd, POLLIN, 0};
-        QCOMPARE(::poll(&pfd, 1, 3000), 1);
-        unsigned char cleanCode = 255;
-        QCOMPARE(::read(cleanFd, &cleanCode, 1), ssize_t(1));
-        QCOMPARE(static_cast<int>(cleanCode), 0);
-        ::close(cleanFd);
-        QFile::remove(cleanLog);
-
-        int errFd = -1;
-        QString errLog;
-        QVERIFY2(launchDetachedWatchable(
-                     QStringLiteral("/bin/sh"),
-                     {QStringLiteral("-c"), QStringLiteral("echo '[ERROR] ERRCONNECT_TLS_CONNECT_FAILED' >&2; exit 131")},
-                     {}, &errFd, &errLog, &launchErr),
-                 qPrintable(launchErr));
-        QVERIFY(errFd >= 0);
-        pollfd pfd2{errFd, POLLIN, 0};
-        QCOMPARE(::poll(&pfd2, 1, 3000), 1);
-        unsigned char errCode = 0;
-        QCOMPARE(::read(errFd, &errCode, 1), ssize_t(1));
-        QCOMPARE(static_cast<int>(errCode), 131);
-        ::close(errFd);
-        QFile logFile(errLog);
-        QVERIFY(logFile.open(QIODevice::ReadOnly));
-        const QString recorded = QString::fromUtf8(logFile.readAll());
-        QFile::remove(errLog);
-        QCOMPARE(classifyRdpExit(static_cast<int>(errCode), false, recorded), RdpExitOutcome::CertError);
-        QCOMPARE(classifyRdpExit(static_cast<int>(errCode), true, recorded), RdpExitOutcome::ConnectError);
+        {
+            QTemporaryDir pipeDir;
+            const QString outFile = pipeDir.filePath(QStringLiteral("stdin.txt"));
+            QString launchErr;
+            QVERIFY2(launchDetachedWithStdin(
+                         QStringLiteral("/bin/sh"),
+                         {QStringLiteral("-c"), QStringLiteral("cat > \"$1\""), QStringLiteral("_"), outFile},
+                         QByteArrayLiteral("secret-line\n"), &launchErr),
+                     qPrintable(launchErr));
+            QTRY_VERIFY(QFileInfo::exists(outFile) && QFileInfo(outFile).size() >= 12);
+            QFile f(outFile);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), QByteArrayLiteral("secret-line\n"));
+        }
 #endif
     }
 
@@ -2440,6 +2398,214 @@ Host app-internal
         QCOMPARE(d.value("precheckEnabled").toBool(), false);
         QCOMPARE(d.value("probeTimeoutMs").toInt(), 2400);
         QCOMPARE(reloaded.defaultPortFor(QStringLiteral("rdp")), 3391);
+    }
+
+    void cliFixesAndDataIntegrity() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        QVERIFY(QFile::exists(bin));
+
+        auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
+            QProcess proc;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("XDG_CONFIG_HOME"), dir.path());
+            proc.setProcessEnvironment(env);
+            proc.start(bin, args);
+            proc.waitForFinished(5000);
+            return {proc.exitCode(), proc.readAllStandardOutput()};
+        };
+
+        // 1) `workspaces create --color green MyLab` parses --color before name.
+        auto [wsCode, wsOut] = run({"workspaces", "create", "--color", "green", "MyLab", "--json"});
+        QCOMPARE(wsCode, 0);
+        const QJsonObject wsObj = QJsonDocument::fromJson(wsOut).object();
+        QCOMPARE(wsObj.value("name").toString(), QString("MyLab"));
+        QCOMPARE(wsObj.value("color").toString(), QString("green"));
+
+        // 2) Duplicate workspace slug is rejected instead of silently overwriting.
+        auto [dupCode, dupOut] = run({"workspaces", "create", "MyLab", "--json"});
+        Q_UNUSED(dupOut);
+        QVERIFY(dupCode != 0);
+
+        // 3) `add` supports --favorite, --key, --extra-args, --ignore-cert, --no-tls, --notes, and validates --credential.
+        auto [badCredCode, badCredOut] = run({
+            "add", "--workspace", "mylab", "--name", "bad", "--protocol", "ssh",
+            "--host", "10.0.0.1", "--credential", "nonexistent", "--json"
+        });
+        Q_UNUSED(badCredOut);
+        QVERIFY(badCredCode != 0);
+
+        auto [credCode, credOut] = run({
+            "credentials", "add", "--workspace", "mylab", "--name", "Ops Key",
+            "--kind", "ssh-key", "--user", "ops", "--key", "~/.ssh/id_ed25519", "--json"
+        });
+        QCOMPARE(credCode, 0);
+        const QString credId = QJsonDocument::fromJson(credOut).object().value("id").toString();
+        QVERIFY(!credId.isEmpty());
+
+        auto [addCode, addOut] = run({
+            "add", "--workspace", "mylab", "--name", "app-01", "--protocol", "ssh",
+            "--host", "10.0.0.10", "--group", "Cloud / Prod",
+            "--credential", credId.left(8), "--extra-args", "-J bastion.example",
+            "--notes", "primary", "--favorite", "--json"
+        });
+        QCOMPARE(addCode, 0);
+        const QJsonObject hostObj = QJsonDocument::fromJson(addOut).object();
+        QCOMPARE(hostObj.value("favorite").toBool(), true);
+        QCOMPARE(hostObj.value("credentialId").toString(), credId);
+        QCOMPARE(hostObj.value("extraArgs").toString(), QString("-J bastion.example"));
+        QCOMPARE(hostObj.value("notes").toString(), QString("primary"));
+
+        auto [webCode, webOut] = run({
+            "add", "--workspace", "mylab", "--name", "http-dev", "--protocol", "web",
+            "--host", "dev.local", "--no-tls", "--ignore-cert", "--json"
+        });
+        QCOMPARE(webCode, 0);
+        const QJsonObject webObj = QJsonDocument::fromJson(webOut).object();
+        QCOMPARE(webObj.value("useTls").toBool(), false);
+        QCOMPARE(webObj.value("ignoreCert").toBool(), true);
+        QCOMPARE(webObj.value("port").toInt(), 80);
+
+        // 4) `credentials remove` clears dangling workspace/group defaultCredentialId refs.
+        const QString wsPath = wsObj.value("path").toString();
+        WorkspaceData ws;
+        QVERIFY(loadWorkspaceFile(wsPath, &ws, nullptr));
+        ws.meta.defaultCredentialId = credId;
+        ws.setGroupDefaultCredentialId(QStringLiteral("Cloud / Prod"), credId);
+        QVERIFY(saveWorkspaceFile(wsPath, ws, nullptr));
+
+        auto [rmCredCode, rmCredOut] = run({"credentials", "remove", "--workspace", "mylab", credId.left(8), "--json"});
+        Q_UNUSED(rmCredOut);
+        QCOMPARE(rmCredCode, 0);
+        WorkspaceData afterRm;
+        QVERIFY(loadWorkspaceFile(wsPath, &afterRm, nullptr));
+        QVERIFY(afterRm.meta.defaultCredentialId.isEmpty());
+        QVERIFY(afterRm.groupDefaultCredentialId(QStringLiteral("Cloud / Prod")).isEmpty());
+
+        // 5) `import` deduplicates groups by normalized path.
+        const QString importFile = dir.filePath("dup-groups.json");
+        WorkspaceData extra;
+        extra.meta.id = QStringLiteral("ws-extra");
+        extra.meta.name = QStringLiteral("Extra");
+        extra.groups = {
+            {QStringLiteral("Cloud / Prod"), QStringLiteral("c1")},
+            {QStringLiteral("Cloud / Staging"), QStringLiteral("c2")},
+        };
+        extra.credentials = {
+            {QStringLiteral("c1"), QStringLiteral("Cred 1"), QStringLiteral("user"), QStringLiteral("u1"), {}, {}, false, {}},
+            {QStringLiteral("c2"), QStringLiteral("Cred 2"), QStringLiteral("user"), QStringLiteral("u2"), {}, {}, false, {}},
+        };
+        QVERIFY(saveWorkspaceFile(importFile, extra, nullptr));
+        QVERIFY(saveWorkspaceFile(wsPath, afterRm, nullptr));
+        // Seed one existing group without cred and import twice.
+        afterRm.groups = {{QStringLiteral("Cloud/Prod"), {}}};
+        QVERIFY(saveWorkspaceFile(wsPath, afterRm, nullptr));
+        auto [impCode1, impOut1] = run({"import", "--workspace", "mylab", importFile, "--json"});
+        Q_UNUSED(impOut1);
+        QCOMPARE(impCode1, 0);
+        auto [impCode2, impOut2] = run({"import", "--workspace", "mylab", importFile, "--json"});
+        Q_UNUSED(impOut2);
+        QCOMPARE(impCode2, 0);
+        WorkspaceData afterImp;
+        QVERIFY(loadWorkspaceFile(wsPath, &afterImp, nullptr));
+        int prodCount = 0;
+        for (const GroupConfig &g : afterImp.groups) {
+            if (g.path == QStringLiteral("Cloud / Prod"))
+                ++prodCount;
+        }
+        QCOMPARE(prodCount, 1);
+
+        // 6) ProxyJump round-trips through exportSshConfigFile and copyText keeps extraArgs.
+        const QString sshExport = dir.filePath("exported_ssh_config");
+        QVERIFY(exportSshConfigFile(sshExport, afterImp, nullptr));
+        QFile sshFile(sshExport);
+        QVERIFY(sshFile.open(QIODevice::ReadOnly));
+        const QString sshText = QString::fromUtf8(sshFile.readAll());
+        QVERIFY(sshText.contains(QStringLiteral("ProxyJump bastion.example")));
+
+        Connection sshConn = Connection::fromJson(hostObj);
+        QVERIFY(sshConn.copyText().contains(QStringLiteral("-J bastion.example")));
+
+        // 7) Web ignoreCert falls back to Chromium with isolated profile when omarchy-launch-webapp is missing.
+        Connection webConn = Connection::fromJson(webObj);
+        const LaunchCommand webCmd = buildLaunchCommand(webConn, {}, false, [](const QString &name) {
+            return name == QStringLiteral("chromium") ? QStringLiteral("/usr/bin/chromium") : QString();
+        });
+        QVERIFY(webCmd.isValid());
+        QCOMPARE(webCmd.program, QStringLiteral("/usr/bin/chromium"));
+        QVERIFY(webCmd.args.contains(QStringLiteral("--ignore-certificate-errors")));
+    }
+
+    void undoPreservesKeyringSecretAndWorkspaceDeleteCleansUp() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        const auto restoreXdg = qScopeGuard([&] {
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+
+        FakeKeyring keyring;
+        {
+            Backend backend({}, nullptr, &keyring);
+            // Deleting a host with keyring password defers removal so undo restores it cleanly.
+            const QString hostId = backend.addConnection({
+                {QStringLiteral("name"), QStringLiteral("win-undo")},
+                {QStringLiteral("protocol"), QStringLiteral("rdp")},
+                {QStringLiteral("host"), QStringLiteral("10.0.0.5")},
+                {QStringLiteral("credentialMode"), QStringLiteral("custom")},
+                {QStringLiteral("username"), QStringLiteral("admin")},
+            }, QStringLiteral("rdp-secret"));
+            QVERIFY(keyring.secrets.contains(hostId));
+
+            QVERIFY(backend.deleteConnection(hostId));
+            QVERIFY(keyring.secrets.contains(hostId)); // Still preserved while undoable!
+
+            backend.undo();
+            QCOMPARE(backend.totalCount(), 1);
+            QVERIFY(keyring.secrets.contains(hostId));
+
+            // Deleting a credential also preserves its secret across undo.
+            const QString credId = backend.addCredential({
+                {QStringLiteral("name"), QStringLiteral("corp-undo")},
+                {QStringLiteral("kind"), QStringLiteral("password")},
+                {QStringLiteral("username"), QStringLiteral("alice")},
+            }, QStringLiteral("cred-secret"));
+            QVERIFY(keyring.secrets.contains(credId));
+            QVERIFY(backend.deleteCredential(credId));
+            QVERIFY(keyring.secrets.contains(credId));
+            backend.undo();
+            QCOMPARE(backend.credentialCount(), 1);
+            QVERIFY(keyring.secrets.contains(credId));
+
+            // selectWorkspaceTarget switches by slug / name.
+            const QString firstWsId = backend.activeWorkspaceId();
+            const QString secondWsId = backend.createWorkspace(QStringLiteral("TempWS"), QStringLiteral("orange"));
+            QCOMPARE(backend.activeWorkspaceId(), secondWsId);
+            QVERIFY(backend.selectWorkspaceTarget(QStringLiteral("personal"))
+                    || backend.selectWorkspaceTarget(firstWsId));
+            QCOMPARE(backend.activeWorkspaceId(), firstWsId);
+
+            // deleteWorkspace removes secrets belonging to deleted workspace.
+            QVERIFY(backend.selectWorkspaceTarget(QStringLiteral("tempws")));
+            const QString doomedCred = backend.addCredential({
+                {QStringLiteral("name"), QStringLiteral("doomed")},
+                {QStringLiteral("kind"), QStringLiteral("password")},
+            }, QStringLiteral("doomed-secret"));
+            QVERIFY(keyring.secrets.contains(doomedCred));
+            QVERIFY(backend.deleteWorkspace(secondWsId));
+            QVERIFY(!keyring.secrets.contains(doomedCred));
+
+            // Pending deletion is flushed when switching workspace / destroying backend.
+            QVERIFY(backend.deleteConnection(hostId));
+            QVERIFY(keyring.secrets.contains(hostId));
+        }
+        // Backend destructor flushed unreferenced pending keyring removal.
+        QVERIFY(keyring.secrets.values().count(QStringLiteral("rdp-secret")) == 0);
     }
 };
 

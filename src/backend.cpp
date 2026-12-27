@@ -12,7 +12,6 @@
 #include <QMap>
 #include <QProcess>
 #include <QSaveFile>
-#include <QSocketNotifier>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
@@ -117,7 +116,9 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
     m_cachedTools = availableTools();
 }
 
-Backend::~Backend() = default;
+Backend::~Backend() {
+    flushPendingKeyringRemovals(true);
+}
 
 void Backend::loadMultiWorkspaceStore() {
     QDir().mkpath(m_workspacesDir);
@@ -470,7 +471,66 @@ void Backend::pushUndoSnapshot() {
     if (m_undoStack.size() > kMaxUndoSnapshots)
         m_undoStack.removeFirst();
     m_redoStack.clear();
+    flushPendingKeyringRemovals(false);
     emit historyChanged();
+}
+
+bool Backend::isKeyringIdReferenced(const QString &id) const {
+    auto inWorkspace = [&id](const WorkspaceData &ws) {
+        for (const Credential &c : ws.credentials) {
+            if (c.id == id && c.hasKeyringPassword)
+                return true;
+        }
+        for (const Connection &h : ws.hosts) {
+            if (h.id == id && h.hasKeyringPassword)
+                return true;
+        }
+        return false;
+    };
+    if (inWorkspace(currentWorkspace()))
+        return true;
+    for (const WorkspaceData &ws : m_undoStack) {
+        if (inWorkspace(ws))
+            return true;
+    }
+    for (const WorkspaceData &ws : m_redoStack) {
+        if (inWorkspace(ws))
+            return true;
+    }
+    return false;
+}
+
+bool Backend::isKeyringIdInAnyWorkspace(const QString &id) const {
+    for (const WorkspaceData &ws : m_workspaces) {
+        for (const Credential &c : ws.credentials) {
+            if (c.id == id && c.hasKeyringPassword)
+                return true;
+        }
+        for (const Connection &h : ws.hosts) {
+            if (h.id == id && h.hasKeyringPassword)
+                return true;
+        }
+    }
+    return false;
+}
+
+void Backend::flushPendingKeyringRemovals(bool forceAll) {
+    if (m_pendingKeyringRemovals.isEmpty())
+        return;
+    const QSet<QString> snapshot = m_pendingKeyringRemovals;
+    for (const QString &id : snapshot) {
+        if (forceAll) {
+            if (isKeyringIdInAnyWorkspace(id)) {
+                m_pendingKeyringRemovals.remove(id);
+                continue;
+            }
+        } else if (isKeyringIdReferenced(id)) {
+            continue;
+        }
+        m_pendingKeyringRemovals.remove(id);
+        if (m_keyring && !m_demoMode)
+            m_keyring->remove(id, [](bool, const QString &) {});
+    }
 }
 
 bool Backend::save(bool reportError) {
@@ -752,6 +812,7 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
     }
     m_undoStack.clear();
     m_redoStack.clear();
+    flushPendingKeyringRemovals(true);
     m_groupFilter = QStringLiteral("__all__");
     m_protocolFilter = QStringLiteral("all");
     m_searchQuery.clear();
@@ -818,6 +879,17 @@ bool Backend::deleteWorkspace(const QString &id) {
     }
     m_undoStack.clear();
     m_redoStack.clear();
+    flushPendingKeyringRemovals(true);
+    if (m_keyring && !m_demoMode) {
+        for (const Credential &c : removed.credentials) {
+            if (c.hasKeyringPassword)
+                m_keyring->remove(c.id, [](bool, const QString &) {});
+        }
+        for (const Connection &h : removed.hosts) {
+            if (h.hasKeyringPassword)
+                m_keyring->remove(h.id, [](bool, const QString &) {});
+        }
+    }
     m_groupFilter = QStringLiteral("__all__");
     m_selectedId.clear();
     m_selectedCredentialId.clear();
@@ -844,6 +916,7 @@ void Backend::switchWorkspace(const QString &id) {
     }
     m_undoStack.clear();
     m_redoStack.clear();
+    flushPendingKeyringRemovals(true);
     m_groupFilter = QStringLiteral("__all__");
     m_protocolFilter = QStringLiteral("all");
     m_searchQuery.clear();
@@ -862,27 +935,36 @@ void Backend::switchWorkspace(const QString &id) {
     setStatus(StatusKind::WorkspaceSwitched, false, {currentWorkspace().meta.name});
 }
 
+bool Backend::selectWorkspaceTarget(const QString &workspaceRef) {
+    const QString ref = workspaceRef.trimmed();
+    if (ref.isEmpty())
+        return false;
+    int matchedWs = -1;
+    for (int i = 0; i < m_workspaces.size(); ++i) {
+        const WorkspaceData &ws = m_workspaces[i];
+        const QString slug = QFileInfo(ws.filePath).completeBaseName();
+        if (ws.meta.id == ref
+            || slug.compare(ref, Qt::CaseInsensitive) == 0
+            || ws.meta.name.compare(ref, Qt::CaseInsensitive) == 0) {
+            matchedWs = i;
+            break;
+        }
+    }
+    if (matchedWs < 0)
+        return false;
+    if (matchedWs != m_activeWorkspaceIndex)
+        switchWorkspace(m_workspaces[matchedWs].meta.id);
+    return true;
+}
+
 bool Backend::openConnectionTarget(const QString &workspaceRef, const QString &hostId) {
     const QString wantedId = hostId.trimmed();
     if (wantedId.isEmpty())
         return false;
 
     const QString ref = workspaceRef.trimmed();
-    if (!ref.isEmpty()) {
-        int matchedWs = -1;
-        for (int i = 0; i < m_workspaces.size(); ++i) {
-            const WorkspaceData &ws = m_workspaces[i];
-            const QString slug = QFileInfo(ws.filePath).completeBaseName();
-            if (ws.meta.id == ref
-                || slug.compare(ref, Qt::CaseInsensitive) == 0
-                || ws.meta.name.compare(ref, Qt::CaseInsensitive) == 0) {
-                matchedWs = i;
-                break;
-            }
-        }
-        if (matchedWs >= 0 && matchedWs != m_activeWorkspaceIndex)
-            switchWorkspace(m_workspaces[matchedWs].meta.id);
-    }
+    if (!ref.isEmpty())
+        selectWorkspaceTarget(ref);
 
     int hostIdx = hostIndexById(wantedId);
     if (hostIdx < 0 && ref.isEmpty()) {
@@ -1408,7 +1490,7 @@ bool Backend::deleteConnection(const QString &id) {
     setStatus(StatusKind::Deleted, false, {name});
 
     if (hadPassword && m_keyring && !m_demoMode)
-        m_keyring->remove(id, [](bool, const QString &) {});
+        m_pendingKeyringRemovals.insert(id);
     return true;
 }
 
@@ -1544,12 +1626,7 @@ bool Backend::deleteCredential(const QString &id) {
     pushUndoSnapshot();
     currentWorkspace().credentials.removeAt(idx);
     // Clean workspace/group defaults that referenced this credential.
-    if (currentWorkspace().meta.defaultCredentialId == id)
-        currentWorkspace().meta.defaultCredentialId.clear();
-    for (int i = currentWorkspace().groups.size() - 1; i >= 0; --i) {
-        if (currentWorkspace().groups[i].defaultCredentialId == id)
-            currentWorkspace().groups.removeAt(i);
-    }
+    removeCredentialReferences(currentWorkspace(), id);
     save();
     rebuildWorkspacesList();
     rebuildCredentialsView();
@@ -1557,7 +1634,7 @@ bool Backend::deleteCredential(const QString &id) {
     setStatus(StatusKind::CredDeleted, false, {name});
 
     if (hadSecret && m_keyring && !m_demoMode)
-        m_keyring->remove(id, [](bool, const QString &) {});
+        m_pendingKeyringRemovals.insert(id);
     return true;
 }
 
@@ -1638,6 +1715,7 @@ void Backend::undo() {
         return;
     m_redoStack.append(currentWorkspace());
     currentWorkspace() = m_undoStack.takeLast();
+    flushPendingKeyringRemovals(false);
     save();
     emit historyChanged();
     rebuildWorkspacesList();
@@ -1651,6 +1729,7 @@ void Backend::redo() {
         return;
     m_undoStack.append(currentWorkspace());
     currentWorkspace() = m_redoStack.takeLast();
+    flushPendingKeyringRemovals(false);
     save();
     emit historyChanged();
     rebuildWorkspacesList();
@@ -1947,77 +2026,6 @@ void Backend::submitRdpCredentials(const QString &id, const QString &username,
     launchWithPassword(liveIdx >= 0 ? currentWorkspace().hosts[liveIdx] : conn, effective, password, true);
 }
 
-void Backend::watchEarlyRdpExit(int monitorFd, const QString &logPath, const Connection &conn,
-                                const ResolvedCredential &resolved, const QString &wsId) {
-#ifdef Q_OS_UNIX
-    if (monitorFd < 0)
-        return;
-
-    auto cleaned = std::make_shared<bool>(false);
-    auto *notifier = new QSocketNotifier(monitorFd, QSocketNotifier::Read, this);
-
-    auto cleanup = [cleaned, notifier, monitorFd, logPath](bool removeLog) {
-        if (*cleaned)
-            return;
-        *cleaned = true;
-        notifier->setEnabled(false);
-        notifier->deleteLater();
-        ::close(monitorFd);
-        if (removeLog && !logPath.isEmpty())
-            QFile::remove(logPath);
-    };
-
-    QTimer::singleShot(12000, this, [cleanup]() { cleanup(true); });
-
-    connect(notifier, &QSocketNotifier::activated, this, [this, cleanup, monitorFd, logPath, conn, resolved, wsId]() {
-        unsigned char exitByte = 0;
-        const ssize_t bytesRead = ::read(monitorFd, &exitByte, 1);
-        const int exitCode = (bytesRead == 1) ? static_cast<int>(exitByte) : 0;
-
-        QByteArray logBytes;
-        if (!logPath.isEmpty()) {
-            QFile f(logPath);
-            if (f.open(QIODevice::ReadOnly))
-                logBytes = f.read(16384);
-        }
-        cleanup(true);
-
-        if (currentWorkspace().meta.id != wsId)
-            return;
-
-        const QString text = QString::fromUtf8(logBytes);
-        switch (classifyRdpExit(exitCode, conn.ignoreCert, text)) {
-        case RdpExitOutcome::Clean:
-            break;
-        case RdpExitOutcome::AuthError: {
-            const QString msg = tr("Authentication failed — check your username, domain, or password.");
-            setRawError(tr("RDP authentication failed for %1.").arg(conn.name));
-            emit rdpLoginRequested(conn.id, buildRdpPromptInfo(conn, resolved, msg));
-            break;
-        }
-        case RdpExitOutcome::CertError: {
-            const QString msg = tr("Certificate verification failed for %1. Check certificate settings or enable 'Ignore certificate errors' if trusted.").arg(conn.name);
-            setRawError(msg);
-            emit rdpErrorDialog(conn.id, conn.name, msg, true);
-            break;
-        }
-        case RdpExitOutcome::ConnectError: {
-            const QString msg = tr("%1 closed immediately: connection failed.").arg(conn.name);
-            setRawError(msg);
-            emit rdpErrorDialog(conn.id, conn.name, msg, false);
-            break;
-        }
-        }
-    });
-#else
-    Q_UNUSED(monitorFd);
-    Q_UNUSED(logPath);
-    Q_UNUSED(conn);
-    Q_UNUSED(resolved);
-    Q_UNUSED(wsId);
-#endif
-}
-
 void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
                              const QString &password) {
     const bool canSave = !m_demoMode && m_keyring
@@ -2264,7 +2272,7 @@ bool Backend::importFromPath(const QString &path, const QString &formatHint) {
 
     pushUndoSnapshot();
     currentWorkspace().credentials.append(imported.credentials);
-    currentWorkspace().groups.append(imported.groups);
+    mergeGroups(currentWorkspace().groups, imported.groups);
     currentWorkspace().hosts.append(imported.hosts);
     if (!imported.hosts.isEmpty())
         m_selectedId = imported.hosts.first().id;

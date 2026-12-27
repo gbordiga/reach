@@ -2802,6 +2802,15 @@ size: 28
                                                 wrapMode: Text.Wrap
                                                 text: qsTr("No username configured — SSH will use your local login.")
                                             }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: win.selected.protocol === "ssh" && !!credCard.res.hasKeyringPassword && !credCard.res.keyFile
+                                                font.pixelSize: theme.fontPx(11)
+                                                color: win.warnColor
+                                                wrapMode: Text.Wrap
+                                                text: qsTr("Saved keyring password is not auto-filled for SSH — SSH will prompt or use your agent.")
+                                            }
                                         }
                                     }
 

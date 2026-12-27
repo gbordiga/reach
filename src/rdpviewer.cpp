@@ -96,12 +96,12 @@ void installWLogCaptureOnce() {
     });
 }
 
-struct ReachRdpPointer {
+struct UplinkRdpPointer {
     rdpPointer base;
     QImage image;
 };
 
-struct ReachRdpContext {
+struct UplinkRdpContext {
     rdpClientContext client;
     RdpSession *session = nullptr;
     HANDLE wakeEvent = nullptr;
@@ -118,12 +118,12 @@ struct ReachRdpContext {
     UINT32 pendingDeviceScale = 100;
 };
 
-ReachRdpContext *asReachContext(rdpContext *context) {
-    return reinterpret_cast<ReachRdpContext *>(context);
+UplinkRdpContext *asUplinkContext(rdpContext *context) {
+    return reinterpret_cast<UplinkRdpContext *>(context);
 }
 
-ReachRdpContext *asReachContext(freerdp *instance) {
-    return instance ? asReachContext(instance->context) : nullptr;
+UplinkRdpContext *asUplinkContext(freerdp *instance) {
+    return instance ? asUplinkContext(instance->context) : nullptr;
 }
 
 QByteArray utf16LeWithCrlfAndNul(const QString &text) {
@@ -152,7 +152,7 @@ QString fromUtf16LeBuffer(const BYTE *data, UINT32 sizeBytes) {
     return text;
 }
 
-UINT sendMonitorLayout(ReachRdpContext *ctx, int width, int height,
+UINT sendMonitorLayout(UplinkRdpContext *ctx, int width, int height,
                        UINT32 desktopScaleFactor, UINT32 deviceScaleFactor) {
     if (!ctx || !ctx->disp || !ctx->disp->SendMonitorLayout)
         return CHANNEL_RC_NOT_CONNECTED;
@@ -179,7 +179,7 @@ UINT sendMonitorLayout(ReachRdpContext *ctx, int width, int height,
 
 struct RdpCallbacks {
     static BOOL onPointerNew(rdpContext *context, rdpPointer *pointer) {
-        auto *rp = reinterpret_cast<ReachRdpPointer *>(pointer);
+        auto *rp = reinterpret_cast<UplinkRdpPointer *>(pointer);
         new (&rp->image) QImage();
         if (!rp || pointer->width == 0 || pointer->height == 0
             || pointer->width > 256 || pointer->height > 256) {
@@ -203,14 +203,14 @@ struct RdpCallbacks {
 
     static void onPointerFree(rdpContext *context, rdpPointer *pointer) {
         Q_UNUSED(context);
-        auto *rp = reinterpret_cast<ReachRdpPointer *>(pointer);
+        auto *rp = reinterpret_cast<UplinkRdpPointer *>(pointer);
         if (rp)
             rp->image.~QImage();
     }
 
     static BOOL onPointerSet(rdpContext *context, rdpPointer *pointer) {
-        auto *ctx = asReachContext(context);
-        auto *rp = reinterpret_cast<ReachRdpPointer *>(pointer);
+        auto *ctx = asUplinkContext(context);
+        auto *rp = reinterpret_cast<UplinkRdpPointer *>(pointer);
         if (!ctx || !ctx->session || !rp)
             return TRUE;
         ctx->session->updateCursorBitmap(
@@ -221,14 +221,14 @@ struct RdpCallbacks {
     }
 
     static BOOL onPointerSetNull(rdpContext *context) {
-        auto *ctx = asReachContext(context);
+        auto *ctx = asUplinkContext(context);
         if (ctx && ctx->session)
             ctx->session->updateCursorBitmap(QImage(), QPoint(), false);
         return TRUE;
     }
 
     static BOOL onPointerSetDefault(rdpContext *context) {
-        auto *ctx = asReachContext(context);
+        auto *ctx = asUplinkContext(context);
         if (ctx && ctx->session)
             ctx->session->updateCursorBitmap(QImage(), QPoint(), true);
         return TRUE;
@@ -246,7 +246,7 @@ struct RdpCallbacks {
         Q_UNUSED(maxNumMonitors);
         Q_UNUSED(maxAreaA);
         Q_UNUSED(maxAreaB);
-        auto *ctx = static_cast<ReachRdpContext *>(disp ? disp->custom : nullptr);
+        auto *ctx = static_cast<UplinkRdpContext *>(disp ? disp->custom : nullptr);
         if (ctx && ctx->hasPendingResize) {
             ctx->hasPendingResize = false;
             (void)sendMonitorLayout(ctx, ctx->pendingResizeW, ctx->pendingResizeH,
@@ -273,7 +273,7 @@ struct RdpCallbacks {
 
     static UINT onCliprdrServerCapabilities(CliprdrClientContext *cliprdr,
                                             const CLIPRDR_CAPABILITIES *capabilities) {
-        auto *ctx = static_cast<ReachRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
+        auto *ctx = static_cast<UplinkRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
         if (!ctx || !capabilities)
             return CHANNEL_RC_OK;
         for (UINT32 i = 0; i < capabilities->cCapabilitiesSets; ++i) {
@@ -289,7 +289,7 @@ struct RdpCallbacks {
     static UINT onCliprdrMonitorReady(CliprdrClientContext *cliprdr,
                                       const CLIPRDR_MONITOR_READY *monitorReady) {
         Q_UNUSED(monitorReady);
-        auto *ctx = static_cast<ReachRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
+        auto *ctx = static_cast<UplinkRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
         if (!ctx || !cliprdr)
             return CHANNEL_RC_OK;
 
@@ -353,7 +353,7 @@ struct RdpCallbacks {
 
     static UINT onCliprdrServerFormatDataRequest(CliprdrClientContext *cliprdr,
                                                   const CLIPRDR_FORMAT_DATA_REQUEST *request) {
-        auto *ctx = static_cast<ReachRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
+        auto *ctx = static_cast<UplinkRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
         if (!ctx || !ctx->session || !cliprdr || !cliprdr->ClientFormatDataResponse || !request)
             return CHANNEL_RC_OK;
 
@@ -392,7 +392,7 @@ struct RdpCallbacks {
 
     static UINT onCliprdrServerFormatDataResponse(CliprdrClientContext *cliprdr,
                                                    const CLIPRDR_FORMAT_DATA_RESPONSE *response) {
-        auto *ctx = static_cast<ReachRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
+        auto *ctx = static_cast<UplinkRdpContext *>(cliprdr ? cliprdr->custom : nullptr);
         if (!ctx || !ctx->session || !response)
             return CHANNEL_RC_OK;
         if ((response->common.msgFlags & CB_RESPONSE_OK) == 0 || !response->requestedFormatData)
@@ -430,7 +430,7 @@ struct RdpCallbacks {
     }
 
     static void onChannelConnected(void *context, const ChannelConnectedEventArgs *e) {
-        auto *ctx = static_cast<ReachRdpContext *>(context);
+        auto *ctx = static_cast<UplinkRdpContext *>(context);
         if (!ctx || !e || !e->name)
             return;
 
@@ -468,7 +468,7 @@ struct RdpCallbacks {
     }
 
     static void onChannelDisconnected(void *context, const ChannelDisconnectedEventArgs *e) {
-        auto *ctx = static_cast<ReachRdpContext *>(context);
+        auto *ctx = static_cast<UplinkRdpContext *>(context);
         if (!ctx || !e || !e->name)
             return;
 
@@ -498,7 +498,7 @@ struct RdpCallbacks {
     }
 
     static BOOL onEndPaint(rdpContext *context) {
-        auto *ctx = asReachContext(context);
+        auto *ctx = asUplinkContext(context);
         if (!ctx || !ctx->session || !context->gdi)
             return TRUE;
         rdpGdi *gdi = context->gdi;
@@ -522,7 +522,7 @@ struct RdpCallbacks {
     }
 
     static BOOL onDesktopResize(rdpContext *context) {
-        auto *ctx = asReachContext(context);
+        auto *ctx = asUplinkContext(context);
         if (!ctx || !context->gdi || !context->settings)
             return FALSE;
 
@@ -546,7 +546,7 @@ struct RdpCallbacks {
 
     static BOOL onPlaySound(rdpContext *context, const PLAY_SOUND_UPDATE *playSound) {
         Q_UNUSED(playSound);
-        auto *ctx = asReachContext(context);
+        auto *ctx = asUplinkContext(context);
         if (ctx && ctx->session) {
             RdpSession *session = ctx->session;
             QMetaObject::invokeMethod(session, [session]() {
@@ -557,7 +557,7 @@ struct RdpCallbacks {
     }
 
     static BOOL onPreConnect(freerdp *instance) {
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !instance->context || !instance->context->settings)
             return FALSE;
         Q_UNUSED(ctx);
@@ -565,7 +565,7 @@ struct RdpCallbacks {
     }
 
     static BOOL onPostConnect(freerdp *instance) {
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !instance->context)
             return FALSE;
         rdpContext *context = instance->context;
@@ -584,7 +584,7 @@ struct RdpCallbacks {
 
         if (context->graphics) {
             rdpPointer pointerProto{};
-            pointerProto.size = sizeof(ReachRdpPointer);
+            pointerProto.size = sizeof(UplinkRdpPointer);
             pointerProto.New = onPointerNew;
             pointerProto.Free = onPointerFree;
             pointerProto.Set = onPointerSet;
@@ -605,7 +605,7 @@ struct RdpCallbacks {
     }
 
     static void onPostDisconnect(freerdp *instance) {
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !instance->context)
             return;
         if (ctx->gfxInitialized && instance->context->gdi && ctx->gfx) {
@@ -621,7 +621,7 @@ struct RdpCallbacks {
 
     static BOOL onAuthenticateEx(freerdp *instance, char **username, char **password,
                                  char **domain, rdp_auth_reason reason) {
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !ctx->session)
             return FALSE;
         Q_UNUSED(reason);
@@ -666,7 +666,7 @@ struct RdpCallbacks {
         Q_UNUSED(issuer);
         Q_UNUSED(fingerprint);
         Q_UNUSED(flags);
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (ctx && ctx->session && ctx->session->m_ignoreCert)
             return 2; // Session-only trust when IgnoreCertificate is enabled.
         // TOFU (Trust On First Use): match historical `/cert:tofu` behavior and store cert.
@@ -683,7 +683,7 @@ struct RdpCallbacks {
         Q_UNUSED(old_subject);
         Q_UNUSED(old_issuer);
         Q_UNUSED(flags);
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !ctx->session)
             return 0;
         RdpSession *s = ctx->session;
@@ -705,7 +705,7 @@ struct RdpCallbacks {
     }
 
     static int onLogonErrorInfo(freerdp *instance, UINT32 data, UINT32 type) {
-        auto *ctx = asReachContext(instance);
+        auto *ctx = asUplinkContext(instance);
         if (!ctx || !ctx->session || !t_rdpLogLines)
             return 1;
         const char *typeStr = freerdp_get_logon_error_info_type(type);
@@ -1158,7 +1158,7 @@ void RdpSession::runWorker(quint64 generation) {
         return;
     }
 
-    instance->ContextSize = sizeof(ReachRdpContext);
+    instance->ContextSize = sizeof(UplinkRdpContext);
     instance->PreConnect = RdpCallbacks::onPreConnect;
     instance->PostConnect = RdpCallbacks::onPostConnect;
     instance->PostDisconnect = RdpCallbacks::onPostDisconnect;
@@ -1178,7 +1178,7 @@ void RdpSession::runWorker(quint64 generation) {
         return;
     }
 
-    auto *ctx = asReachContext(instance);
+    auto *ctx = asUplinkContext(instance);
     ctx->session = this;
     ctx->wakeEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
 
@@ -1234,7 +1234,8 @@ void RdpSession::runWorker(quint64 generation) {
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE) == TRUE;
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE) == TRUE;
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_TcpKeepAlive, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, FALSE) == TRUE;
+    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE) == TRUE;
+    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_AutoReconnectMaxRetries, 5) == TRUE;
     settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_GrabKeyboard, FALSE) == TRUE;
     Q_UNUSED(settingsOk);
 
