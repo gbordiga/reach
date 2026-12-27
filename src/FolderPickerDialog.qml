@@ -42,7 +42,8 @@ Dialog {
             path: "",
             label: dlg.mode === "group" ? qsTr("Top level") : qsTr("Ungrouped"),
             depth: 0,
-            hasCred: false
+            hasCred: false,
+            deviceType: ""
         }]
         for (let i = 0; i < backend.groups.length; ++i) {
             const g = backend.groups[i]
@@ -54,7 +55,8 @@ Dialog {
                 path: g.path,
                 label: g.label,
                 depth: g.depth + 1,
-                hasCred: (g.defaultCredentialId || "") !== ""
+                hasCred: (g.defaultCredentialId || "") !== "",
+                deviceType: g.effectiveDeviceType || ""
             })
         }
         folderModel = items
@@ -181,7 +183,9 @@ Dialog {
                             spacing: 7
 
                             IconGlyph {
-                                name: modelData.path === "" ? "grid" : "folder"
+                                name: modelData.path === ""
+                                    ? "grid"
+                                    : (modelData.deviceType !== "" ? win.deviceIcon(modelData.deviceType) : "folder")
                                 size: 13
                                 color: chosen ? theme.accent : dlg.mutedColor
                             }

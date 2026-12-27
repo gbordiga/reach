@@ -54,6 +54,7 @@ ApplicationWindow {
     readonly property bool compactInspector: inspectorPane.width < 260
     readonly property bool dialogOpen: connectionDialog.opened || credentialDialog.opened
         || workspaceDialog.opened || deleteDialog.opened || groupCredDialog.opened
+        || groupIconDialog.opened
         || rdpLoginDialog.opened || unreachableDialog.opened
         || groupDialog.opened || folderPickerDialog.opened || settingsDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
@@ -124,10 +125,20 @@ ApplicationWindow {
         switch (type) {
         case "server": return "server"
         case "pc": return "monitor"
+        case "laptop": return "laptop"
         case "network": return "network"
+        case "router": return "router"
+        case "switch": return "switch"
+        case "firewall": return "shield"
+        case "ap": return "wifi"
         case "hypervisor": return "cpu"
+        case "container": return "box"
+        case "database": return "database"
         case "storage": return "hard-drive"
         case "printer": return "printer"
+        case "camera": return "video"
+        case "ups": return "zap"
+        case "cloud": return "cloud"
         default: return ""
         }
     }
@@ -136,10 +147,20 @@ ApplicationWindow {
         switch (type) {
         case "server": return qsTr("Server")
         case "pc": return qsTr("PC / Workstation")
+        case "laptop": return qsTr("Laptop")
         case "network": return qsTr("Network")
+        case "router": return qsTr("Router")
+        case "switch": return qsTr("Switch")
+        case "firewall": return qsTr("Firewall")
+        case "ap": return qsTr("Access Point")
         case "hypervisor": return qsTr("Hypervisor")
+        case "container": return qsTr("Container")
+        case "database": return qsTr("Database")
         case "storage": return qsTr("Storage / NAS")
         case "printer": return qsTr("Printer")
+        case "camera": return qsTr("Camera / NVR")
+        case "ups": return qsTr("UPS / Power")
+        case "cloud": return qsTr("Cloud")
         default: return ""
         }
     }
@@ -150,6 +171,8 @@ ApplicationWindow {
         const base = deviceTypeName(conn.effectiveDeviceType)
         if (base === "")
             return ""
+        if (conn.deviceTypeSourceKind === "group")
+            return qsTr("%1 (group)").arg(base)
         return conn.deviceTypeInferred ? qsTr("%1 (auto)").arg(base) : base
     }
 
@@ -825,9 +848,12 @@ ApplicationWindow {
                                         }
 
                                         IconGlyph {
-                                            name: "folder"
+                                            name: (modelData.effectiveDeviceType || "") !== ""
+                                                ? win.deviceIcon(modelData.effectiveDeviceType)
+                                                : "folder"
                                             size: 13
                                             color: active ? theme.accent : win.mutedColor
+                                            opacity: modelData.deviceTypeInherited ? 0.72 : 1.0
                                         }
 
                                         Label {
@@ -1408,7 +1434,8 @@ size: 13
                                         id: protoFilterMenu
                                         y: protoFilterBtn.height + 4
                                         x: protoFilterBtn.width - width
-                                        width: 196
+                                        width: 210
+                                        height: Math.min(implicitHeight, Math.max(220, win.height - 120))
                                         Material.roundedScale: theme.radius
 
                                         MenuItem {
@@ -1489,10 +1516,20 @@ size: 13
                                                 { key: "all", label: qsTr("All"), icon: "" },
                                                 { key: "server", label: qsTr("Server"), icon: "server" },
                                                 { key: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
+                                                { key: "laptop", label: qsTr("Laptop"), icon: "laptop" },
                                                 { key: "network", label: qsTr("Network"), icon: "network" },
+                                                { key: "router", label: qsTr("Router"), icon: "router" },
+                                                { key: "switch", label: qsTr("Switch"), icon: "switch" },
+                                                { key: "firewall", label: qsTr("Firewall"), icon: "shield" },
+                                                { key: "ap", label: qsTr("Access Point"), icon: "wifi" },
                                                 { key: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
+                                                { key: "container", label: qsTr("Container"), icon: "box" },
+                                                { key: "database", label: qsTr("Database"), icon: "database" },
                                                 { key: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
-                                                { key: "printer", label: qsTr("Printer"), icon: "printer" }
+                                                { key: "printer", label: qsTr("Printer"), icon: "printer" },
+                                                { key: "camera", label: qsTr("Camera / NVR"), icon: "video" },
+                                                { key: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+                                                { key: "cloud", label: qsTr("Cloud"), icon: "cloud" }
                                             ]
                                             delegate: MenuItem {
                                                 required property var modelData
@@ -1690,7 +1727,9 @@ size: 13
 
                                                 IconGlyph {
                                                     visible: modelData.sectionKind === "group"
-                                                    name: "folder"
+                                                    name: (modelData.groupDeviceType || "") !== ""
+                                                        ? win.deviceIcon(modelData.groupDeviceType)
+                                                        : "folder"
                                                     size: 12
                                                     color: (modelData.groupPath || "") === "" ? win.mutedColor : theme.accent
                                                 }
@@ -1829,7 +1868,7 @@ size: 13
                                                         name: win.deviceIcon(modelData.effectiveDeviceType || "")
                                                         size: win.ultraCompactCenter ? 13 : 15
                                                         color: theme.foreground
-                                                        opacity: modelData.deviceTypeInferred ? 0.58 : 0.85
+                                                        opacity: modelData.deviceTypeInferred ? 0.58 : 0.88
                                                     }
                                                 }
 
@@ -3708,6 +3747,180 @@ size: 28
         }
     }
 
+    Dialog {
+        id: groupIconDialog
+        objectName: "groupIconDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        padding: 20
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: win.borderColor
+            border.width: 1
+            radius: theme.radius
+        }
+        title: qsTr("Group default icon")
+
+        property string groupPath: ""
+        property string chosenType: ""
+
+        function openFor(path, currentType) {
+            groupPath = path
+            chosenType = currentType || ""
+            open()
+        }
+
+        contentItem: ColumnLayout {
+            implicitWidth: 460
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: theme.fontPx(12)
+                color: win.mutedColor
+                text: qsTr("Hosts in \"%1\" using Auto will inherit this icon.").arg(groupIconDialog.groupPath)
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 3
+                rowSpacing: 6
+                columnSpacing: 6
+
+                Repeater {
+                    model: [
+                        { value: "", label: qsTr("Default"), icon: "folder" },
+                        { value: "server", label: qsTr("Server"), icon: "server" },
+                        { value: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
+                        { value: "laptop", label: qsTr("Laptop"), icon: "laptop" },
+                        { value: "network", label: qsTr("Network"), icon: "network" },
+                        { value: "router", label: qsTr("Router"), icon: "router" },
+                        { value: "switch", label: qsTr("Switch"), icon: "switch" },
+                        { value: "firewall", label: qsTr("Firewall"), icon: "shield" },
+                        { value: "ap", label: qsTr("Access Point"), icon: "wifi" },
+                        { value: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
+                        { value: "container", label: qsTr("Container"), icon: "box" },
+                        { value: "database", label: qsTr("Database"), icon: "database" },
+                        { value: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
+                        { value: "printer", label: qsTr("Printer"), icon: "printer" },
+                        { value: "camera", label: qsTr("Camera / NVR"), icon: "video" },
+                        { value: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+                        { value: "cloud", label: qsTr("Cloud"), icon: "cloud" }
+                    ]
+                    delegate: Rectangle {
+                        id: iconTile
+                        required property var modelData
+                        readonly property bool selectedTile: groupIconDialog.chosenType === modelData.value
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: Math.min(6, theme.radius)
+                        color: selectedTile
+                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                            : (tileMouse.containsMouse ? win.hoverBg : win.subtleBg)
+                        border.width: 1
+                        border.color: selectedTile ? theme.accent : win.borderColor
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 9
+                            anchors.rightMargin: 8
+                            spacing: 7
+
+                            IconGlyph {
+                                name: iconTile.modelData.icon
+                                size: 14
+                                color: iconTile.selectedTile ? theme.accent : theme.foreground
+                                opacity: iconTile.modelData.value === "" ? 0.72 : 0.92
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: iconTile.modelData.label
+                                font.pixelSize: theme.fontPx(11)
+                                font.bold: iconTile.selectedTile
+                                color: iconTile.selectedTile ? theme.accent : theme.foreground
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            id: tileMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: groupIconDialog.chosenType = iconTile.modelData.value
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: Control {
+            leftPadding: 20
+            rightPadding: 20
+            topPadding: 10
+            bottomPadding: 18
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    id: giCancelBtn
+                    text: qsTr("Cancel")
+                    flat: true
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 16
+                    rightPadding: 16
+                    Material.roundedScale: theme.radius
+                    onClicked: groupIconDialog.close()
+                    contentItem: Label {
+                        text: giCancelBtn.text
+                        font.pixelSize: theme.fontPx(12)
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Button {
+                    id: giSaveBtn
+                    objectName: "groupIconSaveButton"
+                    text: qsTr("Save")
+                    implicitHeight: 36
+                    topInset: 0
+                    bottomInset: 0
+                    verticalPadding: 0
+                    leftPadding: 18
+                    rightPadding: 18
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.setGroupDefaultDeviceType(groupIconDialog.groupPath, groupIconDialog.chosenType)
+                        groupIconDialog.close()
+                    }
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(6, theme.radius)
+                        opacity: !giSaveBtn.enabled ? 0.45 : (giSaveBtn.down ? 0.84 : (giSaveBtn.hovered ? 0.92 : 1.0))
+                    }
+                    contentItem: Label {
+                        text: giSaveBtn.text
+                        font.pixelSize: theme.fontPx(12)
+                        font.bold: true
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+        }
+    }
+
     ConnectionDialog { id: connectionDialog }
     CredentialDialog { id: credentialDialog }
     SettingsDialog { id: settingsDialog }
@@ -3868,6 +4081,30 @@ size: 28
                 LayoutMirroring.childrenInherit: true
                 IconGlyph { name: "folder-move"; size: 13; color: theme.foreground }
                 Label { Layout.fillWidth: true; text: grpMoveItem.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+        MenuItem {
+            id: grpIconMenuItem
+            implicitHeight: 36
+            leftPadding: 10
+            rightPadding: 10
+            text: qsTr("Default icon…")
+            onTriggered: {
+                let defType = ""
+                for (let i = 0; i < backend.groups.length; ++i) {
+                    if (backend.groups[i].path === groupContextMenu.groupPath) {
+                        defType = backend.groups[i].defaultDeviceType || ""
+                        break
+                    }
+                }
+                groupIconDialog.openFor(groupContextMenu.groupPath, defType)
+            }
+            contentItem: RowLayout {
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                IconGlyph { name: "grid"; size: 13; color: theme.foreground }
+                Label { Layout.fillWidth: true; text: grpIconMenuItem.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
             }
         }
         MenuItem {

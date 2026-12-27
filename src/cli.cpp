@@ -58,8 +58,8 @@ QString helpText() {
         "  uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]\n"
         "  uplink workspaces list|create|remove [--color <c>] [--json]\n"
         "  uplink credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
-        "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--type <server|pc|network|hypervisor|storage|printer>] [--group <name>] [--search <text>] [--json]\n"
-        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type <auto|server|pc|network|hypervisor|storage|printer>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--type <type>] [--group <name>] [--search <text>] [--json]\n"
+        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type <auto|type>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
@@ -249,7 +249,7 @@ int runCli(const QStringList &rawArgs) {
                 if (!proto.isEmpty() && c.protocol != proto)
                     continue;
                 if (!typeFilter.isEmpty() && typeFilter != QStringLiteral("all")
-                    && c.effectiveDeviceType() != typeFilter)
+                    && source.resolveDeviceType(c) != typeFilter)
                     continue;
                 if (!group.isEmpty() && c.group != group && !c.group.startsWith(group + QStringLiteral(" / ")))
                     continue;
@@ -553,7 +553,8 @@ int runCli(const QStringList &rawArgs) {
         const QString typeStr = takeOption(args, QStringLiteral("--type")).trimmed().toLower();
         if (!typeStr.isEmpty() && typeStr != QStringLiteral("auto")) {
             if (!Connection::deviceTypes().contains(typeStr)) {
-                writeErr(QStringLiteral("Invalid device type (expected auto, server, pc, network, hypervisor, storage, or printer)."));
+                writeErr(QStringLiteral("Invalid device type (expected auto, %1).")
+                             .arg(Connection::deviceTypes().join(QStringLiteral(", "))));
                 return 1;
             }
             c.deviceType = typeStr;

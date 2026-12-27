@@ -139,8 +139,10 @@ public:
     Q_INVOKABLE void toggleGroupExpanded(const QString &groupPath);
     Q_INVOKABLE void toggleSectionExpanded(const QString &sectionKey);
     Q_INVOKABLE void setGroupDefaultCredential(const QString &groupPath, const QString &credentialId);
+    Q_INVOKABLE void setGroupDefaultDeviceType(const QString &groupPath, const QString &deviceType);
     Q_INVOKABLE QString createGroup(const QString &parentPath, const QString &name,
-                                    const QString &defaultCredentialId = {});
+                                    const QString &defaultCredentialId = {},
+                                    const QString &defaultDeviceType = {});
     Q_INVOKABLE bool renameGroup(const QString &oldPath, const QString &newName);
     Q_INVOKABLE bool moveGroup(const QString &sourcePath, const QString &targetParentPath);
     Q_INVOKABLE bool deleteGroup(const QString &groupPath);
@@ -245,6 +247,7 @@ private:
         GroupDeleted,
         HostMoved,
         GroupCredUpdated,
+        GroupTypeUpdated,
         Undone,
         Redone,
         Connected,

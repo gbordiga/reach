@@ -2489,8 +2489,8 @@ Host app-internal
         extra.meta.id = QStringLiteral("ws-extra");
         extra.meta.name = QStringLiteral("Extra");
         extra.groups = {
-            {QStringLiteral("Cloud / Prod"), QStringLiteral("c1")},
-            {QStringLiteral("Cloud / Staging"), QStringLiteral("c2")},
+            {QStringLiteral("Cloud / Prod"), QStringLiteral("c1"), {}},
+            {QStringLiteral("Cloud / Staging"), QStringLiteral("c2"), {}},
         };
         extra.credentials = {
             {QStringLiteral("c1"), QStringLiteral("Cred 1"), QStringLiteral("user"), QStringLiteral("u1"), {}, {}, false, {}},
@@ -2499,7 +2499,7 @@ Host app-internal
         QVERIFY(saveWorkspaceFile(importFile, extra, nullptr));
         QVERIFY(saveWorkspaceFile(wsPath, afterRm, nullptr));
         // Seed one existing group without cred and import twice.
-        afterRm.groups = {{QStringLiteral("Cloud/Prod"), {}}};
+        afterRm.groups = {{QStringLiteral("Cloud/Prod"), {}, {}}};
         QVERIFY(saveWorkspaceFile(wsPath, afterRm, nullptr));
         auto [impCode1, impOut1] = run({"import", "--workspace", "mylab", importFile, "--json"});
         Q_UNUSED(impOut1);
@@ -2625,16 +2625,22 @@ Host app-internal
         // High-confidence positives.
         QCOMPARE(make("pve-01", "web", "https://pve.lab.example:8006", 8006).effectiveDeviceType(), QString("hypervisor"));
         QCOMPARE(make("Host 01", "web", "https://192.168.1.201/ui/", 443).effectiveDeviceType(), QString("hypervisor"));
-        QCOMPARE(make("sw-core-01", "ssh", "10.0.0.2").effectiveDeviceType(), QString("network"));
-        QCOMPARE(make("fw-edge", "ssh", "10.0.0.1").effectiveDeviceType(), QString("network"));
-        QCOMPARE(make("Core Switch", "ssh", "10.0.0.3").effectiveDeviceType(), QString("network"));
-        QCOMPARE(make("Office", "ssh", "mikrotik.lan").effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("sw-core-01", "ssh", "10.0.0.2").effectiveDeviceType(), QString("switch"));
+        QCOMPARE(make("fw-edge", "ssh", "10.0.0.1").effectiveDeviceType(), QString("firewall"));
+        QCOMPARE(make("Core Switch", "ssh", "10.0.0.3").effectiveDeviceType(), QString("switch"));
+        QCOMPARE(make("Office", "ssh", "mikrotik.lan").effectiveDeviceType(), QString("router"));
+        QCOMPARE(make("ap-lobby-01", "ssh", "10.0.0.4").effectiveDeviceType(), QString("ap"));
+        QCOMPARE(make("UniFi Controller", "web", "https://unifi.lan:8443", 8443).effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("Portainer", "web", "https://docker.internal.example:9443", 9443).effectiveDeviceType(), QString("container"));
+        QCOMPARE(make("db-prod-01", "ssh", "10.0.0.8").effectiveDeviceType(), QString("database"));
         QCOMPARE(make("nas-01", "web", "http://nas-01.lan", 80).effectiveDeviceType(), QString("storage"));
         QCOMPARE(make("Backup Box", "web", "https://synology.home", 443).effectiveDeviceType(), QString("storage"));
         QCOMPARE(make("hp-laserjet", "web", "http://10.0.0.9", 80).effectiveDeviceType(), QString("printer"));
         QCOMPARE(make("Office CUPS", "web", "http://10.0.0.10:631", 631).effectiveDeviceType(), QString("printer"));
+        QCOMPARE(make("nvr-01", "web", "http://10.0.0.11", 80).effectiveDeviceType(), QString("camera"));
+        QCOMPARE(make("rack-ups", "web", "http://10.0.0.12", 80).effectiveDeviceType(), QString("ups"));
         QCOMPARE(make("pc-alice", "rdp", "10.0.0.50").effectiveDeviceType(), QString("pc"));
-        QCOMPARE(make("macbook-pro", "vnc", "10.0.0.51").effectiveDeviceType(), QString("pc"));
+        QCOMPARE(make("macbook-pro", "vnc", "10.0.0.51").effectiveDeviceType(), QString("laptop"));
         QCOMPARE(make("workstation-02", "rdp", "10.0.0.52").effectiveDeviceType(), QString("pc"));
         QCOMPARE(make("srv-web-01", "ssh", "10.0.0.60").effectiveDeviceType(), QString("server"));
         QCOMPARE(make("App Server", "ssh", "10.0.0.61").effectiveDeviceType(), QString("server"));
@@ -2647,8 +2653,46 @@ Host app-internal
         QCOMPARE(make("swift-worker", "ssh", "10.0.0.71").effectiveDeviceType(), QString());
         QCOMPARE(make("nautilus", "ssh", "10.0.0.72").effectiveDeviceType(), QString());
         QCOMPARE(make("10.0.0.5", "ssh", "10.0.0.5").effectiveDeviceType(), QString());
-        QCOMPARE(make("Portainer", "web", "https://docker.internal.example:9443", 9443).effectiveDeviceType(), QString());
+        QCOMPARE(make("backups-01", "ssh", "10.0.0.75").effectiveDeviceType(), QString());
+        QCOMPARE(make("groups-01", "ssh", "10.0.0.76").effectiveDeviceType(), QString());
         QCOMPARE(make("app-01", "ssh", "10.0.0.80", 22, "behind firewall").effectiveDeviceType(), QString());
+
+        // Group default icon inheritance, override precedence, and JSON omission.
+        WorkspaceData ws;
+        ws.setGroupDefaultDeviceType(QStringLiteral("Network"), QStringLiteral("switch"));
+        ws.setGroupDefaultDeviceType(QStringLiteral("Network / Edge"), QStringLiteral("firewall"));
+        QCOMPARE(ws.effectiveGroupDeviceType(QStringLiteral("Network / Access")), QString("switch"));
+        QCOMPARE(ws.effectiveGroupDeviceType(QStringLiteral("Network / Edge")), QString("firewall"));
+        Connection inheritedHost = make("node-01", "ssh", "10.0.0.20");
+        inheritedHost.group = QStringLiteral("Network / Access");
+        bool inferred = true;
+        QString sourceKind;
+        QString sourceLabel;
+        QCOMPARE(ws.resolveDeviceType(inheritedHost, &inferred, &sourceKind, &sourceLabel), QString("switch"));
+        QVERIFY(!inferred);
+        QCOMPARE(sourceKind, QString("group"));
+        QCOMPARE(sourceLabel, QString("Network"));
+
+        // Explicit host override beats group default.
+        inheritedHost.deviceType = QStringLiteral("router");
+        QCOMPARE(ws.resolveDeviceType(inheritedHost, &inferred, &sourceKind, &sourceLabel), QString("router"));
+        QCOMPARE(sourceKind, QString("host"));
+
+        // Removing a group's default credential preserves its defaultDeviceType.
+        ws.setGroupDefaultCredentialId(QStringLiteral("Network"), QStringLiteral("cred-1"));
+        removeCredentialReferences(ws, QStringLiteral("cred-1"));
+        QCOMPARE(ws.groupDefaultCredentialId(QStringLiteral("Network")), QString());
+        QCOMPARE(ws.groupDefaultDeviceType(QStringLiteral("Network")), QString("switch"));
+
+        // mergeGroups preserves defaultDeviceType.
+        QList<GroupConfig> dstGroups{{QStringLiteral("Cloud"), QString(), QString()}};
+        const QList<GroupConfig> srcGroups{{QStringLiteral("Cloud"), QStringLiteral("c1"), QStringLiteral("cloud")}};
+        mergeGroups(dstGroups, srcGroups);
+        QCOMPARE(dstGroups.first().defaultDeviceType, QString("cloud"));
+        const GroupConfig plainGroup{QStringLiteral("Plain"), QString(), QString()};
+        QVERIFY(!plainGroup.toJson().contains("defaultDeviceType"));
+        const GroupConfig swGroup{QStringLiteral("SW"), QString(), QStringLiteral("switch")};
+        QCOMPARE(GroupConfig::fromJson(swGroup.toJson()).defaultDeviceType, QString("switch"));
 
         // Manual override wins even against heuristic, and empty deviceType is omitted from JSON.
         const Connection overrideConn = make("sw-lab", "ssh", "10.0.0.99", 22, {}, "pc");
@@ -2687,7 +2731,7 @@ Host app-internal
         QCOMPARE(listArr.size(), 1);
         QCOMPARE(listArr.at(0).toObject().value("name").toString(), QString("box-01"));
 
-        // Backend deviceTypeFilter combines with protocolFilter and resets on clearFilters().
+        // Backend deviceTypeFilter combines with protocolFilter, group defaults apply to hosts, and clearFilters() resets.
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
         qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
         const auto restoreXdg = qScopeGuard([&] {
@@ -2706,6 +2750,23 @@ Host app-internal
         QCOMPARE(backend.deviceTypeFilter(), QStringLiteral("all"));
         QCOMPARE(backend.protocolFilter(), QStringLiteral("all"));
         QCOMPARE(backend.filteredCount(), 2);
+
+        // Creating a group with a default icon causes Auto hosts inside it to inherit that icon and match filters.
+        const QString grpPath = backend.createGroup({}, QStringLiteral("Switches"), {}, QStringLiteral("switch"));
+        QCOMPARE(grpPath, QStringLiteral("Switches"));
+        backend.addConnection(QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("edge-99")},
+            {QStringLiteral("protocol"), QStringLiteral("ssh")},
+            {QStringLiteral("host"), QStringLiteral("10.0.0.99")},
+            {QStringLiteral("group"), grpPath},
+        });
+        backend.setDeviceTypeFilter(QStringLiteral("switch"));
+        QCOMPARE(backend.filteredCount(), 1);
+        backend.setGroupDefaultDeviceType(grpPath, QStringLiteral("firewall"));
+        QCOMPARE(backend.filteredCount(), 0);
+        backend.setDeviceTypeFilter(QStringLiteral("firewall"));
+        QCOMPARE(backend.filteredCount(), 1);
+        backend.clearFilters();
     }
 };
 

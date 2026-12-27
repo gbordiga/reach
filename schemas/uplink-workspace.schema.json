@@ -51,7 +51,11 @@
         "required": ["path"],
         "properties": {
           "path": { "type": "string", "minLength": 1 },
-          "defaultCredentialId": { "type": "string" }
+          "defaultCredentialId": { "type": "string" },
+          "defaultDeviceType": {
+            "type": "string",
+            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "cloud"]
+          }
         }
       }
     },
@@ -69,7 +73,7 @@
           },
           "deviceType": {
             "type": "string",
-            "enum": ["", "server", "pc", "network", "hypervisor", "storage", "printer"]
+            "enum": ["", "server", "pc", "laptop", "network", "router", "switch", "firewall", "ap", "hypervisor", "container", "database", "storage", "printer", "camera", "ups", "cloud"]
           },
           "group": { "type": "string" },
           "host": { "type": "string", "minLength": 1 },

@@ -21,6 +21,7 @@ Dialog {
     property string targetPath: ""
     property string selectedParent: ""
     property string selectedCredId: ""
+    property string selectedDeviceType: ""
     property bool selectFilterAfterCreate: true
 
     signal folderCreated(string fullPath)
@@ -49,6 +50,7 @@ Dialog {
         const p = (defaultParent && !defaultParent.startsWith("__")) ? defaultParent : ""
         selectedParent = p
         selectedCredId = ""
+        selectedDeviceType = ""
         nameField.text = ""
         parentBox.model = buildParentModel()
         let pIdx = 0
@@ -82,7 +84,7 @@ Dialog {
             if (backend.renameGroup(targetPath, clean))
                 close()
         } else {
-            const created = backend.createGroup(selectedParent, clean, selectedCredId)
+            const created = backend.createGroup(selectedParent, clean, selectedCredId, selectedDeviceType)
             if (created !== "") {
                 if (selectFilterAfterCreate)
                     backend.setGroupFilter(created)
@@ -150,6 +152,30 @@ Dialog {
                     textRole: "label"
                     valueRole: "path"
                     onActivated: dlg.selectedParent = currentValue
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !dlg.renaming
+                spacing: 6
+
+                Label {
+                    text: qsTr("Default icon (optional)")
+                    font.pixelSize: theme.fontPx(11)
+                    color: dlg.mutedColor
+                }
+
+                DeviceTypePicker {
+                    id: grpTypeBox
+                    objectName: "groupDeviceTypeBox"
+                    Layout.fillWidth: true
+                    selectedType: dlg.selectedDeviceType
+                    emptyLabel: qsTr("None (folder icon / inherit)")
+                    emptyIcon: "folder"
+                    mutedColor: dlg.mutedColor
+                    borderColor: dlg.borderColor
+                    onTypeSelected: function(deviceType) { dlg.selectedDeviceType = deviceType }
                 }
             }
 

@@ -335,9 +335,14 @@ QVariantMap Backend::hostToUiMap(const Connection &c) const {
     const ResolvedCredential resolved = ws.resolveCredential(c);
     const ProbeInfo probe = m_probes.value(c.id);
     QVariantMap map = c.toVariantMap();
-    const QString effType = c.effectiveDeviceType();
+    bool typeInferred = false;
+    QString typeSourceKind;
+    QString typeSourceLabel;
+    const QString effType = ws.resolveDeviceType(c, &typeInferred, &typeSourceKind, &typeSourceLabel);
     map.insert(QStringLiteral("effectiveDeviceType"), effType);
-    map.insert(QStringLiteral("deviceTypeInferred"), c.deviceType.isEmpty() && !effType.isEmpty());
+    map.insert(QStringLiteral("deviceTypeInferred"), typeInferred);
+    map.insert(QStringLiteral("deviceTypeSourceKind"), typeSourceKind);
+    map.insert(QStringLiteral("deviceTypeSourceLabel"), typeSourceLabel);
     map.insert(QStringLiteral("resolvedCredential"), resolved.toVariantMap());
     map.insert(QStringLiteral("displayTarget"), c.displayTarget(resolved.username, resolved.domain));
     map.insert(QStringLiteral("copyText"), c.copyText(resolved.username, resolved.keyFile));
@@ -644,6 +649,8 @@ void Backend::rebuildView() {
                 }
             }
         }
+        const QString defDeviceType = ws.groupDefaultDeviceType(gp);
+        const QString effDeviceType = ws.effectiveGroupDeviceType(gp);
         const QVariantMap row{
             {QStringLiteral("name"), gp},
             {QStringLiteral("path"), gp},
@@ -654,6 +661,9 @@ void Backend::rebuildView() {
             {QStringLiteral("expanded"), !m_collapsedGroups.contains(gp)},
             {QStringLiteral("defaultCredentialId"), defCredId},
             {QStringLiteral("defaultCredentialName"), defCredName},
+            {QStringLiteral("defaultDeviceType"), defDeviceType},
+            {QStringLiteral("effectiveDeviceType"), effDeviceType},
+            {QStringLiteral("deviceTypeInherited"), defDeviceType.isEmpty() && !effDeviceType.isEmpty()},
         };
         m_groups.append(row);
         if (!hidden)
@@ -664,7 +674,7 @@ void Backend::rebuildView() {
     for (const Connection &c : ws.hosts) {
         if (m_protocolFilter != QStringLiteral("all") && c.protocol != m_protocolFilter)
             continue;
-        if (m_deviceTypeFilter != QStringLiteral("all") && c.effectiveDeviceType() != m_deviceTypeFilter)
+        if (m_deviceTypeFilter != QStringLiteral("all") && ws.resolveDeviceType(c) != m_deviceTypeFilter)
             continue;
         if (!hostMatchesGroupFilter(c, m_groupFilter))
             continue;
@@ -764,6 +774,7 @@ void Backend::rebuildView() {
                     {QStringLiteral("label"), groupByProto ? protoLabel(c.protocol) : (c.group.isEmpty() ? tr("Ungrouped") : c.group)},
                     {QStringLiteral("protocol"), groupByProto ? c.protocol : QString()},
                     {QStringLiteral("groupPath"), groupByFolder ? c.group : QString()},
+                    {QStringLiteral("groupDeviceType"), groupByFolder ? ws.effectiveGroupDeviceType(c.group) : QString()},
                     {QStringLiteral("count"), counts.value(key)},
                     {QStringLiteral("onlineCount"), onlineCounts.value(key)},
                     {QStringLiteral("expanded"), expanded},
@@ -1130,8 +1141,19 @@ void Backend::setGroupDefaultCredential(const QString &groupPath, const QString 
     setStatus(StatusKind::GroupCredUpdated, false, {groupPath});
 }
 
+void Backend::setGroupDefaultDeviceType(const QString &groupPath, const QString &deviceType) {
+    if (groupPath.isEmpty() || groupPath.startsWith(QStringLiteral("__")))
+        return;
+    pushUndoSnapshot();
+    currentWorkspace().setGroupDefaultDeviceType(groupPath, deviceType);
+    save();
+    rebuildView();
+    setStatus(StatusKind::GroupTypeUpdated, false, {groupPath});
+}
+
 QString Backend::createGroup(const QString &parentPath, const QString &name,
-                             const QString &defaultCredentialId) {
+                             const QString &defaultCredentialId,
+                             const QString &defaultDeviceType) {
     QString cleanName = name.trimmed();
     cleanName.replace(QLatin1Char('/'), QLatin1Char('-'));
     if (cleanName.isEmpty()) {
@@ -1151,8 +1173,13 @@ QString Backend::createGroup(const QString &parentPath, const QString &name,
         return {};
     }
 
+    const QString rawType = defaultDeviceType.trimmed().toLower();
+    const QString cleanType = (rawType == QStringLiteral("auto") || !Connection::deviceTypes().contains(rawType))
+        ? QString()
+        : rawType;
+
     pushUndoSnapshot();
-    ws.groups.append({fullPath, defaultCredentialId.trimmed()});
+    ws.groups.append(GroupConfig{fullPath, defaultCredentialId.trimmed(), cleanType});
     if (!cleanParent.isEmpty())
         m_collapsedGroups.remove(cleanParent);
     save();
@@ -2438,6 +2465,9 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::GroupCredUpdated:
         m_statusMessage = tr("Updated default credential for %1").arg(m_statusArgs.value(0));
+        break;
+    case StatusKind::GroupTypeUpdated:
+        m_statusMessage = tr("Updated default icon for %1").arg(m_statusArgs.value(0));
         break;
     case StatusKind::Undone:
         m_statusMessage = tr("Undid last change");

@@ -42,6 +42,17 @@ Dialog {
     readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
     readonly property color warnColor: theme.colors.yellow || "#e5a00d"
 
+    readonly property string effectiveGroupDeviceType: {
+        const g = dlg.selectedGroup || ""
+        if (g === "")
+            return ""
+        for (let i = 0; i < backend.groups.length; ++i) {
+            if (backend.groups[i].path === g)
+                return backend.groups[i].effectiveDeviceType || ""
+        }
+        return ""
+    }
+
     readonly property string livePreviewText: {
         const h = hostField.text.trim()
         if (h === "")
@@ -743,53 +754,20 @@ Dialog {
                     }
                 }
 
-                RowLayout {
+                DeviceTypePicker {
+                    id: deviceTypeBox
+                    objectName: "dialogDeviceTypeBox"
                     Layout.fillWidth: true
-                    spacing: 10
-
-                    IconGlyph {
-                        name: {
-                            switch (dlg.selectedDeviceType) {
-                            case "server": return "server"
-                            case "pc": return "monitor"
-                            case "network": return "network"
-                            case "hypervisor": return "cpu"
-                            case "storage": return "hard-drive"
-                            case "printer": return "printer"
-                            default: return "grid"
-                            }
-                        }
-                        size: 14
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    ComboBox {
-                        id: deviceTypeBox
-                        objectName: "dialogDeviceTypeBox"
-                        Layout.fillWidth: true
-                        Material.roundedScale: theme.radius
-                        textRole: "label"
-                        valueRole: "value"
-                        model: [
-                            { value: "", label: qsTr("Device type: Auto (safe detect)") },
-                            { value: "server", label: qsTr("Server") },
-                            { value: "pc", label: qsTr("PC / Workstation") },
-                            { value: "network", label: qsTr("Network") },
-                            { value: "hypervisor", label: qsTr("Hypervisor") },
-                            { value: "storage", label: qsTr("Storage / NAS") },
-                            { value: "printer", label: qsTr("Printer") }
-                        ]
-                        currentIndex: {
-                            const m = model
-                            for (let i = 0; i < m.length; ++i) {
-                                if (m[i].value === dlg.selectedDeviceType)
-                                    return i
-                            }
-                            return 0
-                        }
-                        onActivated: dlg.selectedDeviceType = currentValue
-                    }
+                    selectedType: dlg.selectedDeviceType
+                    emptyIcon: dlg.effectiveGroupDeviceType !== ""
+                        ? deviceTypeBox.iconFor(dlg.effectiveGroupDeviceType)
+                        : "grid"
+                    emptyLabel: dlg.effectiveGroupDeviceType !== ""
+                        ? qsTr("Auto (group: %1)").arg(deviceTypeBox.labelFor(dlg.effectiveGroupDeviceType))
+                        : qsTr("Device type: Auto")
+                    mutedColor: dlg.mutedColor
+                    borderColor: dlg.borderColor
+                    onTypeSelected: function(deviceType) { dlg.selectedDeviceType = deviceType }
                 }
             }
 

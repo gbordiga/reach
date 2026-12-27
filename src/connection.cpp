@@ -237,16 +237,22 @@ bool Credential::matchesSearch(const QString &query) const {
 // --- GroupConfig ---
 
 QJsonObject GroupConfig::toJson() const {
-    return {
+    QJsonObject obj{
         {QStringLiteral("path"), normalizeGroupPath(path)},
         {QStringLiteral("defaultCredentialId"), defaultCredentialId},
     };
+    const QString dt = defaultDeviceType.trimmed().toLower();
+    if (!dt.isEmpty() && Connection::deviceTypes().contains(dt))
+        obj.insert(QStringLiteral("defaultDeviceType"), dt);
+    return obj;
 }
 
 GroupConfig GroupConfig::fromJson(const QJsonObject &obj) {
     GroupConfig g;
     g.path = normalizeGroupPath(obj.value(QStringLiteral("path")).toString());
     g.defaultCredentialId = obj.value(QStringLiteral("defaultCredentialId")).toString().trimmed();
+    const QString dt = obj.value(QStringLiteral("defaultDeviceType")).toString().trimmed().toLower();
+    g.defaultDeviceType = Connection::deviceTypes().contains(dt) ? dt : QString();
     return g;
 }
 
@@ -265,10 +271,20 @@ QStringList Connection::deviceTypes() {
     return {
         QStringLiteral("server"),
         QStringLiteral("pc"),
+        QStringLiteral("laptop"),
         QStringLiteral("network"),
+        QStringLiteral("router"),
+        QStringLiteral("switch"),
+        QStringLiteral("firewall"),
+        QStringLiteral("ap"),
         QStringLiteral("hypervisor"),
+        QStringLiteral("container"),
+        QStringLiteral("database"),
         QStringLiteral("storage"),
         QStringLiteral("printer"),
+        QStringLiteral("camera"),
+        QStringLiteral("ups"),
+        QStringLiteral("cloud"),
     };
 }
 
@@ -538,17 +554,61 @@ QString Connection::inferredDeviceType() const {
         return QStringLiteral("hypervisor");
     }
 
-    // Network appliances (switches, routers, firewalls, AP controllers).
+    // Firewalls.
+    static const QRegularExpression firewallRe(
+        QStringLiteral("(?:^|[^a-z0-9])(firewall|pfsense|opnsense|fortigate|sophos)(?:$|[^a-z0-9])"));
+    static const QRegularExpression firewallPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])fw(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (firewallRe.match(target).hasMatch() || firewallPrefixRe.match(target).hasMatch())
+        return QStringLiteral("firewall");
+
+    // Switches.
+    static const QRegularExpression switchRe(
+        QStringLiteral("(?:^|[^a-z0-9])switch(?:$|[^a-z0-9])"));
+    static const QRegularExpression switchPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])sw(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (switchRe.match(target).hasMatch() || switchPrefixRe.match(target).hasMatch())
+        return QStringLiteral("switch");
+
+    // Routers / gateways.
+    static const QRegularExpression routerRe(
+        QStringLiteral("(?:^|[^a-z0-9])(router|mikrotik|routeros|openwrt|vyos)(?:$|[^a-z0-9])"));
+    static const QRegularExpression routerPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])(gw|rtr)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (routerRe.match(target).hasMatch() || routerPrefixRe.match(target).hasMatch())
+        return QStringLiteral("router");
+
+    // Access points (strict separator/digit so "app-01" or "api-01" never match).
+    static const QRegularExpression apRe(
+        QStringLiteral("(?:^|[^a-z0-9])(access-point|accesspoint)(?:$|[^a-z0-9])"));
+    static const QRegularExpression apPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])(?:ap|wap)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (apRe.match(target).hasMatch() || apPrefixRe.match(target).hasMatch())
+        return QStringLiteral("ap");
+
+    // Generic network vendors.
     static const QRegularExpression networkRe(
-        QStringLiteral("(?:^|[^a-z0-9])(switch|router|firewall|mikrotik|routeros|unifi|ubiquiti|pfsense|opnsense|fortigate|cisco|aruba|juniper)(?:$|[^a-z0-9])"));
-    static const QRegularExpression networkPrefixRe(
-        QStringLiteral("(?:^|[^a-z0-9])(sw|fw|gw)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
-    if (networkRe.match(target).hasMatch() || networkPrefixRe.match(target).hasMatch())
+        QStringLiteral("(?:^|[^a-z0-9])(unifi|ubiquiti|cisco|aruba|juniper)(?:$|[^a-z0-9])"));
+    if (networkRe.match(target).hasMatch())
         return QStringLiteral("network");
+
+    // Containers / orchestrators.
+    static const QRegularExpression containerRe(
+        QStringLiteral("(?:^|[^a-z0-9])(docker|portainer|kubernetes|k8s|lxc|podman|rancher)(?:$|[^a-z0-9])"));
+    if (containerRe.match(target).hasMatch())
+        return QStringLiteral("container");
+
+    // Databases.
+    static const QRegularExpression databaseRe(
+        QStringLiteral("(?:^|[^a-z0-9])(postgres|postgresql|mysql|mariadb|mongodb|redis|influxdb|mssql)(?:$|[^a-z0-9])"));
+    static const QRegularExpression databasePrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])db(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (databaseRe.match(target).hasMatch() || databasePrefixRe.match(target).hasMatch())
+        return QStringLiteral("database");
 
     // Storage / NAS.
     static const QRegularExpression storageRe(
-        QStringLiteral("(?:^|[^a-z0-9])(nas|synology|truenas|freenas|qnap)(?:$|[^a-z0-9])"));
+        QStringLiteral("(?:^|[^a-z0-9])(nas|synology|truenas|freenas|qnap|minio)(?:$|[^a-z0-9])"));
     if (storageRe.match(target).hasMatch())
         return QStringLiteral("storage");
 
@@ -558,9 +618,29 @@ QString Connection::inferredDeviceType() const {
     if ((proto == QStringLiteral("web") && p == 631) || printerRe.match(target).hasMatch())
         return QStringLiteral("printer");
 
+    // Cameras / NVR.
+    static const QRegularExpression cameraRe(
+        QStringLiteral("(?:^|[^a-z0-9])(nvr|cctv|frigate|camera|ipcam)(?:$|[^a-z0-9])"));
+    static const QRegularExpression cameraPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])cam(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (cameraRe.match(target).hasMatch() || cameraPrefixRe.match(target).hasMatch())
+        return QStringLiteral("camera");
+
+    // UPS / power units (strict word boundary avoids "cups" / "backups" / "groups").
+    static const QRegularExpression upsRe(
+        QStringLiteral("(?:^|[^a-z0-9])ups(?:$|[^a-z0-9])"));
+    if (upsRe.match(target).hasMatch())
+        return QStringLiteral("ups");
+
+    // Laptops.
+    static const QRegularExpression laptopRe(
+        QStringLiteral("(?:^|[^a-z0-9])(laptop|notebook|macbook|thinkpad|chromebook)(?:$|[^a-z0-9])"));
+    if (laptopRe.match(target).hasMatch())
+        return QStringLiteral("laptop");
+
     // Workstations / PCs (avoid generic "win-*" which is commonly Windows Server).
     static const QRegularExpression pcRe(
-        QStringLiteral("(?:^|[^a-z0-9])(laptop|desktop|workstation|imac|macbook|thinkpad)(?:$|[^a-z0-9])"));
+        QStringLiteral("(?:^|[^a-z0-9])(desktop|workstation|imac)(?:$|[^a-z0-9])"));
     static const QRegularExpression pcPrefixRe(
         QStringLiteral("(?:^|[^a-z0-9])(pc|ws)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
     if (pcRe.match(target).hasMatch() || pcPrefixRe.match(target).hasMatch())
@@ -914,7 +994,78 @@ void WorkspaceData::setGroupDefaultCredentialId(const QString &groupPath, const 
             return;
         }
     }
-    groups.append({norm, credId});
+    groups.append(GroupConfig{norm, credId, {}});
+}
+
+QString WorkspaceData::groupDefaultDeviceType(const QString &groupPath) const {
+    const QString norm = normalizeGroupPath(groupPath);
+    for (const GroupConfig &g : groups) {
+        if (g.path == norm)
+            return g.defaultDeviceType;
+    }
+    return {};
+}
+
+void WorkspaceData::setGroupDefaultDeviceType(const QString &groupPath, const QString &deviceType) {
+    const QString norm = normalizeGroupPath(groupPath);
+    if (norm.isEmpty())
+        return;
+    const QString raw = deviceType.trimmed().toLower();
+    const QString dt = (raw == QStringLiteral("auto") || !Connection::deviceTypes().contains(raw))
+        ? QString()
+        : raw;
+    for (int i = 0; i < groups.size(); ++i) {
+        if (groups[i].path == norm) {
+            groups[i].defaultDeviceType = dt;
+            return;
+        }
+    }
+    if (!dt.isEmpty())
+        groups.append(GroupConfig{norm, {}, dt});
+}
+
+QString WorkspaceData::effectiveGroupDeviceType(const QString &groupPath) const {
+    QString current = normalizeGroupPath(groupPath);
+    while (!current.isEmpty()) {
+        const QString dt = groupDefaultDeviceType(current);
+        if (!dt.isEmpty() && Connection::deviceTypes().contains(dt))
+            return dt;
+        current = parentGroupPath(current);
+    }
+    return {};
+}
+
+QString WorkspaceData::resolveDeviceType(const Connection &host, bool *inferred,
+                                         QString *sourceKind, QString *sourceLabel) const {
+    const QString explicitType = host.deviceType.trimmed().toLower();
+    if (!explicitType.isEmpty() && Connection::deviceTypes().contains(explicitType)) {
+        if (inferred) *inferred = false;
+        if (sourceKind) *sourceKind = QStringLiteral("host");
+        if (sourceLabel) sourceLabel->clear();
+        return explicitType;
+    }
+    QString current = normalizeGroupPath(host.group);
+    while (!current.isEmpty()) {
+        const QString dt = groupDefaultDeviceType(current);
+        if (!dt.isEmpty() && Connection::deviceTypes().contains(dt)) {
+            if (inferred) *inferred = false;
+            if (sourceKind) *sourceKind = QStringLiteral("group");
+            if (sourceLabel) *sourceLabel = current;
+            return dt;
+        }
+        current = parentGroupPath(current);
+    }
+    const QString autoType = host.inferredDeviceType();
+    if (!autoType.isEmpty()) {
+        if (inferred) *inferred = true;
+        if (sourceKind) *sourceKind = QStringLiteral("auto");
+        if (sourceLabel) sourceLabel->clear();
+        return autoType;
+    }
+    if (inferred) *inferred = false;
+    if (sourceKind) sourceKind->clear();
+    if (sourceLabel) sourceLabel->clear();
+    return {};
 }
 
 QStringList WorkspaceData::allGroupPaths() const {
@@ -1057,8 +1208,11 @@ void removeCredentialReferences(WorkspaceData &ws, const QString &credId) {
     if (ws.meta.defaultCredentialId == credId)
         ws.meta.defaultCredentialId.clear();
     for (int i = ws.groups.size() - 1; i >= 0; --i) {
-        if (ws.groups[i].defaultCredentialId == credId)
-            ws.groups.removeAt(i);
+        if (ws.groups[i].defaultCredentialId == credId) {
+            ws.groups[i].defaultCredentialId.clear();
+            if (ws.groups[i].defaultDeviceType.isEmpty())
+                ws.groups.removeAt(i);
+        }
     }
 }
 
@@ -1073,12 +1227,14 @@ void mergeGroups(QList<GroupConfig> &dst, const QList<GroupConfig> &src) {
                 existing.path = norm;
                 if (existing.defaultCredentialId.isEmpty() && !incoming.defaultCredentialId.isEmpty())
                     existing.defaultCredentialId = incoming.defaultCredentialId;
+                if (existing.defaultDeviceType.isEmpty() && !incoming.defaultDeviceType.isEmpty())
+                    existing.defaultDeviceType = incoming.defaultDeviceType;
                 merged = true;
                 break;
             }
         }
         if (!merged)
-            dst.append({norm, incoming.defaultCredentialId});
+            dst.append(GroupConfig{norm, incoming.defaultCredentialId, incoming.defaultDeviceType});
     }
 }
 
@@ -1851,9 +2007,9 @@ QList<WorkspaceData> demoWorkspaces() {
                        QStringLiteral("Proxmox / ESXi console identity.")};
     prod.credentials = {sshDeploy, corpAdmin, pveRoot};
     prod.groups = {
-        {QStringLiteral("Cloud / Production"), sshDeploy.id},
-        {QStringLiteral("Office / Servers"), corpAdmin.id},
-        {QStringLiteral("Lab / Hypervisors"), pveRoot.id},
+        {QStringLiteral("Cloud / Production"), sshDeploy.id, QStringLiteral("cloud")},
+        {QStringLiteral("Office / Servers"), corpAdmin.id, QStringLiteral("server")},
+        {QStringLiteral("Lab / Hypervisors"), pveRoot.id, QStringLiteral("hypervisor")},
     };
 
     auto makeHost = [](const QString &id, const QString &name, const QString &proto, const QString &group,

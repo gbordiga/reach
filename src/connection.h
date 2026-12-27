@@ -33,6 +33,7 @@ struct Credential {
 struct GroupConfig {
     QString path;
     QString defaultCredentialId;
+    QString defaultDeviceType;
 
     QJsonObject toJson() const;
     static GroupConfig fromJson(const QJsonObject &obj);
@@ -42,7 +43,7 @@ struct Connection {
     QString id;
     QString name;
     QString protocol = QStringLiteral("ssh");
-    QString deviceType; // empty = auto (safe heuristic) | server | pc | network | hypervisor | storage | printer
+    QString deviceType; // empty = auto (inherit group default, else heuristic) | Connection::deviceTypes()
     QString group;
     QString host;
     int port = 0;
@@ -162,6 +163,11 @@ struct WorkspaceData {
     int credentialUsageCount(const QString &credId) const;
     QString groupDefaultCredentialId(const QString &groupPath) const;
     void setGroupDefaultCredentialId(const QString &groupPath, const QString &credId);
+    QString groupDefaultDeviceType(const QString &groupPath) const;
+    void setGroupDefaultDeviceType(const QString &groupPath, const QString &deviceType);
+    QString effectiveGroupDeviceType(const QString &groupPath) const;
+    QString resolveDeviceType(const Connection &host, bool *inferred = nullptr,
+                              QString *sourceKind = nullptr, QString *sourceLabel = nullptr) const;
     QStringList allGroupPaths() const;
 };
 
