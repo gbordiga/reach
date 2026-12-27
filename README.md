@@ -8,7 +8,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 
 ## Features
 
-- **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`.
+- **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`, or link external shared workspace files (Git, Syncthing, Nextcloud, SMB/NFS) with read-only mode, live reload, conflict detection, and personal state (`favorites`, `lastConnected`, column widths, and local keyring presence) kept strictly in `~/.config/uplink/state.json`.
 - **Hierarchical groups:** organize hosts in nested, collapsible groups (`Cloud / Production`, `Lab / Linux`, …), toggle grouping between `Group` and `Protocol`, and assign a default credential and icon to any group.
 - **Inherited credentials in your OS keyring:** define reusable identities (`password`, `ssh-key`, `user`) once per workspace or group and inherit them down the tree (`inherit`, `linked`, `custom`, or `none`). Secrets stay strictly in the OS keyring (`secret-tool` / `org.freedesktop.secrets`), never in JSON.
 - **Four protocols in one place:**
@@ -32,7 +32,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 
 ```bash
 uplink [open] [--demo] [--workspace <name>] [--connect <id>] [<file>]
-uplink workspaces list|create|remove [--color <c>] [--json]
+uplink workspaces list|create|remove|link|unlink [--color <c>] [--read-only] [--json]
 uplink credentials list|add|remove [--workspace <name>] [--json]
 uplink list [--workspace <name> | --all-workspaces] [--favorites] [--protocol ssh|rdp|vnc|web] [--type <type>] [--group <path>] [--search <text>] [--json]
 uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type auto|<type>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--json]
