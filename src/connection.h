@@ -42,6 +42,7 @@ struct Connection {
     QString id;
     QString name;
     QString protocol = QStringLiteral("ssh");
+    QString deviceType; // empty = auto (safe heuristic) | server | pc | network | hypervisor | storage | printer
     QString group;
     QString host;
     int port = 0;
@@ -62,8 +63,10 @@ struct Connection {
     QString lastConnected;
 
     static QStringList protocols();
+    static QStringList deviceTypes();
     static QStringList credentialModes();
     static bool isValidProtocol(const QString &protocol);
+    static bool isValidDeviceType(const QString &deviceType);
     static bool isValidCredentialMode(const QString &mode);
     static int defaultPort(const QString &protocol, bool useTls = true);
     static QString newId();
@@ -75,6 +78,8 @@ struct Connection {
     static Connection fromVariantMap(const QVariantMap &map, const Connection &base);
 
     int effectivePort() const;
+    QString inferredDeviceType() const;
+    QString effectiveDeviceType() const;
     QString probeHost() const;
     QString targetUrl() const;
     QString displayTarget(const QString &effectiveUser = {}, const QString &effectiveDomain = {}) const;

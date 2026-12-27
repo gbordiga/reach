@@ -30,6 +30,7 @@ Dialog {
     property string selectedCredMode: "inherit"
     property string selectedCredId: ""
     property string selectedGroup: ""
+    property string selectedDeviceType: ""
     property bool creatingFolder: false
     property bool favoriteChecked: false
 
@@ -288,6 +289,7 @@ Dialog {
         const d = backend.connectionDefaults
         currentProtocol = d.defaultProtocol || "ssh"
         selectedGroup = (defaultGroup && !defaultGroup.startsWith("__")) ? defaultGroup : ""
+        selectedDeviceType = ""
         hostField.text = ""
         selectedCredId = backend.allCredentials.length > 0 ? backend.allCredentials[0].id : ""
         userField.text = ""
@@ -320,6 +322,7 @@ Dialog {
         const protos = ["ssh", "rdp", "vnc", "web"]
         currentProtocol = protos.indexOf(conn.protocol || "ssh") >= 0 ? conn.protocol : "ssh"
         selectedGroup = conn.group || ""
+        selectedDeviceType = conn.deviceType || ""
         hostField.text = conn.host || ""
         portField.text = String(conn.port || backend.defaultPortFor(currentProtocol, conn.useTls !== false))
 
@@ -370,6 +373,7 @@ Dialog {
         const payload = {
             name: nameField.text.trim() || host,
             protocol: currentProtocol,
+            deviceType: selectedDeviceType,
             group: selectedGroup,
             host: host,
             port: isNaN(parsedPort) ? backend.defaultPortFor(currentProtocol, useTlsCheck.checked) : parsedPort,
@@ -736,6 +740,55 @@ Dialog {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    IconGlyph {
+                        name: {
+                            switch (dlg.selectedDeviceType) {
+                            case "server": return "server"
+                            case "pc": return "monitor"
+                            case "network": return "network"
+                            case "hypervisor": return "cpu"
+                            case "storage": return "hard-drive"
+                            case "printer": return "printer"
+                            default: return "grid"
+                            }
+                        }
+                        size: 14
+                        color: dlg.mutedColor
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    ComboBox {
+                        id: deviceTypeBox
+                        objectName: "dialogDeviceTypeBox"
+                        Layout.fillWidth: true
+                        Material.roundedScale: theme.radius
+                        textRole: "label"
+                        valueRole: "value"
+                        model: [
+                            { value: "", label: qsTr("Device type: Auto (safe detect)") },
+                            { value: "server", label: qsTr("Server") },
+                            { value: "pc", label: qsTr("PC / Workstation") },
+                            { value: "network", label: qsTr("Network") },
+                            { value: "hypervisor", label: qsTr("Hypervisor") },
+                            { value: "storage", label: qsTr("Storage / NAS") },
+                            { value: "printer", label: qsTr("Printer") }
+                        ]
+                        currentIndex: {
+                            const m = model
+                            for (let i = 0; i < m.length; ++i) {
+                                if (m[i].value === dlg.selectedDeviceType)
+                                    return i
+                            }
+                            return 0
+                        }
+                        onActivated: dlg.selectedDeviceType = currentValue
                     }
                 }
             }

@@ -120,6 +120,39 @@ ApplicationWindow {
         return qsTr("Not checked")
     }
 
+    function deviceIcon(type) {
+        switch (type) {
+        case "server": return "server"
+        case "pc": return "monitor"
+        case "network": return "network"
+        case "hypervisor": return "cpu"
+        case "storage": return "hard-drive"
+        case "printer": return "printer"
+        default: return ""
+        }
+    }
+
+    function deviceTypeName(type) {
+        switch (type) {
+        case "server": return qsTr("Server")
+        case "pc": return qsTr("PC / Workstation")
+        case "network": return qsTr("Network")
+        case "hypervisor": return qsTr("Hypervisor")
+        case "storage": return qsTr("Storage / NAS")
+        case "printer": return qsTr("Printer")
+        default: return ""
+        }
+    }
+
+    function deviceTypeLabel(conn) {
+        if (!conn || !conn.effectiveDeviceType)
+            return ""
+        const base = deviceTypeName(conn.effectiveDeviceType)
+        if (base === "")
+            return ""
+        return conn.deviceTypeInferred ? qsTr("%1 (auto)").arg(base) : base
+    }
+
     function credSourceLabel(resolved) {
         if (!resolved || !resolved.sourceKind || resolved.sourceKind === "none")
             return qsTr("Prompt on connect")
@@ -1652,6 +1685,21 @@ size: 13
                                                     compact: true
                                                 }
 
+                                                // Fixed slot for device type icon (empty when unidentified, never guessing).
+                                                Item {
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    Layout.preferredWidth: win.ultraCompactCenter ? 18 : 20
+                                                    Layout.preferredHeight: 20
+                                                    IconGlyph {
+                                                        anchors.centerIn: parent
+                                                        visible: !!(modelData.effectiveDeviceType)
+                                                        name: win.deviceIcon(modelData.effectiveDeviceType || "")
+                                                        size: win.ultraCompactCenter ? 13 : 15
+                                                        color: theme.foreground
+                                                        opacity: modelData.deviceTypeInferred ? 0.58 : 0.85
+                                                    }
+                                                }
+
                                                 ColumnLayout {
                                                     id: hostRowCol
                                                     Layout.fillWidth: true
@@ -2844,6 +2892,24 @@ size: 28
                                                 Label {
                                                     Layout.fillWidth: true
                                                     text: win.probeLabel(win.selected)
+                                                    font.pixelSize: theme.fontPx(12)
+                                                    wrapMode: Text.Wrap
+                                                }
+                                            }
+
+                                            Label { visible: !!(win.selected.effectiveDeviceType); text: qsTr("Type"); font.pixelSize: theme.fontPx(11); color: win.mutedColor }
+                                            RowLayout {
+                                                visible: !!(win.selected.effectiveDeviceType)
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                IconGlyph {
+                                                    name: win.deviceIcon(win.selected.effectiveDeviceType || "")
+                                                    size: 12
+                                                    color: win.mutedColor
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: win.deviceTypeLabel(win.selected)
                                                     font.pixelSize: theme.fontPx(12)
                                                     wrapMode: Text.Wrap
                                                 }

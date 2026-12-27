@@ -59,7 +59,7 @@ QString helpText() {
         "  uplink workspaces list|create|remove [--color <c>] [--json]\n"
         "  uplink credentials list|add|remove [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink list [--workspace <name> | --all-workspaces] [--config <file>] [--favorites] [--protocol <ssh|rdp|vnc|web>] [--group <name>] [--search <text>] [--json]\n"
-        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
+        "  uplink add --name <name> --protocol <proto> --host <host> [--port <n>] [--user <user>] [--domain <d>] [--group <g>] [--credential <id>] [--type <auto|server|pc|network|hypervisor|storage|printer>] [--key <file>] [--extra-args <args>] [--notes <text>] [--favorite] [--ignore-cert] [--no-tls] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink remove <id> [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink import <file> [--format <auto|json|ssh|rtsz>] [--workspace <name>] [--config <file>] [--json]\n"
         "  uplink export <file> [--format <json|ssh>] [--workspace <name>] [--config <file>] [--json]\n"
@@ -546,6 +546,14 @@ int runCli(const QStringList &rawArgs) {
         c.useTls = !takeFlag(args, QStringLiteral("--no-tls"));
         c.name = takeOption(args, QStringLiteral("--name")).trimmed();
         c.protocol = takeOption(args, QStringLiteral("--protocol")).toLower();
+        const QString typeStr = takeOption(args, QStringLiteral("--type")).trimmed().toLower();
+        if (!typeStr.isEmpty() && typeStr != QStringLiteral("auto")) {
+            if (!Connection::deviceTypes().contains(typeStr)) {
+                writeErr(QStringLiteral("Invalid device type (expected auto, server, pc, network, hypervisor, storage, or printer)."));
+                return 1;
+            }
+            c.deviceType = typeStr;
+        }
         c.host = takeOption(args, QStringLiteral("--host")).trimmed();
         c.group = takeOption(args, QStringLiteral("--group")).trimmed();
         c.username = takeOption(args, QStringLiteral("--user")).trimmed();

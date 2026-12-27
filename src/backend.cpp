@@ -335,6 +335,9 @@ QVariantMap Backend::hostToUiMap(const Connection &c) const {
     const ResolvedCredential resolved = ws.resolveCredential(c);
     const ProbeInfo probe = m_probes.value(c.id);
     QVariantMap map = c.toVariantMap();
+    const QString effType = c.effectiveDeviceType();
+    map.insert(QStringLiteral("effectiveDeviceType"), effType);
+    map.insert(QStringLiteral("deviceTypeInferred"), c.deviceType.isEmpty() && !effType.isEmpty());
     map.insert(QStringLiteral("resolvedCredential"), resolved.toVariantMap());
     map.insert(QStringLiteral("displayTarget"), c.displayTarget(resolved.username, resolved.domain));
     map.insert(QStringLiteral("copyText"), c.copyText(resolved.username, resolved.keyFile));

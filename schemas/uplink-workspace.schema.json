@@ -67,6 +67,10 @@
             "type": "string",
             "enum": ["ssh", "rdp", "vnc", "web"]
           },
+          "deviceType": {
+            "type": "string",
+            "enum": ["", "server", "pc", "network", "hypervisor", "storage", "printer"]
+          },
           "group": { "type": "string" },
           "host": { "type": "string", "minLength": 1 },
           "port": { "type": "integer", "minimum": 1, "maximum": 65535 },

@@ -261,6 +261,22 @@ QStringList Connection::protocols() {
     };
 }
 
+QStringList Connection::deviceTypes() {
+    return {
+        QStringLiteral("server"),
+        QStringLiteral("pc"),
+        QStringLiteral("network"),
+        QStringLiteral("hypervisor"),
+        QStringLiteral("storage"),
+        QStringLiteral("printer"),
+    };
+}
+
+bool Connection::isValidDeviceType(const QString &deviceType) {
+    const QString t = deviceType.trimmed().toLower();
+    return t.isEmpty() || deviceTypes().contains(t);
+}
+
 namespace {
 QString formatWebUrl(const QString &rawHost, bool useTls, int port, const QString &defaultPath = {}) {
     const QString trimmed = rawHost.trimmed();
@@ -319,7 +335,7 @@ QString Connection::newId() {
 
 QJsonObject Connection::toJson() const {
     // Secrets are never serialized to disk; only the keyring flag is kept.
-    return {
+    QJsonObject obj{
         {QStringLiteral("id"), id.isEmpty() ? newId() : id},
         {QStringLiteral("name"), name},
         {QStringLiteral("protocol"), protocol.toLower()},
@@ -342,6 +358,10 @@ QJsonObject Connection::toJson() const {
         {QStringLiteral("notes"), notes},
         {QStringLiteral("lastConnected"), lastConnected},
     };
+    const QString dt = deviceType.trimmed().toLower();
+    if (!dt.isEmpty() && deviceTypes().contains(dt))
+        obj.insert(QStringLiteral("deviceType"), dt);
+    return obj;
 }
 
 Connection Connection::fromJson(const QJsonObject &obj) {
@@ -354,6 +374,8 @@ Connection Connection::fromJson(const QJsonObject &obj) {
     const bool wasVmware = (proto == QStringLiteral("vmware"));
     c.protocol = wasVmware ? QStringLiteral("web")
                            : (isValidProtocol(proto) ? proto : QStringLiteral("ssh"));
+    const QString dt = obj.value(QStringLiteral("deviceType")).toString().trimmed().toLower();
+    c.deviceType = deviceTypes().contains(dt) ? dt : QString();
     c.group = normalizeGroupPath(obj.value(QStringLiteral("group")).toString());
     c.host = obj.value(QStringLiteral("host")).toString().trimmed();
     c.useTls = obj.value(QStringLiteral("useTls")).toBool(true);
@@ -394,6 +416,7 @@ QVariantMap Connection::toVariantMap() const {
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), name},
         {QStringLiteral("protocol"), protocol},
+        {QStringLiteral("deviceType"), deviceType},
         {QStringLiteral("group"), normalizeGroupPath(group)},
         {QStringLiteral("host"), host},
         {QStringLiteral("port"), effectivePort()},
@@ -429,6 +452,13 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
         const QString p = map.value(QStringLiteral("protocol")).toString().toLower();
         if (isValidProtocol(p))
             c.protocol = p;
+    }
+    if (map.contains(QStringLiteral("deviceType"))) {
+        const QString dt = map.value(QStringLiteral("deviceType")).toString().trimmed().toLower();
+        if (dt.isEmpty() || dt == QStringLiteral("auto"))
+            c.deviceType.clear();
+        else if (deviceTypes().contains(dt))
+            c.deviceType = dt;
     }
     if (map.contains(QStringLiteral("group")))
         c.group = normalizeGroupPath(map.value(QStringLiteral("group")).toString());
@@ -489,6 +519,69 @@ Connection Connection::fromVariantMap(const QVariantMap &map, const Connection &
 
 int Connection::effectivePort() const {
     return (port > 0 && port <= 65535) ? port : defaultPort(protocol, useTls);
+}
+
+QString Connection::inferredDeviceType() const {
+    // High-precision heuristic: inspect only explicit identity fields (name, host, URL path, port),
+    // never free-form notes or group labels, and return empty when uncertain instead of guessing.
+    const QString proto = protocol.toLower();
+    const int p = effectivePort();
+    const QString target = QStringList{name, probeHost()}.join(QLatin1Char(' ')).toLower();
+    const QString rawHost = host.toLower();
+
+    // Hypervisors / BMC consoles.
+    static const QRegularExpression hypervisorRe(
+        QStringLiteral("(?:^|[^a-z0-9])(proxmox|pve|esxi|vcenter|vmware|xcp-ng|idrac|ilo)(?:$|[^a-z0-9])"));
+    if ((proto == QStringLiteral("web") && p == 8006)
+        || (proto == QStringLiteral("web") && rawHost.contains(QStringLiteral("/ui/")))
+        || hypervisorRe.match(target).hasMatch()) {
+        return QStringLiteral("hypervisor");
+    }
+
+    // Network appliances (switches, routers, firewalls, AP controllers).
+    static const QRegularExpression networkRe(
+        QStringLiteral("(?:^|[^a-z0-9])(switch|router|firewall|mikrotik|routeros|unifi|ubiquiti|pfsense|opnsense|fortigate|cisco|aruba|juniper)(?:$|[^a-z0-9])"));
+    static const QRegularExpression networkPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])(sw|fw|gw)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (networkRe.match(target).hasMatch() || networkPrefixRe.match(target).hasMatch())
+        return QStringLiteral("network");
+
+    // Storage / NAS.
+    static const QRegularExpression storageRe(
+        QStringLiteral("(?:^|[^a-z0-9])(nas|synology|truenas|freenas|qnap)(?:$|[^a-z0-9])"));
+    if (storageRe.match(target).hasMatch())
+        return QStringLiteral("storage");
+
+    // Printers / IPP consoles.
+    static const QRegularExpression printerRe(
+        QStringLiteral("(?:^|[^a-z0-9])(printer|cups|laserjet)(?:$|[^a-z0-9])"));
+    if ((proto == QStringLiteral("web") && p == 631) || printerRe.match(target).hasMatch())
+        return QStringLiteral("printer");
+
+    // Workstations / PCs (avoid generic "win-*" which is commonly Windows Server).
+    static const QRegularExpression pcRe(
+        QStringLiteral("(?:^|[^a-z0-9])(laptop|desktop|workstation|imac|macbook|thinkpad)(?:$|[^a-z0-9])"));
+    static const QRegularExpression pcPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])(pc|ws)(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (pcRe.match(target).hasMatch() || pcPrefixRe.match(target).hasMatch())
+        return QStringLiteral("pc");
+
+    // Explicit server tokens only — never assume bare SSH/RDP/VNC hosts are servers.
+    static const QRegularExpression serverRe(
+        QStringLiteral("(?:^|[^a-z0-9])server(?:$|[^a-z0-9])"));
+    static const QRegularExpression serverPrefixRe(
+        QStringLiteral("(?:^|[^a-z0-9])srv(?:[-_.][a-z0-9]+|[0-9]+)(?:$|[^a-z0-9])"));
+    if (serverRe.match(target).hasMatch() || serverPrefixRe.match(target).hasMatch())
+        return QStringLiteral("server");
+
+    return {};
+}
+
+QString Connection::effectiveDeviceType() const {
+    const QString dt = deviceType.trimmed().toLower();
+    if (!dt.isEmpty() && deviceTypes().contains(dt))
+        return dt;
+    return inferredDeviceType();
 }
 
 QString Connection::probeHost() const {

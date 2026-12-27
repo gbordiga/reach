@@ -2607,6 +2607,78 @@ Host app-internal
         // Backend destructor flushed unreferenced pending keyring removal.
         QVERIFY(keyring.secrets.values().count(QStringLiteral("rdp-secret")) == 0);
     }
+
+    void safeDeviceTypeInferenceAndOverride() {
+        auto make = [](const QString &name, const QString &proto, const QString &host,
+                       int port = 0, const QString &notes = {}, const QString &explicitType = {}) {
+            Connection c;
+            c.id = Connection::newId();
+            c.name = name;
+            c.protocol = proto;
+            c.host = host;
+            c.port = port;
+            c.notes = notes;
+            c.deviceType = explicitType;
+            return c;
+        };
+
+        // High-confidence positives.
+        QCOMPARE(make("pve-01", "web", "https://pve.lab.example:8006", 8006).effectiveDeviceType(), QString("hypervisor"));
+        QCOMPARE(make("Host 01", "web", "https://192.168.1.201/ui/", 443).effectiveDeviceType(), QString("hypervisor"));
+        QCOMPARE(make("sw-core-01", "ssh", "10.0.0.2").effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("fw-edge", "ssh", "10.0.0.1").effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("Core Switch", "ssh", "10.0.0.3").effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("Office", "ssh", "mikrotik.lan").effectiveDeviceType(), QString("network"));
+        QCOMPARE(make("nas-01", "web", "http://nas-01.lan", 80).effectiveDeviceType(), QString("storage"));
+        QCOMPARE(make("Backup Box", "web", "https://synology.home", 443).effectiveDeviceType(), QString("storage"));
+        QCOMPARE(make("hp-laserjet", "web", "http://10.0.0.9", 80).effectiveDeviceType(), QString("printer"));
+        QCOMPARE(make("Office CUPS", "web", "http://10.0.0.10:631", 631).effectiveDeviceType(), QString("printer"));
+        QCOMPARE(make("pc-alice", "rdp", "10.0.0.50").effectiveDeviceType(), QString("pc"));
+        QCOMPARE(make("macbook-pro", "vnc", "10.0.0.51").effectiveDeviceType(), QString("pc"));
+        QCOMPARE(make("workstation-02", "rdp", "10.0.0.52").effectiveDeviceType(), QString("pc"));
+        QCOMPARE(make("srv-web-01", "ssh", "10.0.0.60").effectiveDeviceType(), QString("server"));
+        QCOMPARE(make("App Server", "ssh", "10.0.0.61").effectiveDeviceType(), QString("server"));
+
+        // Uncertain / trap names must stay unidentified (empty string).
+        QCOMPARE(make("prod-app-01", "ssh", "10.10.20.11").effectiveDeviceType(), QString());
+        QCOMPARE(make("win-erp-01", "rdp", "erp.internal.example").effectiveDeviceType(), QString());
+        QCOMPARE(make("win-build-02", "rdp", "192.168.10.42").effectiveDeviceType(), QString());
+        QCOMPARE(make("aws-api-01", "ssh", "10.0.0.70").effectiveDeviceType(), QString());
+        QCOMPARE(make("swift-worker", "ssh", "10.0.0.71").effectiveDeviceType(), QString());
+        QCOMPARE(make("nautilus", "ssh", "10.0.0.72").effectiveDeviceType(), QString());
+        QCOMPARE(make("10.0.0.5", "ssh", "10.0.0.5").effectiveDeviceType(), QString());
+        QCOMPARE(make("Portainer", "web", "https://docker.internal.example:9443", 9443).effectiveDeviceType(), QString());
+        QCOMPARE(make("app-01", "ssh", "10.0.0.80", 22, "behind firewall").effectiveDeviceType(), QString());
+
+        // Manual override wins even against heuristic, and empty deviceType is omitted from JSON.
+        const Connection overrideConn = make("sw-lab", "ssh", "10.0.0.99", 22, {}, "pc");
+        QCOMPARE(overrideConn.effectiveDeviceType(), QString("pc"));
+        const QJsonObject overrideJson = overrideConn.toJson();
+        QCOMPARE(overrideJson.value("deviceType").toString(), QString("pc"));
+        QCOMPARE(Connection::fromJson(overrideJson).deviceType, QString("pc"));
+
+        const Connection autoConn = make("prod-app-01", "ssh", "10.10.20.11");
+        QVERIFY(!autoConn.toJson().contains("deviceType"));
+
+        // CLI supports --type on add and list, and rejects invalid values on add.
+        QTemporaryDir dir;
+        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
+            QProcess proc;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("XDG_CONFIG_HOME"), dir.path());
+            proc.setProcessEnvironment(env);
+            proc.start(bin, args);
+            proc.waitForFinished(5000);
+            return {proc.exitCode(), proc.readAllStandardOutput()};
+        };
+        auto [okCode, okOut] = run({"add", "--name", "box-01", "--protocol", "ssh", "--host", "10.0.0.2", "--type", "network", "--json"});
+        QCOMPARE(okCode, 0);
+        QCOMPARE(QJsonDocument::fromJson(okOut).object().value("deviceType").toString(), QString("network"));
+        auto [badCode, badOut] = run({"add", "--name", "box-02", "--protocol", "ssh", "--host", "10.0.0.3", "--type", "toaster", "--json"});
+        Q_UNUSED(badOut);
+        QVERIFY(badCode != 0);
+    }
 };
 
 QTEST_MAIN(UplinkTests)

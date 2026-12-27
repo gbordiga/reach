@@ -76,6 +76,16 @@ Item {
             return "<circle cx='12' cy='12' r='9'/><path d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/><line x1='12' y1='17' x2='12.01' y2='17'/>"
         case "server":
             return "<rect x='2' y='3' width='20' height='7' rx='2'/><rect x='2' y='14' width='20' height='7' rx='2'/><line x1='6' y1='6.5' x2='6.01' y2='6.5'/><line x1='6' y1='17.5' x2='6.01' y2='17.5'/>"
+        case "monitor":
+            return "<rect x='2' y='3' width='20' height='14' rx='2'/><line x1='8' y1='21' x2='16' y2='21'/><line x1='12' y1='17' x2='12' y2='21'/>"
+        case "network":
+            return "<rect x='16' y='16' width='6' height='6' rx='1'/><rect x='2' y='16' width='6' height='6' rx='1'/><rect x='9' y='2' width='6' height='6' rx='1'/><path d='M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3'/><line x1='12' y1='12' x2='12' y2='8'/>"
+        case "cpu":
+            return "<rect x='5' y='5' width='14' height='14' rx='2'/><rect x='9' y='9' width='6' height='6' rx='1'/><line x1='9' y1='2' x2='9' y2='5'/><line x1='15' y1='2' x2='15' y2='5'/><line x1='9' y1='19' x2='9' y2='22'/><line x1='15' y1='19' x2='15' y2='22'/><line x1='2' y1='9' x2='5' y2='9'/><line x1='2' y1='15' x2='5' y2='15'/><line x1='19' y1='9' x2='22' y2='9'/><line x1='19' y1='15' x2='22' y2='15'/>"
+        case "hard-drive":
+            return "<line x1='22' y1='12' x2='2' y2='12'/><path d='M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'/><line x1='6' y1='16' x2='6.01' y2='16'/><line x1='10' y1='16' x2='10.01' y2='16'/>"
+        case "printer":
+            return "<polyline points='6 9 6 2 18 2 18 9'/><path d='M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2'/><rect x='6' y='14' width='12' height='8'/>"
         case "more":
             return "<circle cx='12' cy='12' r='1.2' fill='COLOR'/><circle cx='19' cy='12' r='1.2' fill='COLOR'/><circle cx='5' cy='12' r='1.2' fill='COLOR'/>"
         case "user":
