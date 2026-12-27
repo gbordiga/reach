@@ -1626,11 +1626,12 @@ size: 13
                                             RowLayout {
                                                 anchors.fill: parent
                                                 anchors.leftMargin: win.ultraCompactCenter ? 6 : 8
-                                                anchors.rightMargin: win.ultraCompactCenter ? 6 : 10
-                                                spacing: win.ultraCompactCenter ? 6 : 7
+                                                anchors.rightMargin: win.ultraCompactCenter ? 8 : 10
+                                                spacing: win.ultraCompactCenter ? 6 : 8
                                                 z: 1
 
                                                 Item {
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     Layout.preferredWidth: win.ultraCompactCenter ? 10 : 12
                                                     Layout.preferredHeight: 28
                                                     z: 2
@@ -1661,30 +1662,6 @@ size: 13
                                                     }
                                                 }
 
-                                                // Status indicator dot.
-                                                Rectangle {
-                                                    Layout.preferredWidth: 12
-                                                    Layout.preferredHeight: 12
-                                                    radius: 6
-                                                    color: modelData.probeState === "online"
-                                                        ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.2)
-                                                        : (modelData.probeState === "offline"
-                                                           ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.18)
-                                                           : "transparent")
-                                                    Rectangle {
-                                                        anchors.centerIn: parent
-                                                        width: 6
-                                                        height: 6
-                                                        radius: 3
-                                                        color: win.probeColor(modelData.probeState)
-                                                    }
-                                                }
-
-                                                ProtocolBadge {
-                                                    protocol: modelData.protocol || "ssh"
-                                                    compact: true
-                                                }
-
                                                 // Fixed slot for device type icon (empty when unidentified, never guessing).
                                                 Item {
                                                     Layout.alignment: Qt.AlignVCenter
@@ -1702,6 +1679,7 @@ size: 13
 
                                                 ColumnLayout {
                                                     id: hostRowCol
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 24
                                                     spacing: 1
@@ -1721,13 +1699,16 @@ size: 13
                                                             text: modelData.name || ""
                                                             font.pixelSize: theme.fontPx(12)
                                                             font.weight: rowDelegate.selectedRow ? Font.Bold : Font.DemiBold
+                                                            verticalAlignment: Text.AlignVCenter
                                                             elide: Text.ElideRight
+                                                            Layout.alignment: Qt.AlignVCenter
                                                             Layout.fillWidth: true
                                                             Layout.minimumWidth: 24
                                                             Layout.maximumWidth: Math.ceil(hostNameMetrics.advanceWidth) + 4
                                                         }
 
                                                         IconGlyph {
+                                                            Layout.alignment: Qt.AlignVCenter
                                                             visible: rowDelegate.res.sourceKind === "missing"
                                                             name: "alert"
                                                             size: 11
@@ -1735,6 +1716,7 @@ size: 13
                                                         }
 
                                                         IconGlyph {
+                                                            Layout.alignment: Qt.AlignVCenter
                                                             visible: rowDelegate.res.sourceKind !== "none" && rowDelegate.res.sourceKind !== "missing"
                                                             name: rowDelegate.res.hasKeyringPassword ? "lock" : "key"
                                                             size: 10
@@ -1744,73 +1726,81 @@ size: 13
                                                         Item { Layout.fillWidth: true }
                                                     }
 
-                                                    RowLayout {
+                                                    Label {
                                                         Layout.fillWidth: true
-                                                        spacing: 8
-
-                                                        Label {
-                                                            Layout.fillWidth: true
-                                                            Layout.minimumWidth: 24
-                                                            text: modelData.displayTarget || ""
-                                                            font.family: theme.monoFont
-                                                            font.pixelSize: theme.fontPx(10)
-                                                            color: win.mutedColor
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        Label {
-                                                            visible: !win.compactCenter && (modelData.group || "") !== "" && backend.groupFilter !== modelData.group && backend.sortMode !== "group"
-                                                            text: modelData.group || ""
-                                                            font.pixelSize: theme.fontPx(10)
-                                                            color: Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.78)
-                                                            elide: Text.ElideLeft
-                                                            Layout.maximumWidth: 130
-                                                        }
+                                                        Layout.minimumWidth: 24
+                                                        text: modelData.displayTarget || ""
+                                                        font.family: theme.monoFont
+                                                        font.pixelSize: theme.fontPx(10)
+                                                        verticalAlignment: Text.AlignVCenter
+                                                        color: win.mutedColor
+                                                        elide: Text.ElideRight
                                                     }
                                                 }
 
-                                                Rectangle {
-                                                    objectName: "statusPill_" + (modelData.id || "")
-                                                    visible: modelData.probeState === "online" || modelData.probeState === "offline"
-                                                    implicitWidth: modelData.probeState === "online"
-                                                        ? (latLbl.implicitWidth + (win.ultraCompactCenter ? 6 : 8))
-                                                        : 22
-                                                    implicitHeight: theme.spacePx(18)
-                                                    radius: Math.min(4, theme.radius)
-                                                    color: modelData.probeState === "online"
-                                                        ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.14)
-                                                        : Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.14)
-                                                    border.width: modelData.probeState === "offline" ? 1 : 0
-                                                    border.color: Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.32)
+                                                Label {
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    Layout.maximumWidth: 130
+                                                    visible: !win.compactCenter && (modelData.group || "") !== "" && backend.groupFilter !== modelData.group && backend.sortMode !== "group"
+                                                    text: modelData.group || ""
+                                                    font.pixelSize: theme.fontPx(10)
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    horizontalAlignment: Text.AlignRight
+                                                    color: Qt.rgba(win.mutedColor.r, win.mutedColor.g, win.mutedColor.b, 0.78)
+                                                    elide: Text.ElideLeft
+                                                }
 
-                                                    Label {
-                                                        id: latLbl
+                                                // Status indicator slot: empty when unchecked; dot for online/checking, wifi-off for offline.
+                                                Item {
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    Layout.preferredWidth: 16
+                                                    Layout.preferredHeight: 16
+
+                                                    Rectangle {
+                                                        objectName: "statusPill_" + (modelData.id || "")
+                                                        anchors.fill: parent
                                                         visible: modelData.probeState === "online"
-                                                        anchors.centerIn: parent
-                                                        font.family: theme.monoFont
-                                                        font.pixelSize: theme.fontPx(10)
-                                                        font.bold: true
-                                                        color: win.okColor
-                                                        text: {
-                                                            const _lang = translator.language
-                                                            return qsTr("%1 ms").arg((modelData.latencyMs || 0).toLocaleString(Qt.locale(), 'f', 0))
+                                                            || modelData.probeState === "offline"
+                                                            || modelData.probeState === "checking"
+                                                        radius: 8
+                                                        color: modelData.probeState === "online"
+                                                            ? Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.2)
+                                                            : (modelData.probeState === "offline"
+                                                               ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.16)
+                                                               : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16))
+
+                                                        Rectangle {
+                                                            visible: modelData.probeState === "online" || modelData.probeState === "checking"
+                                                            anchors.centerIn: parent
+                                                            width: 6
+                                                            height: 6
+                                                            radius: 3
+                                                            color: win.probeColor(modelData.probeState)
                                                         }
-                                                    }
 
-                                                    IconGlyph {
-                                                        visible: modelData.probeState === "offline"
-                                                        anchors.centerIn: parent
-                                                        name: "wifi-off"
-                                                        size: 11
-                                                        color: win.dangerColor
-                                                    }
+                                                        IconGlyph {
+                                                            visible: modelData.probeState === "offline"
+                                                            anchors.centerIn: parent
+                                                            name: "wifi-off"
+                                                            size: 10
+                                                            color: win.dangerColor
+                                                        }
 
-                                                    HoverHandler { id: offlineTagHover }
-                                                    ToolTip.visible: modelData.probeState === "offline" && offlineTagHover.hovered
-                                                    ToolTip.text: qsTr("Unreachable")
+                                                        HoverHandler { id: statusDotHover }
+                                                        ToolTip.visible: statusDotHover.hovered
+                                                        ToolTip.text: win.probeLabel(modelData)
+                                                    }
+                                                }
+
+                                                ProtocolBadge {
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    Layout.preferredWidth: theme.spacePx(44)
+                                                    protocol: modelData.protocol || "ssh"
+                                                    compact: true
                                                 }
 
                                                 Item {
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     Layout.preferredWidth: 20
                                                     Layout.preferredHeight: 20
                                                     Accessible.role: Accessible.Button

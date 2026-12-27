@@ -32,7 +32,7 @@ Rectangle {
         }
     }
 
-    implicitWidth: Math.max(theme.spacePx(compact ? 40 : 48), lbl.implicitWidth + theme.spacePx(compact ? 12 : 16))
+    implicitWidth: Math.max(theme.spacePx(compact ? 44 : 52), lbl.implicitWidth + theme.spacePx(compact ? 12 : 16))
     implicitHeight: Math.max(theme.spacePx(compact ? 20 : 22), lbl.implicitHeight + 6)
     radius: Math.min(4, theme.radius)
     color: Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.14 : 0.22)
