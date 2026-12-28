@@ -438,6 +438,12 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 5
 
+                                TextMetrics {
+                                    id: hostNameMetrics
+                                    font: hostNameLabel.font
+                                    text: hostNameLabel.text
+                                }
+
                                 Label {
                                     id: hostNameLabel
                                     text: rowDelegate.modelData.name || ""
@@ -446,7 +452,9 @@ Item {
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
                                     Layout.alignment: Qt.AlignVCenter
-                                    Layout.maximumWidth: Math.max(24, hostRowCol.width - ((missingCredIcon.visible ? 16 : 0) + (credBadgeIcon.visible ? 15 : 0)))
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.maximumWidth: Math.ceil(hostNameMetrics.advanceWidth) + 4
                                 }
 
                                 IconGlyph {
