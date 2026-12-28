@@ -369,17 +369,6 @@ Popup {
         }
 
         PopupActionRow {
-            iconName: "download"
-            iconColor: presentation.mutedColor
-            labelText: qsTr("Import…")
-            shortcutHint: "I"
-            onTriggered: {
-                workspacePopup.close()
-                workspacePopup.importRequested()
-            }
-        }
-
-        PopupActionRow {
             iconName: "upload"
             iconColor: presentation.mutedColor
             labelText: qsTr("Export…")
@@ -422,13 +411,24 @@ Popup {
         }
 
         PopupActionRow {
-            Layout.bottomMargin: 6
             iconName: "folder"
             iconColor: presentation.mutedColor
             labelText: qsTr("Open workspace…")
             onTriggered: {
                 workspacePopup.close()
                 backend.openLinkWorkspacePicker()
+            }
+        }
+
+        PopupActionRow {
+            Layout.bottomMargin: 6
+            iconName: "download"
+            iconColor: presentation.mutedColor
+            labelText: qsTr("Import…")
+            shortcutHint: "I"
+            onTriggered: {
+                workspacePopup.close()
+                workspacePopup.importRequested()
             }
         }
     }
