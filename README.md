@@ -72,12 +72,18 @@ Run `uplink --demo` to explore sample workspaces, groups, and credentials withou
 
 Uplink ships a matching Omarchy bar widget (`io.github.gbordiga.uplink-panel`) under `share/omarchy-plugin/io.github.gbordiga.uplink-panel/` and installs it to `/usr/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel` (or `~/.local/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel`).
 
-Link and enable it on the bar:
+The widget is opt-in so installs and package upgrades never touch your personal `~/.config/omarchy/` layout.
+
+### Enable from Uplink Settings (recommended)
+
+Open **Settings → General → Omarchy bar widget** and toggle **Show favorites in the Omarchy bar**. Uplink automatically links the plugin bundle, enables it in Omarchy, shows live status, and lets you choose the bar position (**Left**, **Center**, or **Right**).
+
+### Manual CLI setup
 
 ```bash
-ln -sfn /usr/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel ~/.config/omarchy/plugins/io.github.gbordiga.uplink-panel
-omarchy plugin enable io.github.gbordiga.uplink-panel
-omarchy bar put io.github.gbordiga.uplink-panel --section right
+# Use ~/.local/share/... for local installs or /usr/share/... for system packages
+ln -sfn ~/.local/share/uplink/omarchy-plugin/io.github.gbordiga.uplink-panel ~/.config/omarchy/plugins/io.github.gbordiga.uplink-panel
+omarchy plugin enable io.github.gbordiga.uplink-panel --section right
 ```
 
 It reads favorites across all workspaces via `uplink list --all-workspaces --favorites --json` and launches them through `uplink open --workspace <slug> --connect <id>` (reusing Uplink's credential inheritance, OS keyring integration, and built-in RDP/VNC viewers).

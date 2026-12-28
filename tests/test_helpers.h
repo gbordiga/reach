@@ -32,6 +32,7 @@
 #include <utility>
 #include "filepicker.h"
 #include "keyring.h"
+#include "omarchy_plugin.h"
 #include "rdpviewer.h"
 #include "theme.h"
 #include "translator.h"

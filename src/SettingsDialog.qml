@@ -35,6 +35,8 @@ Dialog {
     readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.07)
     readonly property color fieldBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.03 : 0.055)
     readonly property color warnColor: theme.colors.yellow || "#e5a00d"
+    readonly property color okColor: theme.colors.green || "#2ea043"
+    readonly property color errColor: theme.colors.red || "#e5534b"
 
     readonly property var credModeModel: [
         { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
@@ -218,6 +220,7 @@ Dialog {
         id: sw
         property bool checked: false
         property bool warnWhenChecked: false
+        property bool interactive: true
         property string accessibleLabel: ""
         signal toggled()
 
@@ -225,13 +228,14 @@ Dialog {
 
         implicitWidth: 40
         implicitHeight: 22
-        activeFocusOnTab: true
+        opacity: interactive ? 1.0 : 0.45
+        activeFocusOnTab: interactive
         Accessible.role: Accessible.CheckBox
         Accessible.name: accessibleLabel
         Accessible.checked: checked
 
-        Keys.onSpacePressed: function(ev) { ev.accepted = true; toggled() }
-        Keys.onReturnPressed: function(ev) { ev.accepted = true; toggled() }
+        Keys.onSpacePressed: function(ev) { if (!interactive) return; ev.accepted = true; toggled() }
+        Keys.onReturnPressed: function(ev) { if (!interactive) return; ev.accepted = true; toggled() }
 
         Rectangle {
             anchors.fill: parent
@@ -264,8 +268,9 @@ Dialog {
 
         MouseArea {
             anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
+            enabled: sw.interactive
+            hoverEnabled: sw.interactive
+            cursorShape: sw.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: {
                 sw.forceActiveFocus()
                 sw.toggled()
@@ -381,6 +386,8 @@ Dialog {
 
     function openSettings() {
         syncFromDefaults()
+        if (typeof omarchyPlugin !== "undefined" && omarchyPlugin)
+            omarchyPlugin.refresh()
         open()
     }
 
@@ -708,6 +715,288 @@ Dialog {
                             suffix: "ms"
                             accessibleLabel: qsTr("Probe timeout")
                             onAccepted: dlg.submit()
+                        }
+                    }
+
+                    // Desktop integration card: Omarchy bar widget.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 18
+                        Layout.bottomMargin: 8
+                        spacing: 8
+
+                        IconGlyph {
+                            name: "layers"
+                            size: 13
+                            color: theme.accent
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Label {
+                            text: qsTr("Omarchy bar widget")
+                            font.pixelSize: theme.fontPx(12)
+                            font.bold: true
+                            color: theme.foreground
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Live status pill.
+                        Rectangle {
+                            id: pluginStatusPill
+                            objectName: "pluginStatusPill"
+                            readonly property bool busyState: omarchyPlugin.busy
+                            readonly property bool enabledState: omarchyPlugin.enabled
+                            readonly property bool missingBundle: omarchyPlugin.hasOmarchy && !omarchyPlugin.bundleFound
+                            readonly property color tint: busyState
+                                ? theme.accent
+                                : (enabledState
+                                    ? dlg.okColor
+                                    : (missingBundle ? dlg.warnColor : dlg.mutedColor))
+                            implicitWidth: pluginStatusRow.implicitWidth + 14
+                            implicitHeight: 20
+                            radius: Math.min(10, theme.radius > 0 ? 10 : 0)
+                            color: Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.12 : 0.16)
+                            border.width: 1
+                            border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.35)
+
+                            RowLayout {
+                                id: pluginStatusRow
+                                anchors.centerIn: parent
+                                spacing: 5
+
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: 3
+                                    color: pluginStatusPill.tint
+
+                                    SequentialAnimation on opacity {
+                                        running: omarchyPlugin.busy
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 1.0; to: 0.25; duration: 480; easing.type: Easing.InOutSine }
+                                        NumberAnimation { from: 0.25; to: 1.0; duration: 480; easing.type: Easing.InOutSine }
+                                    }
+                                }
+
+                                Label {
+                                    text: omarchyPlugin.busy
+                                        ? qsTr("Updating…")
+                                        : (omarchyPlugin.enabled
+                                            ? qsTr("Active")
+                                            : (!omarchyPlugin.hasOmarchy
+                                                ? qsTr("Unavailable")
+                                                : (!omarchyPlugin.bundleFound
+                                                    ? qsTr("Bundle missing")
+                                                    : qsTr("Disabled"))))
+                                    font.family: theme.monoFont
+                                    font.pixelSize: theme.fontPx(10)
+                                    font.weight: Font.Medium
+                                    color: pluginStatusPill.tint
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: pluginCard
+                        objectName: "omarchyPluginCard"
+                        Layout.fillWidth: true
+                        implicitHeight: pluginCardCol.implicitHeight + 22
+                        radius: Math.min(8, theme.radius)
+                        color: dlg.subtleBg
+                        border.width: 1
+                        border.color: omarchyPlugin.error !== ""
+                            ? Qt.rgba(dlg.errColor.r, dlg.errColor.g, dlg.errColor.b, 0.45)
+                            : dlg.borderColor
+
+                        ColumnLayout {
+                            id: pluginCardCol
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            anchors.topMargin: 11
+                            anchors.bottomMargin: 11
+                            spacing: 0
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Show favorites in the Omarchy bar")
+                                        font.pixelSize: theme.fontPx(12)
+                                        font.weight: Font.Medium
+                                        color: omarchyPlugin.available ? theme.foreground : dlg.mutedColor
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: !omarchyPlugin.hasOmarchy
+                                            ? qsTr("Omarchy CLI was not detected on this system")
+                                            : (!omarchyPlugin.bundleFound
+                                                ? qsTr("Plugin files were not found in the install directory")
+                                                : (omarchyPlugin.enabled
+                                                    ? qsTr("Favorite hosts from all workspaces are one click away")
+                                                    : qsTr("Adds a quick-launch widget for favorite hosts to your bar")))
+                                        font.pixelSize: theme.fontPx(11)
+                                        color: dlg.mutedColor
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                ToggleSwitch {
+                                    id: pluginToggle
+                                    objectName: "omarchyPluginToggle"
+                                    checked: omarchyPlugin.enabled
+                                    interactive: omarchyPlugin.available && !omarchyPlugin.busy
+                                    accessibleLabel: qsTr("Show favorites in the Omarchy bar")
+                                    onToggled: omarchyPlugin.setEnabled(!omarchyPlugin.enabled, omarchyPlugin.placementSection)
+                                }
+                            }
+
+                            // Placement selector shown when the widget is enabled.
+                            ColumnLayout {
+                                visible: omarchyPlugin.available && omarchyPlugin.enabled
+                                Layout.fillWidth: true
+                                spacing: 0
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 11
+                                    Layout.bottomMargin: 11
+                                    implicitHeight: 1
+                                    color: dlg.dividerColor
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Bar position")
+                                            font.pixelSize: theme.fontPx(12)
+                                            font.weight: Font.Medium
+                                            color: theme.foreground
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Moves the widget on your Omarchy bar")
+                                            font.pixelSize: theme.fontPx(11)
+                                            color: dlg.mutedColor
+                                        }
+                                    }
+
+                                    Row {
+                                        spacing: 4
+                                        Repeater {
+                                            model: [
+                                                { text: qsTr("Left"), value: "left" },
+                                                { text: qsTr("Center"), value: "center" },
+                                                { text: qsTr("Right"), value: "right" }
+                                            ]
+                                            delegate: Rectangle {
+                                                id: posPill
+                                                required property var modelData
+                                                readonly property bool active: omarchyPlugin.placementSection === modelData.value
+                                                implicitWidth: posLbl.implicitWidth + 16
+                                                implicitHeight: 26
+                                                radius: Math.min(5, theme.radius)
+                                                opacity: omarchyPlugin.busy ? 0.55 : 1.0
+                                                color: active
+                                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.16 : 0.22)
+                                                    : (posMouse.containsMouse ? dlg.fieldBg : "transparent")
+                                                border.width: 1
+                                                border.color: active
+                                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.65)
+                                                    : dlg.borderColor
+
+                                                Label {
+                                                    id: posLbl
+                                                    anchors.centerIn: parent
+                                                    text: posPill.modelData.text
+                                                    font.pixelSize: theme.fontPx(11)
+                                                    font.weight: posPill.active ? Font.DemiBold : Font.Normal
+                                                    color: posPill.active ? theme.accent : dlg.mutedColor
+                                                }
+
+                                                MouseArea {
+                                                    id: posMouse
+                                                    anchors.fill: parent
+                                                    enabled: !omarchyPlugin.busy
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: omarchyPlugin.moveToSection(posPill.modelData.value)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Inline error feedback.
+                            ColumnLayout {
+                                visible: omarchyPlugin.error !== ""
+                                Layout.fillWidth: true
+                                spacing: 0
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 11
+                                    Layout.bottomMargin: 9
+                                    implicitHeight: 1
+                                    color: Qt.rgba(dlg.errColor.r, dlg.errColor.g, dlg.errColor.b, 0.25)
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    IconGlyph {
+                                        name: "alert"
+                                        size: 13
+                                        color: dlg.errColor
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: omarchyPlugin.error
+                                        font.pixelSize: theme.fontPx(11)
+                                        color: dlg.errColor
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Button {
+                                        flat: true
+                                        implicitHeight: 24
+                                        topInset: 0
+                                        bottomInset: 0
+                                        leftPadding: 8
+                                        rightPadding: 8
+                                        Material.roundedScale: theme.radius
+                                        onClicked: omarchyPlugin.clearError()
+                                        contentItem: Label {
+                                            text: qsTr("Dismiss")
+                                            font.pixelSize: theme.fontPx(10)
+                                            color: dlg.mutedColor
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

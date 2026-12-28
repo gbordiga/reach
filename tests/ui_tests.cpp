@@ -213,6 +213,7 @@ private slots:
         Backend backend({}, nullptr);
         Theme theme;
         Translator translator;
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), config.directory.filePath("plugins"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -222,6 +223,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -451,6 +453,7 @@ private slots:
             return true;
         });
 
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -460,6 +463,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -935,6 +939,73 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void omarchyPluginManagerLinksEnablesMovesAndDisables() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString bundleDir = dir.filePath("bundle/io.github.gbordiga.uplink-panel");
+        const QString pluginsDir = dir.filePath("config/omarchy/plugins");
+        const QString stateFile = dir.filePath("enabled.state");
+        const QString logFile = dir.filePath("calls.log");
+        QVERIFY(QDir().mkpath(bundleDir));
+        QVERIFY(write(bundleDir + "/manifest.json", "{\"id\":\"io.github.gbordiga.uplink-panel\"}\n"));
+
+        const QString fakeOmarchy = dir.filePath("omarchy");
+        const QString script = QStringLiteral(
+            "#!/bin/sh\n"
+            "echo \"$*\" >> \"%1\"\n"
+            "if [ \"$1\" = \"plugin\" ] && [ \"$2\" = \"list\" ]; then\n"
+            "  if [ -f \"%2\" ]; then\n"
+            "    printf '[{\"id\":\"io.github.gbordiga.uplink-panel\",\"enabled\":true}]\\n'\n"
+            "  else\n"
+            "    printf '[]\\n'\n"
+            "  fi\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = \"plugin\" ] && [ \"$2\" = \"enable\" ]; then\n"
+            "  echo \"on\" > \"%2\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = \"plugin\" ] && [ \"$2\" = \"disable\" ]; then\n"
+            "  rm -f \"%2\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = \"bar\" ] && [ \"$2\" = \"move\" ]; then\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 1\n").arg(logFile, stateFile);
+        QVERIFY(write(fakeOmarchy, script.toUtf8()));
+        QVERIFY(QFile::setPermissions(fakeOmarchy, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
+        OmarchyPluginManager mgr(fakeOmarchy, bundleDir, pluginsDir);
+        QVERIFY(mgr.hasOmarchy());
+        QVERIFY(mgr.bundleFound());
+        QVERIFY(mgr.available());
+        QVERIFY(!mgr.linked());
+        QVERIFY(!mgr.enabled());
+
+        mgr.refresh();
+        QTRY_VERIFY(!mgr.busy());
+        QVERIFY(!mgr.enabled());
+
+        mgr.setEnabled(true, "right");
+        QTRY_VERIFY(!mgr.busy() && mgr.enabled());
+        QVERIFY(mgr.linked());
+        QCOMPARE(mgr.placementSection(), QString("right"));
+        QVERIFY(QFileInfo(mgr.targetPath()).isSymLink());
+        QCOMPARE(QDir::cleanPath(QFileInfo(mgr.targetPath()).symLinkTarget()),
+                 QDir::cleanPath(QDir(bundleDir).canonicalPath()));
+
+        mgr.moveToSection("left");
+        QTRY_VERIFY(!mgr.busy());
+        QCOMPARE(mgr.placementSection(), QString("left"));
+
+        mgr.setEnabled(false);
+        QTRY_VERIFY(!mgr.busy() && !mgr.enabled());
+        QVERIFY(!mgr.linked());
+        QVERIFY(!QFileInfo(mgr.targetPath()).exists() && !QFileInfo(mgr.targetPath()).isSymLink());
+        QVERIFY(mgr.error().isEmpty());
     }
 
 };

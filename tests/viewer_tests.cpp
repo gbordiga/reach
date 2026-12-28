@@ -165,6 +165,7 @@ private slots:
                 lastSession = s;
             });
 
+            OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
             QQmlApplicationEngine mainEngine;
             QStringList mainWarnings;
             QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
@@ -174,6 +175,7 @@ private slots:
             mainEngine.rootContext()->setContextProperty("translator", &translator);
             mainEngine.rootContext()->setContextProperty("theme", &theme);
             mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
+            mainEngine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
             mainEngine.load(QUrl("qrc:/Main.qml"));
             QVERIFY(!mainEngine.rootObjects().isEmpty());
 
@@ -534,6 +536,7 @@ private slots:
                 lastSession = s;
             });
 
+            OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
             QQmlApplicationEngine mainEngine;
             QStringList mainWarnings;
             QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
@@ -543,6 +546,7 @@ private slots:
             mainEngine.rootContext()->setContextProperty("translator", &translator);
             mainEngine.rootContext()->setContextProperty("theme", &theme);
             mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
+            mainEngine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
             mainEngine.load(QUrl("qrc:/Main.qml"));
             QVERIFY(!mainEngine.rootObjects().isEmpty());
 
