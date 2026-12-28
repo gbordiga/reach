@@ -186,6 +186,16 @@ void OmarchyPluginManager::refresh() {
     startProcess(Op::Refresh, {QStringLiteral("plugin"), QStringLiteral("list"), QStringLiteral("--json")});
 }
 
+QString OmarchyPluginManager::findShellExecutable() const {
+    if (!m_omarchyExecutable.isEmpty()) {
+        const QString sibling = QDir(QFileInfo(m_omarchyExecutable).absolutePath())
+            .filePath(QStringLiteral("omarchy-shell"));
+        if (QFileInfo(sibling).isExecutable())
+            return sibling;
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("omarchy-shell"));
+}
+
 void OmarchyPluginManager::setEnabled(bool enable, const QString &section) {
     if (m_busy)
         return;
@@ -211,13 +221,21 @@ void OmarchyPluginManager::setEnabled(bool enable, const QString &section) {
         }
         updateLocalState();
         m_refreshAfterOp = true;
-        startProcess(Op::Enable, {
-            QStringLiteral("plugin"),
-            QStringLiteral("enable"),
-            pluginId(),
-            QStringLiteral("--section"),
-            targetSection
-        });
+        const QString shellExe = findShellExecutable();
+        if (!shellExe.isEmpty()) {
+            startProcess(Op::RescanThenEnable, {
+                QStringLiteral("shell"),
+                QStringLiteral("rescanPlugins")
+            }, shellExe);
+        } else {
+            startProcess(Op::Enable, {
+                QStringLiteral("plugin"),
+                QStringLiteral("enable"),
+                pluginId(),
+                QStringLiteral("--section"),
+                targetSection
+            });
+        }
     } else {
         m_refreshAfterOp = true;
         startProcess(Op::Disable, {
@@ -248,7 +266,7 @@ void OmarchyPluginManager::moveToSection(const QString &section) {
     });
 }
 
-void OmarchyPluginManager::startProcess(Op op, const QStringList &args) {
+void OmarchyPluginManager::startProcess(Op op, const QStringList &args, const QString &program) {
     if (!m_process) {
         m_process = new QProcess(this);
         connect(m_process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
@@ -257,6 +275,17 @@ void OmarchyPluginManager::startProcess(Op op, const QStringList &args) {
             if (err == QProcess::FailedToStart) {
                 const Op failedOp = m_currentOp;
                 m_currentOp = Op::None;
+                if (failedOp == Op::RescanThenEnable) {
+                    const QString targetSection = m_pendingSection.isEmpty() ? m_placementSection : m_pendingSection;
+                    startProcess(Op::Enable, {
+                        QStringLiteral("plugin"),
+                        QStringLiteral("enable"),
+                        pluginId(),
+                        QStringLiteral("--section"),
+                        targetSection
+                    });
+                    return;
+                }
                 m_refreshAfterOp = false;
                 setBusy(false);
                 if (failedOp != Op::Refresh)
@@ -267,7 +296,7 @@ void OmarchyPluginManager::startProcess(Op op, const QStringList &args) {
 
     m_currentOp = op;
     setBusy(true);
-    m_process->start(m_omarchyExecutable, args);
+    m_process->start(program.isEmpty() ? m_omarchyExecutable : program, args);
 }
 
 void OmarchyPluginManager::handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
@@ -276,6 +305,20 @@ void OmarchyPluginManager::handleProcessFinished(int exitCode, QProcess::ExitSta
     const QByteArray stdOut = m_process->readAllStandardOutput();
     const QString stdErr = QString::fromUtf8(m_process->readAllStandardError()).trimmed();
     m_currentOp = Op::None;
+
+    if (completedOp == Op::RescanThenEnable) {
+        // Proceed to enable regardless of rescan exit status (e.g. already known).
+        const QString targetSection = m_pendingSection.isEmpty() ? m_placementSection : m_pendingSection;
+        startProcess(Op::Enable, {
+            QStringLiteral("plugin"),
+            QStringLiteral("enable"),
+            pluginId(),
+            QStringLiteral("--section"),
+            targetSection
+        });
+        return;
+    }
+
     setBusy(false);
 
     if (completedOp == Op::Refresh) {

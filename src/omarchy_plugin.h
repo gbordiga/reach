@@ -53,12 +53,14 @@ private:
     enum class Op {
         None,
         Refresh,
+        RescanThenEnable,
         Enable,
         Disable,
         Move
     };
 
-    void startProcess(Op op, const QStringList &args);
+    void startProcess(Op op, const QStringList &args, const QString &program = {});
+    QString findShellExecutable() const;
     void handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void parsePluginList(const QByteArray &output);
     void updateLocalState();
