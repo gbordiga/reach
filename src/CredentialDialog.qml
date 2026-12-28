@@ -8,6 +8,7 @@ Dialog {
     objectName: "credentialDialog"
     anchors.centerIn: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     padding: 0
     topPadding: 0
     bottomPadding: 0
@@ -21,19 +22,23 @@ Dialog {
         radius: theme.radius
     }
 
+    property int activeTab: 0
     property bool editing: false
     property string editId: ""
     property bool hadKeyringPassword: false
     property bool clearSecretChecked: false
     property bool showPassword: false
     property string currentKind: "password"
+    property string saveError: ""
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
     readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.18 : 0.22)
-    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.65 : 0.62)
-    readonly property color cardBg: theme.colors.lighter_background || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.035 : 0.045)
-    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.06)
+    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.65 : 0.60)
+    readonly property color sidebarBg: theme.colors.lighter_background || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.03 : 0.04)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.05 : 0.07)
+    readonly property color fieldBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.03 : 0.055)
+    readonly property color warnColor: theme.colors.yellow || "#e5a00d"
 
     readonly property string headerIcon: {
         switch (currentKind) {
@@ -57,67 +62,326 @@ Dialog {
         return qsTr("Password")
     }
 
-    component CredCard: Rectangle {
-        id: card
-        property string sectionIcon: ""
-        property string sectionTitle: ""
-        default property alias bodyData: cardCol.data
-        property alias headerRight: headerRightSlot.data
+    readonly property var tabMeta: [
+        { title: qsTr("Identity"), subtitle: qsTr("Credential type, name, login account, and secret"), icon: "user" },
+        { title: qsTr("Notes"), subtitle: qsTr("Optional documentation for this credential"), icon: "file" }
+    ]
+
+    Shortcut { sequence: "Ctrl+1"; enabled: dlg.opened; onActivated: dlg.activeTab = 0 }
+    Shortcut { sequence: "Ctrl+2"; enabled: dlg.opened; onActivated: dlg.activeTab = 1 }
+    Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened; onActivated: dlg.submit() }
+
+    component CategoryButton: Rectangle {
+        id: cat
+        property int tabIndex: 0
+        property string labelText: ""
+        property string iconName: ""
+        property int shortcutNum: 0
+        readonly property bool active: dlg.activeTab === tabIndex
 
         Layout.fillWidth: true
-        implicitHeight: outerCol.implicitHeight + 24
-        radius: Math.min(8, theme.radius)
-        color: dlg.cardBg
-        border.width: 1
-        border.color: dlg.borderColor
+        implicitHeight: 36
+        radius: Math.min(6, theme.radius)
+        color: active
+            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.14 : 0.20)
+            : (catMouse.containsMouse ? dlg.subtleBg : "transparent")
+        border.width: cat.activeFocus ? 1 : 0
+        border.color: theme.accent
 
-        ColumnLayout {
-            id: outerCol
+        activeFocusOnTab: true
+        Accessible.role: Accessible.PageTab
+        Accessible.name: labelText
+
+        Keys.onSpacePressed: function(ev) { ev.accepted = true; dlg.activeTab = cat.tabIndex }
+        Keys.onReturnPressed: function(ev) { ev.accepted = true; dlg.activeTab = cat.tabIndex }
+
+        Rectangle {
+            visible: cat.active
+            width: 3
+            height: 16
+            radius: Math.min(2, theme.radius)
+            color: theme.accent
             anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 12
+            anchors.leftMargin: 3
+            anchors.verticalCenter: parent.verticalCenter
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 10
             spacing: 10
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
+            IconGlyph {
+                visible: cat.iconName !== ""
+                name: cat.iconName
+                size: 14
+                color: cat.active ? theme.accent : dlg.mutedColor
+                Layout.alignment: Qt.AlignVCenter
+            }
 
-                IconGlyph {
-                    visible: card.sectionIcon !== ""
-                    name: card.sectionIcon
-                    size: 13
-                    color: theme.accent
-                    Layout.alignment: Qt.AlignVCenter
+            Label {
+                Layout.fillWidth: true
+                text: cat.labelText
+                font.pixelSize: theme.fontPx(12)
+                font.bold: cat.active
+                color: cat.active ? theme.foreground : dlg.mutedColor
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            Label {
+                visible: cat.shortcutNum > 0 && (catMouse.containsMouse || cat.active)
+                text: "^" + cat.shortcutNum
+                font.family: theme.monoFont
+                font.pixelSize: theme.fontPx(10)
+                color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, cat.active ? 0.55 : 0.35)
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+
+        MouseArea {
+            id: catMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: dlg.activeTab = cat.tabIndex
+        }
+    }
+
+    component SettingRow: ColumnLayout {
+        id: row
+        property string title: ""
+        property string description: ""
+        property bool showDivider: true
+        default property alias controlData: controlSlot.data
+
+        Layout.fillWidth: true
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 10
+            Layout.bottomMargin: 10
+            spacing: 16
+
+            ColumnLayout {
+                Layout.fillWidth: false
+                Layout.preferredWidth: 136
+                Layout.minimumWidth: 136
+                Layout.maximumWidth: 136
+                spacing: 2
+                Layout.alignment: Qt.AlignVCenter
+
+                Label {
+                    Layout.fillWidth: true
+                    text: row.title
+                    font.pixelSize: theme.fontPx(12)
+                    font.weight: Font.Medium
+                    color: theme.foreground
+                    wrapMode: Text.WordWrap
                 }
 
                 Label {
-                    text: card.sectionTitle
-                    font.pixelSize: theme.fontPx(10)
-                    font.bold: true
-                    font.letterSpacing: 1.0
+                    Layout.fillWidth: true
+                    visible: row.description !== ""
+                    text: row.description
+                    font.pixelSize: theme.fontPx(11)
                     color: dlg.mutedColor
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { Layout.fillWidth: true }
-
-                RowLayout {
-                    id: headerRightSlot
-                    spacing: 4
-                    Layout.alignment: Qt.AlignVCenter
+                    wrapMode: Text.WordWrap
                 }
             }
 
-            ColumnLayout {
-                id: cardCol
+            RowLayout {
+                id: controlSlot
                 Layout.fillWidth: true
-                spacing: 10
+                Layout.minimumWidth: 180
+                spacing: 6
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+
+        Rectangle {
+            visible: row.showDivider
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: dlg.dividerColor
+        }
+    }
+
+    component ToggleRow: ColumnLayout {
+        id: trow
+        property string title: ""
+        property string description: ""
+        property bool showDivider: true
+        default property alias controlData: tcontrolSlot.data
+
+        Layout.fillWidth: true
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 11
+            Layout.bottomMargin: 11
+            spacing: 16
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Layout.alignment: Qt.AlignVCenter
+
+                Label {
+                    Layout.fillWidth: true
+                    text: trow.title
+                    font.pixelSize: theme.fontPx(12)
+                    font.weight: Font.Medium
+                    color: theme.foreground
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: trow.description !== ""
+                    text: trow.description
+                    font.pixelSize: theme.fontPx(11)
+                    color: dlg.mutedColor
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            RowLayout {
+                id: tcontrolSlot
+                spacing: 6
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+
+        Rectangle {
+            visible: trow.showDivider
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: dlg.dividerColor
+        }
+    }
+
+    component ToggleSwitch: Item {
+        id: sw
+        property bool checked: false
+        property bool warnWhenChecked: false
+        property string accessibleLabel: ""
+        signal toggled()
+
+        readonly property color activeTint: warnWhenChecked ? dlg.warnColor : theme.accent
+
+        implicitWidth: 40
+        implicitHeight: 22
+        activeFocusOnTab: true
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: accessibleLabel
+        Accessible.checked: checked
+
+        Keys.onSpacePressed: function(ev) { ev.accepted = true; toggled() }
+        Keys.onReturnPressed: function(ev) { ev.accepted = true; toggled() }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Math.min(11, theme.radius > 0 ? 11 : 0)
+            color: sw.checked
+                ? sw.activeTint
+                : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.16 : 0.22)
+            border.width: sw.activeFocus ? 1.5 : 0
+            border.color: theme.foreground
+
+            Behavior on color { ColorAnimation { duration: 120 } }
+
+            Rectangle {
+                width: 16
+                height: 16
+                radius: Math.min(8, theme.radius > 0 ? 8 : 0)
+                y: 3
+                x: {
+                    const pad = 3
+                    const targetLeft = sw.checked ? (sw.width - width - pad) : pad
+                    return dlg.rightToLeft ? (sw.width - width - targetLeft) : targetLeft
+                }
+                color: sw.checked
+                    ? (sw.warnWhenChecked ? "#141416" : theme.accentForeground)
+                    : (theme.light ? "#ffffff" : theme.foreground)
+
+                Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                sw.forceActiveFocus()
+                sw.toggled()
+            }
+        }
+    }
+
+    component InlineInput: Rectangle {
+        id: box
+        property alias text: input.text
+        property alias echoMode: input.echoMode
+        property alias inputObjectName: input.objectName
+        property string placeholder: ""
+        property bool mono: false
+        property string accessibleLabel: ""
+        signal accepted()
+
+        Layout.fillWidth: true
+        Layout.minimumWidth: 120
+        implicitWidth: 220
+        implicitHeight: 34
+        radius: Math.min(6, theme.radius)
+        color: dlg.fieldBg
+        border.width: input.activeFocus ? 1.5 : 1
+        border.color: input.activeFocus ? theme.accent : dlg.borderColor
+
+        function forceInputFocus() {
+            input.forceActiveFocus()
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 6
+            LayoutMirroring.enabled: false
+
+            TextInput {
+                id: input
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                color: theme.foreground
+                selectionColor: theme.colors.selection || theme.accent
+                selectedTextColor: theme.foreground
+                font.family: box.mono ? theme.monoFont : dlg.font.family
+                font.pixelSize: theme.fontPx(12)
+                selectByMouse: true
+                clip: true
+                Accessible.name: box.accessibleLabel
+                onAccepted: box.accepted()
+
+                Text {
+                    anchors.fill: parent
+                    visible: input.text === "" && box.placeholder !== ""
+                    text: box.placeholder
+                    color: dlg.mutedColor
+                    font: input.font
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
             }
         }
     }
 
     function openNew() {
+        activeTab = 0
         editing = false
         editId = ""
         hadKeyringPassword = false
@@ -134,6 +398,7 @@ Dialog {
     }
 
     function openEdit(cred) {
+        activeTab = 0
         editing = true
         editId = cred.id || ""
         hadKeyringPassword = !!cred.hasKeyringPassword
@@ -150,12 +415,11 @@ Dialog {
         open()
     }
 
-    property string saveError: ""
-
     function submit() {
         const name = nameField.text.trim()
         if (name === "") {
-            nameField.forceActiveFocus()
+            activeTab = 0
+            nameField.forceInputFocus()
             return
         }
         const payload = {
@@ -179,7 +443,7 @@ Dialog {
 
     onOpened: {
         saveError = ""
-        nameField.forceActiveFocus()
+        nameField.forceInputFocus()
     }
 
     header: Control {
@@ -192,31 +456,31 @@ Dialog {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
-                Layout.rightMargin: 16
-                Layout.topMargin: 16
-                Layout.bottomMargin: 14
+                Layout.rightMargin: 14
+                Layout.topMargin: 14
+                Layout.bottomMargin: 12
                 spacing: 12
 
                 Rectangle {
-                    implicitWidth: 32
-                    implicitHeight: 32
+                    implicitWidth: 30
+                    implicitHeight: 30
                     radius: Math.min(6, theme.radius)
-                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
                     border.width: 1
-                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
+                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
                     Layout.alignment: Qt.AlignVCenter
 
                     IconGlyph {
                         anchors.centerIn: parent
                         name: dlg.headerIcon
-                        size: 15
+                        size: 14
                         color: theme.accent
                     }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 2
+                    spacing: 1
 
                     Label {
                         Layout.fillWidth: true
@@ -239,8 +503,8 @@ Dialog {
                 Button {
                     id: headerCloseBtn
                     flat: true
-                    implicitWidth: 32
-                    implicitHeight: 32
+                    implicitWidth: 30
+                    implicitHeight: 30
                     topInset: 0
                     bottomInset: 0
                     padding: 0
@@ -271,244 +535,315 @@ Dialog {
         }
     }
 
-    contentItem: Flickable {
-        id: credFlick
-        readonly property bool overflowed: contentHeight > height + 1
-        readonly property real maxViewport: Overlay.overlay ? Math.max(120, Overlay.overlay.height - 210) : 460
-        implicitWidth: 540
-        implicitHeight: Math.min(maxViewport, contentHeight)
-        contentHeight: credForm.implicitHeight + 24
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
+    contentItem: Item {
+        implicitWidth: Overlay.overlay ? Math.min(660, Math.max(520, Overlay.overlay.width - 48)) : 640
+        implicitHeight: {
+            const cap = Overlay.overlay ? Math.max(260, Overlay.overlay.height - 200) : 450
+            return Math.min(cap, 430)
+        }
         LayoutMirroring.enabled: dlg.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        ColumnLayout {
-            id: credForm
-            x: 18
-            y: 12
-            width: credFlick.width - 36 - (credFlick.overflowed ? 12 : 0)
-            spacing: 12
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
 
-            CredCard {
-                sectionIcon: "user"
-                sectionTitle: qsTr("IDENTITY")
+            // Left category sidebar.
+            Rectangle {
+                Layout.preferredWidth: 168
+                Layout.fillHeight: true
+                color: dlg.sidebarBg
 
-                headerRight: Row {
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
                     spacing: 4
-                    Repeater {
-                        model: [
-                            { text: qsTr("Password"), value: "password" },
-                            { text: qsTr("SSH key"), value: "ssh-key" },
-                            { text: qsTr("Username"), value: "user" }
-                        ]
-                        delegate: Rectangle {
-                            id: kindPill
-                            required property var modelData
-                            readonly property bool active: dlg.currentKind === modelData.value
-                            implicitWidth: kindLbl.implicitWidth + 16
-                            implicitHeight: 24
-                            radius: Math.min(4, theme.radius)
-                            color: active
-                                ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
-                                : (kindMouse.containsMouse ? dlg.subtleBg : "transparent")
-                            border.width: 1
-                            border.color: active ? theme.accent : dlg.borderColor
 
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name: modelData.text
-                            Accessible.checked: active
+                    CategoryButton { tabIndex: 0; labelText: qsTr("Identity"); iconName: "user"; shortcutNum: 1 }
+                    CategoryButton { tabIndex: 1; labelText: qsTr("Notes"); iconName: "file"; shortcutNum: 2 }
 
-                            Label {
-                                id: kindLbl
-                                anchors.centerIn: parent
-                                text: kindPill.modelData.text
-                                font.pixelSize: theme.fontPx(10)
-                                font.bold: true
-                                color: kindPill.active ? theme.accent : dlg.mutedColor
-                            }
-                            MouseArea {
-                                id: kindMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: dlg.currentKind = kindPill.modelData.value
-                            }
-                        }
-                    }
-                }
+                    Item { Layout.fillHeight: true }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    IconGlyph {
-                        name: "edit"
-                        size: 14
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    TextField {
-                        id: nameField
-                        objectName: "credNameField"
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Credential name")
-                        onAccepted: dlg.submit()
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    IconGlyph {
-                        name: "user"
-                        size: 14
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    TextField {
-                        id: userField
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Username")
-                        onAccepted: dlg.submit()
-                    }
-
-                    TextField {
-                        id: domainField
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Domain (optional)")
-                        onAccepted: dlg.submit()
-                    }
-                }
-            }
-
-            CredCard {
-                sectionIcon: dlg.currentKind === "ssh-key" ? "key" : "lock"
-                sectionTitle: qsTr("SECRET")
-                visible: dlg.currentKind !== "user"
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: dlg.currentKind === "ssh-key"
-                    spacing: 10
-
-                    IconGlyph {
-                        name: "file"
-                        size: 14
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    TextField {
-                        id: keyField
-                        Layout.fillWidth: true
-                        font.family: theme.monoFont
-                        placeholderText: qsTr("SSH identity file (e.g. ~/.ssh/id_ed25519)")
-                        onAccepted: dlg.submit()
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: dlg.currentKind === "password"
-                    spacing: 8
-
-                    IconGlyph {
-                        name: "lock"
-                        size: 14
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    TextField {
-                        id: secretField
-                        Layout.fillWidth: true
-                        echoMode: dlg.showPassword ? TextInput.Normal : TextInput.Password
-                        placeholderText: dlg.hadKeyringPassword
-                            ? qsTr("Replace keyring password (leave blank to keep)")
-                            : qsTr("Password (stored in system keyring)")
-                        onAccepted: dlg.submit()
-                    }
-
-                    Button {
-                        implicitWidth: 36
-                        implicitHeight: 36
-                        topInset: 0
-                        bottomInset: 0
-                        padding: 0
-                        flat: true
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
-                        ToolTip.visible: hovered
-                        ToolTip.text: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
-                        onClicked: dlg.showPassword = !dlg.showPassword
-                        contentItem: Item {
-                            IconGlyph {
-                                anchors.centerIn: parent
-                                name: dlg.showPassword ? "eye-off" : "eye"
-                                size: 15
-                                color: dlg.mutedColor
-                            }
-                        }
-                    }
-                }
-
-                CheckBox {
-                    visible: dlg.currentKind === "password" && dlg.hadKeyringPassword
-                    text: qsTr("Remove saved keyring password")
-                    padding: 0
-                    checked: dlg.clearSecretChecked
-                    onToggled: dlg.clearSecretChecked = checked
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    IconGlyph {
-                        name: "lock"
-                        size: 12
-                        color: dlg.mutedColor
-                        Layout.alignment: Qt.AlignTop
-                    }
                     Label {
                         Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        font.pixelSize: theme.fontPx(11)
-                        color: dlg.mutedColor
-                        text: qsTr("Secrets are never written to the workspace JSON file. They live in your OS keyring via secret-tool.")
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                        Layout.bottomMargin: 2
+                        text: "Ctrl+1–2 · Ctrl+S"
+                        font.family: theme.monoFont
+                        font.pixelSize: theme.fontPx(10)
+                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.45)
                     }
                 }
             }
 
-            CredCard {
-                sectionIcon: "file"
-                sectionTitle: qsTr("NOTES")
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                color: dlg.dividerColor
+            }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(76, notesField.implicitHeight + 16)
-                    radius: Math.min(6, theme.radius)
-                    color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0.55)
-                    border.width: 1
-                    border.color: notesField.activeFocus ? theme.accent : dlg.borderColor
+            // Right detail pane.
+            Flickable {
+                id: credFlick
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: credCol.implicitHeight + 28
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                    TextArea {
-                        id: notesField
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        topPadding: 6
-                        bottomPadding: 6
-                        leftPadding: 6
-                        rightPadding: 6
-                        background: null
-                        placeholderText: qsTr("Notes")
-                        wrapMode: TextEdit.Wrap
+                ColumnLayout {
+                    id: credCol
+                    x: 22
+                    y: 16
+                    width: credFlick.width - 44 - (credFlick.contentHeight > credFlick.height + 1 ? 10 : 0)
+                    spacing: 0
+
+                    // Active section heading.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 6
+                        spacing: 10
+
+                        IconGlyph {
+                            name: dlg.tabMeta[dlg.activeTab].icon
+                            size: 15
+                            color: theme.accent
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: dlg.tabMeta[dlg.activeTab].title
+                                font.pixelSize: theme.fontPx(15)
+                                font.bold: true
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: dlg.tabMeta[dlg.activeTab].subtitle
+                                font.pixelSize: theme.fontPx(11)
+                                color: dlg.mutedColor
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        implicitHeight: 1
+                        color: dlg.dividerColor
+                    }
+
+                    // Tab 0: Identity
+                    ColumnLayout {
+                        visible: dlg.activeTab === 0
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        SettingRow {
+                            title: qsTr("Credential kind")
+
+                            Row {
+                                spacing: 4
+                                Repeater {
+                                    model: [
+                                        { text: qsTr("Password"), value: "password" },
+                                        { text: qsTr("SSH key"), value: "ssh-key" },
+                                        { text: qsTr("Username"), value: "user" }
+                                    ]
+                                    delegate: Rectangle {
+                                        id: kindPill
+                                        required property var modelData
+                                        readonly property bool active: dlg.currentKind === modelData.value
+                                        implicitWidth: kindLbl.implicitWidth + 16
+                                        implicitHeight: 28
+                                        radius: Math.min(5, theme.radius)
+                                        color: active
+                                            ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.16 : 0.22)
+                                            : (kindMouse.containsMouse ? dlg.subtleBg : "transparent")
+                                        border.width: 1
+                                        border.color: active ? theme.accent : dlg.borderColor
+
+                                        Accessible.role: Accessible.RadioButton
+                                        Accessible.name: modelData.text
+                                        Accessible.checked: active
+
+                                        Label {
+                                            id: kindLbl
+                                            anchors.centerIn: parent
+                                            text: kindPill.modelData.text
+                                            font.pixelSize: theme.fontPx(11)
+                                            font.bold: kindPill.active
+                                            color: kindPill.active ? theme.accent : dlg.mutedColor
+                                        }
+                                        MouseArea {
+                                            id: kindMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: dlg.currentKind = kindPill.modelData.value
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingRow {
+                            title: qsTr("Credential name")
+
+                            InlineInput {
+                                id: nameField
+                                inputObjectName: "credNameField"
+                                placeholder: qsTr("Credential name")
+                                accessibleLabel: qsTr("Credential name")
+                                onAccepted: dlg.submit()
+                            }
+                        }
+
+                        SettingRow {
+                            title: qsTr("Username")
+
+                            InlineInput {
+                                id: userField
+                                placeholder: qsTr("Username")
+                                accessibleLabel: qsTr("Username")
+                                onAccepted: dlg.submit()
+                            }
+                        }
+
+                        SettingRow {
+                            title: qsTr("Domain (optional)")
+                            showDivider: dlg.currentKind !== "user"
+
+                            InlineInput {
+                                id: domainField
+                                placeholder: qsTr("Domain (optional)")
+                                onAccepted: dlg.submit()
+                            }
+                        }
+
+                        SettingRow {
+                            visible: dlg.currentKind === "ssh-key"
+                            title: qsTr("SSH identity file")
+                            showDivider: false
+
+                            InlineInput {
+                                id: keyField
+                                mono: true
+                                placeholder: qsTr("SSH identity file (e.g. ~/.ssh/id_ed25519)")
+                                onAccepted: dlg.submit()
+                            }
+                        }
+
+                        SettingRow {
+                            visible: dlg.currentKind === "password"
+                            title: qsTr("Password")
+                            showDivider: dlg.hadKeyringPassword
+
+                            InlineInput {
+                                id: secretField
+                                echoMode: dlg.showPassword ? TextInput.Normal : TextInput.Password
+                                placeholder: dlg.hadKeyringPassword
+                                    ? qsTr("Replace keyring password (leave blank to keep)")
+                                    : qsTr("Password (stored in system keyring)")
+                                onAccepted: dlg.submit()
+                            }
+
+                            Button {
+                                implicitWidth: 34
+                                implicitHeight: 34
+                                topInset: 0
+                                bottomInset: 0
+                                padding: 0
+                                flat: true
+                                Material.roundedScale: theme.radius
+                                focusPolicy: Qt.NoFocus
+                                Accessible.name: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
+                                ToolTip.visible: hovered
+                                ToolTip.text: dlg.showPassword ? qsTr("Hide password") : qsTr("Show password")
+                                onClicked: dlg.showPassword = !dlg.showPassword
+                                contentItem: Item {
+                                    IconGlyph {
+                                        anchors.centerIn: parent
+                                        name: dlg.showPassword ? "eye-off" : "eye"
+                                        size: 14
+                                        color: dlg.mutedColor
+                                    }
+                                }
+                            }
+                        }
+
+                        ToggleRow {
+                            visible: dlg.currentKind === "password" && dlg.hadKeyringPassword
+                            title: qsTr("Remove saved keyring password")
+                            showDivider: false
+
+                            ToggleSwitch {
+                                checked: dlg.clearSecretChecked
+                                warnWhenChecked: true
+                                accessibleLabel: qsTr("Remove saved keyring password")
+                                onToggled: dlg.clearSecretChecked = !dlg.clearSecretChecked
+                            }
+                        }
+
+                        RowLayout {
+                            visible: dlg.currentKind !== "user"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 10
+                            spacing: 8
+                            IconGlyph {
+                                name: "lock"
+                                size: 12
+                                color: dlg.mutedColor
+                                Layout.alignment: Qt.AlignTop
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                font.pixelSize: theme.fontPx(11)
+                                color: dlg.mutedColor
+                                text: qsTr("Secrets are never written to the workspace JSON file. They live in your OS keyring via secret-tool.")
+                            }
+                        }
+                    }
+
+                    // Tab 1: Notes
+                    ColumnLayout {
+                        visible: dlg.activeTab === 1
+                        Layout.fillWidth: true
+                        Layout.topMargin: 12
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(190, notesField.implicitHeight + 16)
+                            radius: Math.min(6, theme.radius)
+                            color: dlg.fieldBg
+                            border.width: notesField.activeFocus ? 1.5 : 1
+                            border.color: notesField.activeFocus ? theme.accent : dlg.borderColor
+
+                            TextArea {
+                                id: notesField
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                topPadding: 4
+                                bottomPadding: 4
+                                leftPadding: 4
+                                rightPadding: 4
+                                background: null
+                                placeholderText: qsTr("Notes")
+                                wrapMode: TextEdit.Wrap
+                                font.pixelSize: theme.fontPx(12)
+                            }
+                        }
                     }
                 }
             }
@@ -532,8 +867,8 @@ Dialog {
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
                 Layout.rightMargin: 20
-                Layout.topMargin: 12
-                Layout.bottomMargin: 14
+                Layout.topMargin: 11
+                Layout.bottomMargin: 12
                 spacing: 8
 
                 Label {
@@ -549,12 +884,12 @@ Dialog {
                     id: credCancelBtn
                     text: qsTr("Cancel")
                     flat: true
-                    implicitHeight: 36
+                    implicitHeight: 34
                     topInset: 0
                     bottomInset: 0
                     verticalPadding: 0
-                    leftPadding: 16
-                    rightPadding: 16
+                    leftPadding: 14
+                    rightPadding: 14
                     Material.roundedScale: theme.radius
                     onClicked: dlg.close()
                     contentItem: Label {
@@ -570,12 +905,12 @@ Dialog {
                     id: saveCredBtn
                     objectName: "credSaveButton"
                     text: dlg.editing ? qsTr("Save") : qsTr("Add")
-                    implicitHeight: 36
+                    implicitHeight: 34
                     topInset: 0
                     bottomInset: 0
                     verticalPadding: 0
-                    leftPadding: 18
-                    rightPadding: 18
+                    leftPadding: 16
+                    rightPadding: 16
                     Material.roundedScale: theme.radius
                     onClicked: dlg.submit()
                     background: Rectangle {
