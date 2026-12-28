@@ -1,0 +1,943 @@
+#include "test_helpers.h"
+
+class UiTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QCoreApplication::setApplicationVersion(QStringLiteral(UPLINK_VERSION));
+        QQuickStyle::setStyle("Material");
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+        QCOMPARE(theme.textDim(), theme.foreground().darker(150));
+        QCOMPARE(theme.textFaint(), theme.foreground().darker(200));
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QVERIFY(theme.light());
+        QCOMPARE(theme.textSize(), 12);
+        QVERIFY(!theme.monoFont().isEmpty());
+        // spec/tokens.md light fallback: textDim mixes 1/3 toward background, textFaint 1/2.
+        QCOMPARE(theme.textDim(), QColor(105, 105, 105));
+        QCOMPARE(theme.textFaint(), QColor(141, 141, 141));
+        // Minimal palettes derive distinct tonal surfaces for sidebar/panel separation.
+        QVERIFY(theme.colors().value("lighter_background").value<QColor>().isValid());
+        QVERIFY(theme.colors().value("dark_background").value<QColor>().isValid());
+        QVERIFY(theme.colors().value("lighter_background").value<QColor>() != theme.background());
+        QVERIFY(theme.colors().value("dark_background").value<QColor>() != theme.background());
+    }
+
+    void themeReadsShellMetricsAndReloadsLive() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[font]\nbase-size = 13\n[spacing]\nscale = 1.0\n"));
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 15 # user override\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.textSize(), 15);
+        QCOMPARE(theme.fontPx(12), 15);
+        QCOMPARE(theme.spacePx(20), 25);
+
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 18\n[spacing]\nscale-with-font = false\n"));
+        QTRY_COMPARE(theme.textSize(), 18);
+        QCOMPARE(theme.fontPx(12), 18);
+        QCOMPARE(theme.spacePx(20), 20);
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(250);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("configreloaded>>\n");
+        hyprland->flush();
+        QTRY_COMPARE(theme.radius(), 10);
+    }
+
+    void translatorFallsBackAndPicksPlurals() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"}})"));
+        QVERIFY(write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+    }
+
+    void recentSectionsAreUniqueAndSelectionFollowsVisibleRows() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("hosts.json");
+        WorkspaceData workspace = workspaceWithHost("test", "first");
+        auto &first = workspace.hosts[0];
+        first.group = "Alpha";
+        first.lastConnected = "2026-03-03T00:00:00Z";
+        first.deviceType = "server";
+        Connection second = first;
+        second.id = "second";
+        second.name = second.id;
+        second.group = "Beta";
+        second.protocol = "rdp";
+        second.lastConnected = "2026-03-02T00:00:00Z";
+        second.deviceType = "pc";
+        Connection third = first;
+        third.id = "third";
+        third.name = third.id;
+        third.lastConnected = "2026-03-01T00:00:00Z";
+        workspace.hosts.append({second, third});
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        Backend backend(path);
+        backend.setGroupFilter("__recent__");
+        for (const QString &mode : {QString("protocol"), QString("group")}) {
+            backend.setSortMode(mode);
+            const QVariantList rows = backend.hostRows();
+            QCOMPARE(rows.size(), 5);
+            QCOMPARE(rows[0].toMap().value("count").toInt(), 2);
+            QCOMPARE(rows[1].toMap().value("id").toString(), QString("first"));
+            QCOMPARE(rows[2].toMap().value("id").toString(), QString("third"));
+            QCOMPARE(rows[3].toMap().value("count").toInt(), 1);
+            QCOMPARE(rows[4].toMap().value("id").toString(), QString("second"));
+
+            backend.setSelectedId("first");
+            backend.selectRelative(1);
+            QCOMPARE(backend.selectedId(), QString("third"));
+            const QString firstSection = rows[0].toMap().value("sectionKey").toString();
+            const QString secondSection = rows[3].toMap().value("sectionKey").toString();
+            backend.toggleSectionExpanded(firstSection);
+            QCOMPARE(backend.selectedId(), QString("second"));
+            backend.toggleSectionExpanded(secondSection);
+            QVERIFY(backend.selectedId().isEmpty());
+            QVERIFY(backend.selectedConnection().isEmpty());
+            backend.toggleSectionExpanded(firstSection);
+            backend.toggleSectionExpanded(secondSection);
+        }
+        backend.setDeviceTypeFilter("server");
+        backend.jumpToHost("second");
+        QCOMPARE(backend.deviceTypeFilter(), QString("all"));
+        QCOMPARE(backend.selectedId(), QString("second"));
+        const QVariantList visible = backend.hostRows();
+        QVERIFY(std::any_of(visible.cbegin(), visible.cend(), [](const QVariant &row) {
+            return row.toMap().value("id").toString() == QStringLiteral("second");
+        }));
+    }
+
+    void groupTreeCountsDescendantsAndKeepsSectionKeysDistinct() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("hosts.json");
+        WorkspaceData workspace = workspaceWithHost("test", "a");
+        workspace.hosts[0].group = "Lab / Linux";
+        for (const auto &entry : QList<QPair<QString, QString>>{
+                 {"b", "Lab / Linux / DB"}, {"c", "lab"}, {"d", "__ungrouped__"}, {"e", ""}}) {
+            Connection host = workspace.hosts[0];
+            host.id = entry.first;
+            host.group = entry.second;
+            workspace.hosts.append(host);
+        }
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        Backend backend(path);
+        QHash<QString, QVariantMap> groups;
+        for (const QVariant &value : backend.groupTree()) {
+            const QVariantMap row = value.toMap();
+            groups.insert(row.value("path").toString(), row);
+        }
+        QCOMPARE(groups.value("Lab").value("count").toInt(), 2);
+        QCOMPARE(groups.value("Lab / Linux").value("count").toInt(), 2);
+        QCOMPARE(groups.value("Lab / Linux / DB").value("count").toInt(), 1);
+        QCOMPARE(groups.value("lab").value("count").toInt(), 1);
+        backend.toggleGroupExpanded("Lab");
+        QCOMPARE(backend.groupTree().size(), groups.size() - 2);
+
+        backend.setSortMode("group");
+        QString namedSection;
+        QString emptySection;
+        const QVariantList rows = backend.hostRows();
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value("rowType").toString() != "section")
+                continue;
+            const QString group = row.value("groupPath").toString();
+            if (group.isEmpty())
+                emptySection = row.value("sectionKey").toString();
+            if (group == "__ungrouped__")
+                namedSection = row.value("sectionKey").toString();
+        }
+        QVERIFY(!namedSection.isEmpty());
+        QVERIFY(!emptySection.isEmpty());
+        QVERIFY(namedSection != emptySection);
+        backend.toggleSectionExpanded(namedSection);
+        backend.jumpToHost("d");
+        QCOMPARE(backend.selectedId(), QString("d"));
+        QCOMPARE(backend.hostRows().size(), rows.size());
+    }
+
+    void workspacePickerAndHostPaneWorkAcrossWorkspaceSwitch() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        WorkspaceData first = workspaceWithHost("alpha", "host-a");
+        WorkspaceData second = workspaceWithHost("beta", "host-b");
+        second.hosts[0].group = "Servers";
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "alpha"), first, nullptr));
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "beta"), second, nullptr));
+        Backend backend({}, nullptr);
+        Theme theme;
+        Translator translator;
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings.append(error.toString());
+        });
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *switcher = item(window->contentItem(), "workspaceSwitcher");
+        auto *picker = window->findChild<QObject *>("workspacePopup");
+        QVERIFY(switcher && picker);
+        const auto click = [&](QQuickItem *target) {
+            const auto center = QPointF(target->width() / 2, target->height() / 2);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, target->mapToScene(center).toPoint());
+        };
+        click(switcher);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        auto *content = qvariant_cast<QQuickItem *>(picker->property("contentItem"));
+        QVERIFY(content);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = item(content, "workspaceRow_beta")) != nullptr);
+        click(row);
+        QTRY_COMPARE(backend.activeWorkspaceId(), QString("beta"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QCOMPARE(backend.selectedId(), QString("host-b"));
+
+        backend.setSortMode("group");
+        QQuickItem *section = nullptr;
+        QTRY_VERIFY((section = item(window->contentItem(), "sectionHeader_group:Servers")) != nullptr);
+        click(section);
+        QTRY_VERIFY(backend.selectedId().isEmpty());
+        auto *inspector = item(window->contentItem(), "inspectorPane");
+        QVERIFY(inspector && inspector->isVisible());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void accordionGroupingByGroupAndProtocol() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.path() + "/ws.json", nullptr, nullptr, &translator);
+        backend.loadDemoData();
+
+        // Name mode renders flat host rows without section headers.
+        backend.setSortMode("name");
+        const QVariantList flatRows = backend.hostRows();
+        QCOMPARE(flatRows.size(), backend.filteredCount());
+        for (const QVariant &v : flatRows)
+            QCOMPARE(v.toMap().value("rowType").toString(), QString("host"));
+
+        // Add an ungrouped host so we also verify the localized "Ungrouped" section sits last.
+        const QString extraId = backend.addConnection({
+            {"name", "edge-temp"},
+            {"protocol", "ssh"},
+            {"host", "10.9.9.9"}
+        });
+        QVERIFY(!extraId.isEmpty());
+
+        // Group mode generates collapsible folder accordion sections.
+        backend.setSortMode("group");
+        const QVariantList groupRows = backend.hostRows();
+        QVERIFY(groupRows.size() > backend.filteredCount());
+        QVariantMap firstSection;
+        QString collapsedHostId;
+        int sectionCount = 0;
+        QString lastSectionKey;
+        for (int i = 0; i < groupRows.size(); ++i) {
+            const QVariantMap row = groupRows[i].toMap();
+            if (row.value("rowType").toString() == "section") {
+                ++sectionCount;
+                QCOMPARE(row.value("sectionKind").toString(), QString("group"));
+                QCOMPARE(row.value("expanded").toBool(), true);
+                lastSectionKey = row.value("sectionKey").toString();
+                if (firstSection.isEmpty() && i + 1 < groupRows.size()) {
+                    firstSection = row;
+                    collapsedHostId = groupRows[i + 1].toMap().value("id").toString();
+                }
+            }
+        }
+        QVERIFY(sectionCount >= 3);
+        QCOMPARE(lastSectionKey, QString("group:__ungrouped__"));
+        QVERIFY(!collapsedHostId.isEmpty());
+
+        const int countBefore = backend.hostRows().size();
+        const int hiddenInFirst = firstSection.value("count").toInt();
+        const QString firstKey = firstSection.value("sectionKey").toString();
+        backend.toggleSectionExpanded(firstKey);
+        QCOMPARE(backend.hostRows().size(), countBefore - hiddenInFirst);
+        for (const QVariant &v : backend.hostRows()) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "host")
+                QVERIFY(row.value("id").toString() != collapsedHostId);
+        }
+
+        // selectRelative skips collapsed sections, and jumpToHost auto-expands target section.
+        backend.selectRelative(1);
+        QVERIFY(backend.selectedId() != collapsedHostId);
+        backend.jumpToHost(collapsedHostId);
+        QCOMPARE(backend.selectedId(), collapsedHostId);
+        QCOMPARE(backend.hostRows().size(), countBefore);
+
+        // Protocol mode generates protocol accordion sections in canonical order.
+        backend.setSortMode("protocol");
+        const QVariantList protoRows = backend.hostRows();
+        QStringList protoOrder;
+        for (const QVariant &v : protoRows) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "section") {
+                QCOMPARE(row.value("sectionKind").toString(), QString("protocol"));
+                protoOrder << row.value("protocol").toString();
+            }
+        }
+        QCOMPARE(protoOrder, (QStringList{"ssh", "rdp", "vnc", "web"}));
+
+        // Side column widths persist independently per workspace across switches and reloads.
+        QTemporaryDir persistDir;
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", persistDir.path().toUtf8());
+        {
+            Backend persistent(QString(), nullptr, nullptr, &translator);
+            const QString ws1 = persistent.activeWorkspaceId();
+            persistent.setColumnWidths(310, 415);
+            QCOMPARE(persistent.sidebarWidth(), 310);
+            QCOMPARE(persistent.inspectorWidth(), 415);
+            const QString ws2 = persistent.createWorkspace("Remote Ops", "green");
+            QVERIFY(!ws2.isEmpty());
+            QCOMPARE(persistent.sidebarWidth(), 0);
+            QCOMPARE(persistent.inspectorWidth(), 0);
+            persistent.setColumnWidths(200, 260);
+            persistent.switchWorkspace(ws1);
+            QCOMPARE(persistent.sidebarWidth(), 310);
+            QCOMPARE(persistent.inspectorWidth(), 415);
+            persistent.switchWorkspace(ws2);
+            QCOMPARE(persistent.sidebarWidth(), 200);
+            QCOMPARE(persistent.inspectorWidth(), 260);
+
+            Backend reloaded(QString(), nullptr, nullptr, &translator);
+            QCOMPARE(reloaded.activeWorkspaceId(), ws2);
+            QCOMPARE(reloaded.sidebarWidth(), 200);
+            QCOMPARE(reloaded.inspectorWidth(), 260);
+            reloaded.switchWorkspace(ws1);
+            QCOMPARE(reloaded.sidebarWidth(), 310);
+            QCOMPARE(reloaded.inspectorWidth(), 415);
+        }
+        if (oldXdg.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldXdg);
+    }
+
+    void englishCatalogListsEveryString() {
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void windowLoadsAndAnswersTheKeyboard() {
+        qmlRegisterType<VncCanvasItem>("Uplink", 1, 0, "VncCanvasItem");
+        qmlRegisterUncreatableType<VncSession>("Uplink", 1, 0, "VncSession", QStringLiteral("Test"));
+        qmlRegisterType<RdpCanvasItem>("Uplink", 1, 0, "RdpCanvasItem");
+        qmlRegisterUncreatableType<RdpSession>("Uplink", 1, 0, "RdpSession", QStringLiteral("Test"));
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/ws.json", nullptr, nullptr, &translator);
+        backend.loadDemoData();
+
+        int launched = 0;
+        backend.setToolFinder(fakeTools({"ssh", "omarchy-launch-tui", "sdl-freerdp3", "omarchy-launch-webapp"}));
+        backend.setLaunchRunner([&](const LaunchCommand &, const QByteArray &, QString *) {
+            ++launched;
+            return true;
+        });
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Space launches selected host.
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(launched, 1);
+
+        // V switches between Hosts and Credentials views.
+        QTest::keyClick(window, 'v');
+        QCOMPARE(backend.viewMode(), QString("credentials"));
+        QTest::keyClick(window, 'n');
+        auto *credDlg = window->findChild<QObject *>("credentialDialog");
+        QTRY_VERIFY(credDlg->property("opened").toBool());
+        // Ctrl+N and Ctrl+Z must not stack a dialog or undo backend while a modal is open.
+        QTest::keyClick(window, 'i', Qt::ControlModifier);
+        auto *impGuard = window->findChild<QObject *>("importExportPopup");
+        QVERIFY(!impGuard->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!credDlg->property("visible").toBool());
+
+        // Delete credential dialog opens and cancels cleanly.
+        auto *delDlg = window->findChild<QObject *>("deleteDialog");
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(delDlg->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!delDlg->property("visible").toBool());
+
+        QTest::keyClick(window, 'v');
+        QCOMPARE(backend.viewMode(), QString("hosts"));
+
+        // Down/Up navigation keeps selection moving smoothly.
+        const QString firstId = backend.selectedId();
+        QTest::keyClick(window, Qt::Key_Down);
+        QVERIFY(backend.selectedId() != firstId);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(backend.selectedId(), firstId);
+
+        // Search clears cleanly via backend.clearFilters() and stays synced.
+        backend.setSearchQuery("prod-db");
+        QCOMPARE(backend.filteredCount(), 1);
+        auto *sf = item(window->contentItem(), "searchField");
+        QVERIFY(sf);
+        QCOMPARE(sf->property("text").toString(), QString("prod-db"));
+        backend.clearFilters();
+        QCOMPARE(sf->property("text").toString(), QString(""));
+        QCOMPARE(backend.filteredCount(), 9);
+
+        // Import format chooser opens with I and closes with Escape.
+        auto *imp = window->findChild<QObject *>("importExportPopup");
+        QTest::keyClick(window, 'i');
+        QTRY_VERIFY(imp->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!imp->property("visible").toBool());
+
+        // Protocol filter & favorite undo.
+        QTest::keyClick(window, '2');
+        QCOMPARE(backend.protocolFilter(), QString("ssh"));
+        QCOMPARE(backend.filteredCount(), 2);
+        QTest::keyClick(window, '1');
+        QCOMPARE(backend.protocolFilter(), QString("all"));
+
+        const bool wasFav = backend.selectedConnection().value("favorite").toBool();
+        QTest::keyClick(window, 'f');
+        QCOMPARE(backend.selectedConnection().value("favorite").toBool(), !wasFav);
+        QTest::keyClick(window, 'z', Qt::ControlModifier);
+        QCOMPARE(backend.selectedConnection().value("favorite").toBool(), wasFav);
+
+        // The sidebar header shows the app version.
+        auto *sidebar = item(window->contentItem(), "sidebarPane");
+        QVERIFY(sidebar);
+        auto *verLbl = item(sidebar, "versionLabel");
+        QVERIFY(verLbl);
+        QCOMPARE(verLbl->property("text").toString(), QStringLiteral("v") + QStringLiteral(UPLINK_VERSION));
+
+        // Help overlay opens with ? and closes with Escape.
+        auto *help = window->findChild<QObject *>("help");
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        const QString shotDir = qEnvironmentVariable("UPLINK_TEST_SHOTS");
+        auto maybeSave = [&](const QString &name) {
+            if (!shotDir.isEmpty()) {
+                QDir().mkpath(shotDir);
+                QTest::qWait(220);
+                window->grabWindow().save(shotDir + "/" + name + ".png");
+            }
+        };
+        maybeSave("help");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Clicking the inspector overflow button opens a visible, right-aligned menu.
+        auto *moreBtn = item(window->contentItem(), "moreButton");
+        QVERIFY(moreBtn);
+        const QPoint moreCenter = moreBtn->mapToScene(QPointF(moreBtn->width() / 2.0, moreBtn->height() / 2.0)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, moreCenter);
+        auto *hostMoreMenu = window->findChild<QObject *>("hostMoreMenu");
+        QVERIFY(hostMoreMenu);
+        QTRY_VERIFY(hostMoreMenu->property("opened").toBool());
+        QVERIFY(hostMoreMenu->property("width").toReal() >= 150.0);
+        QVERIFY(hostMoreMenu->property("height").toReal() >= 60.0);
+        const qreal menuRightInScene = moreBtn->mapToScene(QPointF(hostMoreMenu->property("x").toReal() + hostMoreMenu->property("width").toReal(), 0)).x();
+        QVERIFY2(menuRightInScene <= window->width(), qPrintable(QString("menu clipped right: %1 > %2").arg(menuRightInScene).arg(window->width())));
+        maybeSave("more-menu");
+        // Modal guard prevents single-key shortcuts while menu is open; Escape closes it.
+        QTest::keyClick(window, 'v');
+        QCOMPARE(backend.viewMode(), QString("hosts"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hostMoreMenu->property("visible").toBool());
+
+        // Hovering and clicking the tree folder `...` button opens the folder context menu.
+        auto *grpMore = item(window->contentItem(), "groupMoreButton_0");
+        QVERIFY(grpMore);
+        QVERIFY(grpMore->width() >= 18.0);
+        const QPoint morePt = grpMore->mapToScene(QPointF(grpMore->width() / 2.0, grpMore->height() / 2.0)).toPoint();
+        QTest::mouseMove(window, morePt);
+        QTest::qWait(50);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, morePt);
+        auto *grpMenu = window->findChild<QObject *>("groupContextMenu");
+        QVERIFY(grpMenu);
+        QTRY_VERIFY(grpMenu->property("opened").toBool());
+        QVERIFY(grpMenu->property("width").toReal() >= 180.0);
+        maybeSave("group-context-menu");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!grpMenu->property("visible").toBool());
+
+        // Workspace switcher popup opens cleanly.
+        auto *wsBtn = item(window->contentItem(), "workspaceSwitcher");
+        QVERIFY(wsBtn);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          wsBtn->mapToScene(QPointF(wsBtn->width() / 2.0, wsBtn->height() / 2.0)).toPoint());
+        auto *wsPopup = window->findChild<QObject *>("workspacePopup");
+        QVERIFY(wsPopup);
+        QTRY_VERIFY(wsPopup->property("opened").toBool());
+        maybeSave("workspace-popup");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!wsPopup->property("visible").toBool());
+
+        // Modal dialog captures (host, credential, workspace, group default, delete, import).
+        auto *connDlg = window->findChild<QObject *>("connectionDialog");
+        QVERIFY(connDlg);
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        maybeSave("dialog-connection");
+        if (const QVariantMap webHost = backend.connections().value(1).toMap(); webHost.value("protocol").toString() == "web") {
+            QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(webHost)));
+            auto *credBox = window->findChild<QObject *>("connectionCredBox");
+            QVERIFY(credBox);
+            QTRY_VERIFY(!credBox->property("visible").toBool());
+        }
+        // Simulate adding/selecting custom credential on an RDP host and ensure modal never overflows window.
+        if (const QVariantMap rdpHost = backend.connections().value(2).toMap(); !rdpHost.isEmpty()) {
+            QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(rdpHost)));
+            connDlg->setProperty("selectedCredMode", QString("custom"));
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            maybeSave("dialog-connection-custom");
+            window->resize(1080, 620);
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            maybeSave("dialog-connection-short");
+            window->resize(860, 520);
+            QTRY_VERIFY(connDlg->property("height").toReal() <= window->height() - 8.0);
+            window->resize(1180, 730);
+        }
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+
+        // Settings modal configures standard connection defaults and applies them to New host.
+        auto *settingsBtn = window->findChild<QObject *>("settingsButton");
+        auto *settingsDlg = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsBtn && settingsDlg);
+        QMetaObject::invokeMethod(settingsDlg, "openSettings");
+        QTRY_VERIFY(settingsDlg->property("opened").toBool());
+        QVERIFY(settingsDlg->property("height").toReal() <= window->height() - 8.0);
+        maybeSave("dialog-settings");
+        auto *rdpFsTile = settingsDlg->findChild<QObject *>("settingsRdpFullscreenTile");
+        auto *rdpPortField = settingsDlg->findChild<QObject *>("settingsRdpPortField");
+        auto *settingsSaveBtn = settingsDlg->findChild<QObject *>("settingsSaveButton");
+        QVERIFY(rdpFsTile && rdpPortField && settingsSaveBtn);
+        rdpPortField->setProperty("text", QStringLiteral("3390"));
+        QMetaObject::invokeMethod(rdpFsTile, "toggled");
+        settingsDlg->setProperty("defaultProtocol", QStringLiteral("rdp"));
+        QMetaObject::invokeMethod(settingsDlg, "submit");
+        QTRY_VERIFY(!settingsDlg->property("visible").toBool());
+        QCOMPARE(backend.connectionDefaults().value("defaultProtocol").toString(), QString("rdp"));
+        QCOMPARE(backend.connectionDefaults().value("rdpPort").toInt(), 3390);
+        QCOMPARE(backend.connectionDefaults().value("rdpFullscreen").toBool(), true);
+        QMetaObject::invokeMethod(connDlg, "openNew", Q_ARG(QVariant, QString("")));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        QCOMPARE(connDlg->property("currentProtocol").toString(), QString("rdp"));
+        QCOMPARE(connDlg->findChild<QObject *>("dialogPortField")->property("text").toString(), QString("3390"));
+        // Regression: activating a device type must not break binding when reopening a host without one.
+        auto *typeBox = connDlg->findChild<QObject *>("dialogDeviceTypeBox");
+        QVERIFY(typeBox);
+        typeBox->setProperty("currentIndex", 5); // "router"
+        QMetaObject::invokeMethod(typeBox, "activated", Q_ARG(int, 5));
+        QCOMPARE(connDlg->property("selectedDeviceType").toString(), QString("router"));
+        QCOMPARE(typeBox->property("selectedType").toString(), QString("router"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        QVariantMap noTypeHost{{QStringLiteral("id"), QStringLiteral("tmp-no-type")},
+                               {QStringLiteral("name"), QStringLiteral("plain-host")},
+                               {QStringLiteral("protocol"), QStringLiteral("ssh")},
+                               {QStringLiteral("host"), QStringLiteral("10.0.0.5")}};
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, noTypeHost));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        QCOMPARE(connDlg->property("selectedDeviceType").toString(), QString());
+        QCOMPARE(typeBox->property("selectedType").toString(), QString());
+        QCOMPARE(typeBox->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        backend.resetConnectionDefaults();
+        QCOMPARE(backend.connectionDefaults().value("defaultProtocol").toString(), QString("ssh"));
+        QCOMPARE(backend.connectionDefaults().value("rdpPort").toInt(), 3389);
+        QCOMPARE(backend.connectionDefaults().value("rdpFullscreen").toBool(), false);
+
+        auto *wsDlg = window->findChild<QObject *>("workspaceDialog");
+        QVERIFY(wsDlg);
+        QMetaObject::invokeMethod(wsDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.activeWorkspace())));
+        QTRY_VERIFY(wsDlg->property("opened").toBool());
+        QVERIFY2(wsDlg->property("width").toReal() >= 400.0,
+                 qPrintable(QString("workspaceDialog too narrow: %1").arg(wsDlg->property("width").toReal())));
+        maybeSave("dialog-workspace");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!wsDlg->property("visible").toBool());
+
+        auto *grpDlg = window->findChild<QObject *>("groupCredDialog");
+        QVERIFY(grpDlg);
+        QMetaObject::invokeMethod(grpDlg, "openFor", Q_ARG(QVariant, QString("Cloud / Production")), Q_ARG(QVariant, QString()));
+        QTRY_VERIFY(grpDlg->property("opened").toBool());
+        maybeSave("dialog-group-cred");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!grpDlg->property("visible").toBool());
+
+        // Exercise and capture visual Folder creation & Folder picker dialogs.
+        auto *folderDlg = window->findChild<QObject *>("groupDialog");
+        QVERIFY(folderDlg);
+        QMetaObject::invokeMethod(folderDlg, "openCreate", Q_ARG(QVariant, QString("Cloud")), Q_ARG(QVariant, true));
+        QTRY_VERIFY(folderDlg->property("opened").toBool());
+        maybeSave("dialog-group-create");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!folderDlg->property("visible").toBool());
+
+        auto *pickerDlg = window->findChild<QObject *>("folderPickerDialog");
+        QVERIFY(pickerDlg);
+        QMetaObject::invokeMethod(pickerDlg, "openForHost",
+                                  Q_ARG(QVariant, QString("h1")),
+                                  Q_ARG(QVariant, QString("prod-app-01")),
+                                  Q_ARG(QVariant, QString("Cloud / Production")));
+        QTRY_VERIFY(pickerDlg->property("opened").toBool());
+        maybeSave("dialog-folder-picker");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!pickerDlg->property("visible").toBool());
+
+        QMetaObject::invokeMethod(credDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedCredential())));
+        QTRY_VERIFY(credDlg->property("opened").toBool());
+        maybeSave("dialog-credential");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!credDlg->property("visible").toBool());
+
+        QMetaObject::invokeMethod(delDlg, "openForHost", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(delDlg->property("opened").toBool());
+        maybeSave("dialog-delete");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!delDlg->property("visible").toBool());
+
+        // Selecting Custom override for VNC in ConnectionDialog displays Password and hides Username.
+        backend.setSelectedId("h8");
+        QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
+        QTRY_VERIFY(connDlg->property("opened").toBool());
+        connDlg->setProperty("selectedCredMode", QString("custom"));
+        auto *connUser = connDlg->findChild<QObject *>("connectionUserField");
+        auto *connPass = connDlg->findChild<QObject *>("connectionPasswordField");
+        QVERIFY(connUser && connPass);
+        QTRY_VERIFY(!connUser->property("visible").toBool());
+        QTRY_VERIFY(connPass->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("visible").toBool());
+        backend.setSelectedId("h1");
+
+        // Exercise and capture the native RDP login and Host unreachable dialogs.
+        auto *rdpDlg = window->findChild<QObject *>("rdpLoginDialog");
+        QVERIFY(rdpDlg);
+        QVariantMap sampleRdp{
+            {"id", "h3"},
+            {"name", "win-erp-01"},
+            {"displayTarget", "CORP\\admin@erp.internal.example"},
+            {"username", "admin"},
+            {"domain", "CORP"},
+            {"credentialId", "cred-corp"},
+            {"credentialName", "CORP Admin"},
+            {"canSaveKeyring", true},
+            {"probeState", "online"},
+            {"latencyMs", 6},
+        };
+        QMetaObject::invokeMethod(rdpDlg, "openFor", Q_ARG(QVariant, QVariant::fromValue(sampleRdp)));
+        QTRY_VERIFY(rdpDlg->property("opened").toBool());
+        maybeSave("dialog-rdp-login");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!rdpDlg->property("visible").toBool());
+
+        auto *unreachDlg = window->findChild<QObject *>("unreachableDialog");
+        QVERIFY(unreachDlg);
+        QMetaObject::invokeMethod(unreachDlg, "openUnreachable",
+                                  Q_ARG(QVariant, QString("h9")),
+                                  Q_ARG(QVariant, QString("core-switch-01")),
+                                  Q_ARG(QVariant, QString("web")),
+                                  Q_ARG(QVariant, QString("http://10.0.0.254")),
+                                  Q_ARG(QVariant, QString("Timed out reaching 10.0.0.254:80 — verify your network or VPN connection.")));
+        QTRY_VERIFY(unreachDlg->property("opened").toBool());
+        maybeSave("dialog-unreachable");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!unreachDlg->property("visible").toBool());
+
+        // Built-in VNC & RDP are always available; missing external client alert applies to SSH/Web.
+        backend.setToolFinder(fakeTools({}));
+        QVERIFY(backend.availableTools().value("vnc").toBool());
+        QVERIFY(backend.availableTools().value("rdp").toBool());
+        QVERIFY(!backend.availableTools().value("ssh").toBool());
+
+        // Missing SSH client alert displays the one-click Install openssh CTA button.
+        QMetaObject::invokeMethod(unreachDlg, "openLaunchError",
+                                  Q_ARG(QVariant, QString("h1")),
+                                  Q_ARG(QVariant, QString("prod-web-01")),
+                                  Q_ARG(QVariant, QString("ssh")),
+                                  Q_ARG(QVariant, QString("SSH client not installed — run: omarchy pkg add openssh.")));
+        QTRY_VERIFY(unreachDlg->property("opened").toBool());
+        auto *installBtn = window->findChild<QObject *>("installClientButton");
+        QVERIFY(installBtn);
+        QTRY_VERIFY(installBtn->property("visible").toBool());
+        maybeSave("dialog-missing-ssh");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!unreachDlg->property("visible").toBool());
+
+        // Select SSH host without OpenSSH installed to verify inspector missing-client card.
+        backend.setSelectedId("h1");
+        auto *inspBanner = item(window->contentItem(), "inspectorMissingToolBanner");
+        QVERIFY(inspBanner);
+        QTRY_VERIFY(inspBanner->isVisible());
+        maybeSave("inspector-missing-ssh");
+
+        // Both RDP and VNC hosts never show missing-client banner because both viewers are built in.
+        backend.setSelectedId("h3");
+        QTRY_VERIFY(!inspBanner->isVisible());
+        backend.setSelectedId("h8");
+        QTRY_VERIFY(!inspBanner->isVisible());
+        backend.setToolFinder(fakeTools({"ssh", "omarchy-launch-tui", "omarchy-launch-webapp"}));
+        backend.setSelectedId("h1");
+
+        // Accordion sorting modes (Group and Protocol) render section headers and toggle cleanly.
+        backend.setSortMode("group");
+        auto *connList = item(window->contentItem(), "connectionsList");
+        QVERIFY(connList);
+        QString firstGroupKey;
+        for (const QVariant &v : backend.hostRows()) {
+            const QVariantMap row = v.toMap();
+            if (row.value("rowType").toString() == "section") {
+                firstGroupKey = row.value("sectionKey").toString();
+                break;
+            }
+        }
+        QVERIFY(!firstGroupKey.isEmpty());
+        auto *secHeader = item(window->contentItem(), "sectionHeader_" + firstGroupKey);
+        QVERIFY(secHeader);
+        maybeSave("accordion-group");
+        const int rowsExpanded = backend.hostRows().size();
+        const QPoint secPt = secHeader->mapToScene(QPointF(secHeader->width() / 2.0, secHeader->height() / 2.0)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, secPt);
+        QTRY_VERIFY(backend.hostRows().size() < rowsExpanded);
+        QTRY_VERIFY((secHeader = item(window->contentItem(), "sectionHeader_" + firstGroupKey)) != nullptr);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          secHeader->mapToScene(QPointF(secHeader->width() / 2.0, secHeader->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.hostRows().size(), rowsExpanded);
+
+        backend.setSortMode("protocol");
+        QTRY_VERIFY(item(window->contentItem(), "sectionHeader_proto:ssh") != nullptr);
+        auto *offlinePill = item(window->contentItem(), "statusPill_h4");
+        QVERIFY(offlinePill);
+        QVERIFY(offlinePill->isVisible());
+        QVERIFY(offlinePill->width() <= 30.0);
+        maybeSave("accordion-protocol");
+
+        // Dragging side column dividers resizes panes and double-click resets to auto.
+        auto *sbPane = item(window->contentItem(), "sidebarPane");
+        auto *sbDiv = item(window->contentItem(), "sidebarDivider");
+        QVERIFY(sbPane && sbDiv);
+        const qreal sbStartW = sbPane->width();
+        const QPoint sbPt = sbDiv->mapToScene(QPointF(0.5, sbDiv->height() / 2.0)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, sbPt);
+        QTest::mouseMove(window, sbPt + QPoint(44, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, sbPt + QPoint(44, 0));
+        QTRY_VERIFY(backend.sidebarWidth() > static_cast<int>(sbStartW) + 20);
+        QTRY_COMPARE(qRound(sbPane->width()), backend.sidebarWidth());
+
+        auto *insPane = item(window->contentItem(), "inspectorPane");
+        auto *insDiv = item(window->contentItem(), "inspectorDivider");
+        QVERIFY(insPane && insDiv);
+        const qreal insStartW = insPane->width();
+        const QPoint insPt = insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, insPt);
+        QTest::mouseMove(window, insPt - QPoint(50, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, insPt - QPoint(50, 0));
+        QTRY_VERIFY(backend.inspectorWidth() > static_cast<int>(insStartW) + 20);
+        QTRY_COMPARE(qRound(insPane->width()), backend.inspectorWidth());
+
+        // Double-click resets custom widths back to responsive default (0).
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           sbDiv->mapToScene(QPointF(0.5, sbDiv->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.sidebarWidth(), 0);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                           insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint());
+        QTRY_COMPARE(backend.inspectorWidth(), 0);
+
+        // Responsive narrow window shrinks smoothly down to 640x480 without clipping the center pane
+        // or overlapping sidebar footer buttons.
+        auto verifySidebarFooter = [&]() {
+            auto *sb = item(window->contentItem(), "sidebarPane");
+            auto *newButton = item(sb, "newButton");
+            auto *transferButton = item(sb, "transferMenuButton");
+            auto *settingsButton = item(sb, "settingsButton");
+            auto *shortcutsButton = item(sb, "shortcutsButton");
+            QVERIFY(sb && newButton && transferButton && settingsButton && shortcutsButton);
+            const QRectF sbRect(sb->mapToScene(QPointF(0, 0)), QSizeF(sb->width(), sb->height()));
+            const QRectF newRect(newButton->mapToScene(QPointF(0, 0)), QSizeF(newButton->width(), newButton->height()));
+            const QRectF trRect(transferButton->mapToScene(QPointF(0, 0)), QSizeF(transferButton->width(), transferButton->height()));
+            const QRectF setRect(settingsButton->mapToScene(QPointF(0, 0)), QSizeF(settingsButton->width(), settingsButton->height()));
+            const QRectF scRect(shortcutsButton->mapToScene(QPointF(0, 0)), QSizeF(shortcutsButton->width(), shortcutsButton->height()));
+            QVERIFY2(newRect.left() >= sbRect.left() && newRect.right() <= sbRect.right(), "newButton overflows sidebar");
+            QVERIFY2(newRect.bottom() <= trRect.top() + 0.5, "newButton overlaps utility row");
+            QVERIFY2(trRect.right() <= setRect.left() + 0.5, "transferMenuButton overlaps settingsButton");
+            QVERIFY2(setRect.right() <= scRect.left() + 0.5, "settingsButton overlaps shortcutsButton");
+            QVERIFY2(trRect.left() >= sbRect.left() && scRect.right() <= sbRect.right(), "utility buttons overflow sidebar");
+            QVERIFY2(qAbs(trRect.center().y() - setRect.center().y()) < 1.0 && qAbs(setRect.center().y() - scRect.center().y()) < 1.0,
+                     qPrintable(QString("utility buttons misaligned vertically: tr=%1 set=%2 sc=%3")
+                                    .arg(trRect.center().y()).arg(setRect.center().y()).arg(scRect.center().y())));
+        };
+
+        // Transfer menu opens above the button and closes with Escape.
+        auto *transferBtnItem = item(window->contentItem(), "transferMenuButton");
+        auto *transferMenu = window->findChild<QObject *>("transferMenu");
+        QVERIFY(transferBtnItem && transferMenu);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          transferBtnItem->mapToScene(QPointF(transferBtnItem->width() / 2.0, transferBtnItem->height() / 2.0)).toPoint());
+        QTRY_VERIFY(transferMenu->property("opened").toBool());
+        maybeSave("transfer-menu");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!transferMenu->property("visible").toBool());
+
+        backend.setSortMode("group");
+        window->resize(640, 480);
+        QTRY_COMPARE(window->width(), 640);
+        QTRY_VERIFY(connList->width() >= 200.0);
+        verifySidebarFooter();
+        maybeSave("narrow-640x480");
+
+        window->resize(820, 520);
+        QTRY_COMPARE(window->width(), 820);
+        QTRY_VERIFY(connList->width() >= 260.0);
+        verifySidebarFooter();
+        maybeSave("narrow-820x520");
+
+        window->resize(1180, 730);
+        backend.setSortMode("name");
+
+        // Live shell.toml text scaling applies cleanly with zero QML warnings.
+        QVERIFY(write(dir.path() + "/shell.toml", "[font]\nbase-size = 14\n"));
+        QTRY_COMPARE(theme.textSize(), 14);
+        QTRY_VERIFY(connList->width() >= 400.0);
+        verifySidebarFooter();
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+};
+
+QTEST_MAIN(UiTests)
+#include "ui_tests.moc"

@@ -389,27 +389,7 @@ void VncSession::onBell(rfbClient *client) {
 }
 
 void VncSession::runWorker(quint64 generation) {
-    rfbClient *client = nullptr;
-    bool connectedOk = false;
-
-    for (int attempt = 0; attempt < 2 && !m_stopRequested.load(); ++attempt) {
-        if (attempt > 0)
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-
-        t_lastVncError.clear();
-        t_vncLogLines.clear();
-        m_authPromptTriggered.store(false);
-        m_authUsernameRequired.store(false);
-
-        client = rfbGetClient(8, 3, 4);
-        if (!client) {
-            QMetaObject::invokeMethod(this, [this, generation]() {
-                if (m_generation.load() == generation)
-                    setSessionState(QStringLiteral("error"), tr("Could not allocate VNC client."));
-            }, Qt::QueuedConnection);
-            return;
-        }
-
+    auto configureClient = [&](rfbClient *client, CredentialCtx *credCtx) {
         // Little-endian xRGB layout matching QImage::Format_RGB32 directly.
         client->format.bitsPerPixel = 32;
         client->format.depth = 24;
@@ -440,17 +420,8 @@ void VncSession::runWorker(quint64 generation) {
         client->serverHost = strdup(hostBytes.constData());
         client->serverPort = m_port;
 
-        CredentialCtx credCtx{
-            this,
-            m_username,
-            m_password,
-            m_ignoreCert,
-            &m_authPromptTriggered,
-            &m_authUsernameRequired,
-        };
-
         rfbClientSetClientData(client, &kSessionTag, this);
-        rfbClientSetClientData(client, &kCredCtxTag, &credCtx);
+        rfbClientSetClientData(client, &kCredCtxTag, credCtx);
 
         client->MallocFrameBuffer = &VncClientBridge::mallocFrameBuffer;
         client->GotFrameBufferUpdate = &VncSession::onGotFrameBufferUpdate;
@@ -460,33 +431,9 @@ void VncSession::runWorker(quint64 generation) {
         client->GotXCutText = &VncSession::onGotXCutText;
         client->GotXCutTextUTF8 = &VncSession::onGotXCutTextUtf8;
         client->Bell = &VncSession::onBell;
+    };
 
-        char progName[] = "uplink";
-        char *argv[] = {progName, nullptr};
-        int argc = 1;
-
-        QElapsedTimer attemptTimer;
-        attemptTimer.start();
-        if (rfbInitClient(client, &argc, argv)) {
-            connectedOk = true;
-            break;
-        }
-        client = nullptr; // rfbInitClient already freed client on failure.
-
-        if (m_stopRequested.load() || m_authPromptTriggered.load())
-            break;
-        // Embedded/PLC VNC servers may refuse an immediate reconnect within ~50ms
-        // after a prior socket closed; retry once after a short cooldown — never
-        // after a multi-second timeout to an unreachable host.
-        if (attemptTimer.elapsed() > 1500
-            || !t_lastVncError.contains(QStringLiteral("ConnectClientToTcpAddr"), Qt::CaseInsensitive))
-            break;
-    }
-
-    if (!connectedOk || !client) {
-        if (m_stopRequested.load())
-            return;
-
+    auto reportConnectFailure = [&]() {
         const bool authNeeded = m_authPromptTriggered.load();
         const bool needsUser = m_authUsernameRequired.load();
         const bool wrongPass = authNeeded && m_hadPasswordForAttempt.load();
@@ -515,25 +462,9 @@ void VncSession::runWorker(quint64 generation) {
                 setSessionState(QStringLiteral("error"), msg, false, fullDiag);
             }
         }, Qt::QueuedConnection);
-        return;
-    }
+    };
 
-    const int w = client->width;
-    const int h = client->height;
-    const QString desktop = client->desktopName ? QString::fromUtf8(client->desktopName) : QString();
-    const QString initDiag = t_vncLogLines.join(QLatin1Char('\n'));
-    QMetaObject::invokeMethod(this, [this, generation, w, h, desktop, initDiag]() {
-        if (m_generation.load() != generation)
-            return;
-        m_remoteWidth = w;
-        m_remoteHeight = h;
-        if (!desktop.isEmpty())
-            m_desktopName = desktop;
-        emit desktopInfoChanged();
-        setSessionState(QStringLiteral("connected"), {}, false, initDiag);
-    }, Qt::QueuedConnection);
-
-    while (!m_stopRequested.load()) {
+    auto dispatchOutgoing = [&](rfbClient *client) {
         std::deque<OutgoingEvent> batch;
         {
             QMutexLocker locker(&m_queueMutex);
@@ -567,44 +498,125 @@ void VncSession::runWorker(quint64 generation) {
                 break;
             }
         }
+    };
 
-        const int waitRes = WaitForMessage(client, 15000);
-        if (waitRes < 0) {
-            if (!m_stopRequested.load()) {
-                const QString errLog = t_lastVncError;
-                const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
-                qWarning().noquote() << "Uplink VNC connection lost for" << targetDisplay() << ":" << errLog;
-                QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
-                    if (m_generation.load() != generation)
-                        return;
-                    const QString msg = errLog.isEmpty()
-                        ? tr("VNC connection lost.")
-                        : errLog;
-                    setSessionState(QStringLiteral("error"), msg, false, fullDiag);
-                }, Qt::QueuedConnection);
-            }
-            break;
-        }
-        if (waitRes > 0) {
-            if (!HandleRFBServerMessage(client)) {
+    auto runEventLoop = [&](rfbClient *client) {
+        while (!m_stopRequested.load()) {
+            dispatchOutgoing(client);
+
+            const int waitRes = WaitForMessage(client, 15000);
+            if (waitRes < 0) {
                 if (!m_stopRequested.load()) {
                     const QString errLog = t_lastVncError;
                     const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
-                    qWarning().noquote() << "Uplink VNC closed for" << targetDisplay() << ":" << errLog;
+                    qWarning().noquote() << "Uplink VNC connection lost for" << targetDisplay() << ":" << errLog;
                     QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
                         if (m_generation.load() != generation)
                             return;
                         const QString msg = errLog.isEmpty()
-                            ? tr("Remote VNC server closed the connection.")
+                            ? tr("VNC connection lost.")
                             : errLog;
-                        setSessionState(QStringLiteral("disconnected"), msg, false, fullDiag);
+                        setSessionState(QStringLiteral("error"), msg, false, fullDiag);
                     }, Qt::QueuedConnection);
                 }
                 break;
             }
+            if (waitRes > 0) {
+                if (!HandleRFBServerMessage(client)) {
+                    if (!m_stopRequested.load()) {
+                        const QString errLog = t_lastVncError;
+                        const QString fullDiag = t_vncLogLines.join(QLatin1Char('\n'));
+                        qWarning().noquote() << "Uplink VNC closed for" << targetDisplay() << ":" << errLog;
+                        QMetaObject::invokeMethod(this, [this, generation, errLog, fullDiag]() {
+                            if (m_generation.load() != generation)
+                                return;
+                            const QString msg = errLog.isEmpty()
+                                ? tr("Remote VNC server closed the connection.")
+                                : errLog;
+                            setSessionState(QStringLiteral("disconnected"), msg, false, fullDiag);
+                        }, Qt::QueuedConnection);
+                    }
+                    break;
+                }
+            }
         }
+    };
+
+    rfbClient *client = nullptr;
+    bool connectedOk = false;
+
+    for (int attempt = 0; attempt < 2 && !m_stopRequested.load(); ++attempt) {
+        if (attempt > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        t_lastVncError.clear();
+        t_vncLogLines.clear();
+        m_authPromptTriggered.store(false);
+        m_authUsernameRequired.store(false);
+
+        client = rfbGetClient(8, 3, 4);
+        if (!client) {
+            QMetaObject::invokeMethod(this, [this, generation]() {
+                if (m_generation.load() == generation)
+                    setSessionState(QStringLiteral("error"), tr("Could not allocate VNC client."));
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        CredentialCtx credCtx{
+            this,
+            m_username,
+            m_password,
+            m_ignoreCert,
+            &m_authPromptTriggered,
+            &m_authUsernameRequired,
+        };
+        configureClient(client, &credCtx);
+
+        char progName[] = "uplink";
+        char *argv[] = {progName, nullptr};
+        int argc = 1;
+
+        QElapsedTimer attemptTimer;
+        attemptTimer.start();
+        if (rfbInitClient(client, &argc, argv)) {
+            connectedOk = true;
+            break;
+        }
+        client = nullptr; // rfbInitClient already freed client on failure.
+
+        if (m_stopRequested.load() || m_authPromptTriggered.load())
+            break;
+        // Embedded/PLC VNC servers may refuse an immediate reconnect within ~50ms
+        // after a prior socket closed; retry once after a short cooldown — never
+        // after a multi-second timeout to an unreachable host.
+        if (attemptTimer.elapsed() > 1500
+            || !t_lastVncError.contains(QStringLiteral("ConnectClientToTcpAddr"), Qt::CaseInsensitive))
+            break;
     }
 
+    if (!connectedOk || !client) {
+        if (!m_stopRequested.load())
+            reportConnectFailure();
+        return;
+    }
+
+    const int w = client->width;
+    const int h = client->height;
+    const QString desktop = client->desktopName ? QString::fromUtf8(client->desktopName) : QString();
+    const QString initDiag = t_vncLogLines.join(QLatin1Char('\n'));
+    QMetaObject::invokeMethod(this, [this, generation, w, h, desktop, initDiag]() {
+        if (m_generation.load() != generation)
+            return;
+        m_remoteWidth = w;
+        m_remoteHeight = h;
+        if (!desktop.isEmpty())
+            m_desktopName = desktop;
+        emit desktopInfoChanged();
+        setSessionState(QStringLiteral("connected"), {}, false, initDiag);
+    }, Qt::QueuedConnection);
+
+    runEventLoop(client);
     rfbClientCleanup(client);
 }
 

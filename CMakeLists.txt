@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(uplink VERSION 0.9.13 LANGUAGES CXX)
+project(uplink VERSION 0.9.14 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,10 +34,12 @@ target_link_libraries(uplink PRIVATE uplink_core)
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
-add_executable(uplink_tests tests/uplink_tests.cpp src/resources.qrc)
-target_link_libraries(uplink_tests PRIVATE uplink_core Qt6::Test PkgConfig::VNC_SERVER PkgConfig::FREERDP_SERVER3)
-add_test(NAME uplink_tests COMMAND uplink_tests)
-set_tests_properties(uplink_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+foreach(suite workspace_cli ui viewer)
+  add_executable(uplink_${suite}_tests tests/${suite}_tests.cpp tests/test_helpers.h src/resources.qrc)
+  target_link_libraries(uplink_${suite}_tests PRIVATE uplink_core Qt6::Test PkgConfig::VNC_SERVER PkgConfig::FREERDP_SERVER3)
+  add_test(NAME ${suite}_tests COMMAND uplink_${suite}_tests)
+  set_tests_properties(${suite}_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endforeach()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

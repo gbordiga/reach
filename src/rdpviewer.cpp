@@ -1194,58 +1194,117 @@ void RdpSession::runWorker(quint64 generation) {
         m_wakeEventHandle = ctx->wakeEvent;
     }
 
-    const QSize initialSize = clampRemoteDimensions(m_initialWidth, m_initialHeight);
-    const QByteArray hostUtf8 = m_host.toUtf8();
-    const QByteArray localHostUtf8 = QHostInfo::localHostName().left(15).toUtf8();
+    auto configureSettings = [&]() {
+        const QSize initialSize = clampRemoteDimensions(m_initialWidth, m_initialHeight);
+        const QByteArray hostUtf8 = m_host.toUtf8();
+        const QByteArray localHostUtf8 = QHostInfo::localHostName().left(15).toUtf8();
 
-    bool settingsOk = true;
-    settingsOk &= freerdp_settings_set_string(settings, FreeRDP_ServerHostname, hostUtf8.constData()) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, static_cast<UINT32>(m_port)) == TRUE;
-    if (!localHostUtf8.isEmpty())
-        settingsOk &= freerdp_settings_set_string(settings, FreeRDP_ClientHostname, localHostUtf8.constData()) == TRUE;
-    if (!m_username.isEmpty())
-        settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Username, m_username.toUtf8().constData()) == TRUE;
-    if (!m_password.isEmpty())
-        settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Password, m_password.toUtf8().constData()) == TRUE;
-    if (!m_domain.isEmpty())
-        settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Domain, m_domain.toUtf8().constData()) == TRUE;
+        bool settingsOk = true;
+        settingsOk &= freerdp_settings_set_string(settings, FreeRDP_ServerHostname, hostUtf8.constData()) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, static_cast<UINT32>(m_port)) == TRUE;
+        if (!localHostUtf8.isEmpty())
+            settingsOk &= freerdp_settings_set_string(settings, FreeRDP_ClientHostname, localHostUtf8.constData()) == TRUE;
+        if (!m_username.isEmpty())
+            settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Username, m_username.toUtf8().constData()) == TRUE;
+        if (!m_password.isEmpty())
+            settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Password, m_password.toUtf8().constData()) == TRUE;
+        if (!m_domain.isEmpty())
+            settingsOk &= freerdp_settings_set_string(settings, FreeRDP_Domain, m_domain.toUtf8().constData()) == TRUE;
 
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, static_cast<UINT32>(initialSize.width())) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, static_cast<UINT32>(initialSize.height())) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, m_desktopScaleFactor) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, m_deviceScaleFactor) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, m_ignoreCert ? TRUE : FALSE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoAcceptCertificate, m_ignoreCert ? TRUE : FALSE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate,
-                                           m_dynamicResolution ? TRUE : FALSE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, m_audioEnabled ? TRUE : FALSE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FastPathOutput, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FastPathInput, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_UnicodeInput, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FrameMarkerCommandEnabled, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_BitmapCacheEnabled, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_TcpKeepAlive, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE) == TRUE;
-    settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_AutoReconnectMaxRetries, 5) == TRUE;
-    settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_GrabKeyboard, FALSE) == TRUE;
-    Q_UNUSED(settingsOk);
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, static_cast<UINT32>(initialSize.width())) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, static_cast<UINT32>(initialSize.height())) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, m_desktopScaleFactor) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, m_deviceScaleFactor) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, m_ignoreCert ? TRUE : FALSE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoAcceptCertificate, m_ignoreCert ? TRUE : FALSE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate,
+                                               m_dynamicResolution ? TRUE : FALSE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, m_audioEnabled ? TRUE : FALSE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FastPathOutput, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FastPathInput, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_UnicodeInput, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_FrameMarkerCommandEnabled, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_BitmapCacheEnabled, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_TcpKeepAlive, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE) == TRUE;
+        settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_AutoReconnectMaxRetries, 5) == TRUE;
+        settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_GrabKeyboard, FALSE) == TRUE;
+        Q_UNUSED(settingsOk);
+    };
 
-    const bool connected = freerdp_connect(instance) == TRUE;
-    if (connected && !m_stopRequested.load() && m_generation.load() == generation) {
-        QMetaObject::invokeMethod(this, [this, generation]() {
-            if (m_generation.load() == generation)
-                setSessionState(QStringLiteral("connected"));
-        }, Qt::QueuedConnection);
+    auto dispatchOutgoing = [&]() {
+        std::deque<OutgoingEvent> batch;
+        {
+            QMutexLocker locker(&m_queueMutex);
+            batch.swap(m_outgoing);
+        }
+        for (const OutgoingEvent &ev : batch) {
+            if (m_stopRequested.load() || m_generation.load() != generation)
+                break;
+            switch (ev.type) {
+            case OutgoingEvent::Mouse:
+                if (context->input) {
+                    (void)freerdp_input_send_mouse_event(
+                        context->input, ev.flags,
+                        static_cast<UINT16>(std::max(0, ev.x)),
+                        static_cast<UINT16>(std::max(0, ev.y)));
+                }
+                break;
+            case OutgoingEvent::ExtendedMouse:
+                if (context->input) {
+                    (void)freerdp_input_send_extended_mouse_event(
+                        context->input, ev.flags,
+                        static_cast<UINT16>(std::max(0, ev.x)),
+                        static_cast<UINT16>(std::max(0, ev.y)));
+                }
+                break;
+            case OutgoingEvent::Key:
+                if (context->input) {
+                    if (ev.scancode == RDP_SCANCODE_PAUSE) {
+                        if (ev.down)
+                            (void)freerdp_input_send_keyboard_pause_event(context->input);
+                    } else {
+                        (void)freerdp_input_send_keyboard_event_ex(
+                            context->input, ev.down ? TRUE : FALSE, FALSE, ev.scancode);
+                    }
+                }
+                break;
+            case OutgoingEvent::UnicodeKey:
+                if (context->input) {
+                    (void)freerdp_input_send_unicode_keyboard_event(
+                        context->input, ev.down ? 0 : KBD_FLAGS_RELEASE, ev.unicodeChar);
+                }
+                break;
+            case OutgoingEvent::Resize:
+                if (ctx->disp && ctx->disp->SendMonitorLayout) {
+                    (void)sendMonitorLayout(ctx, ev.width, ev.height,
+                                            ev.desktopScaleFactor, ev.deviceScaleFactor);
+                } else {
+                    ctx->hasPendingResize = true;
+                    ctx->pendingResizeW = ev.width;
+                    ctx->pendingResizeH = ev.height;
+                    ctx->pendingDesktopScale = ev.desktopScaleFactor;
+                    ctx->pendingDeviceScale = ev.deviceScaleFactor;
+                }
+                break;
+            case OutgoingEvent::ClipboardAdvertise:
+                if (ctx->cliprdr && ctx->cliprdrReady)
+                    (void)RdpCallbacks::sendCliprdrFormatList(ctx->cliprdr);
+                break;
+            }
+        }
+    };
 
+    auto runEventLoop = [&]() {
         while (!m_stopRequested.load() && m_generation.load() == generation
                && !freerdp_shall_disconnect_context(context)) {
             HANDLE handles[MAXIMUM_WAIT_OBJECTS]{};
@@ -1262,71 +1321,84 @@ void RdpSession::runWorker(quint64 generation) {
             if (ctx->wakeEvent)
                 (void)ResetEvent(ctx->wakeEvent);
 
-            // Drain outgoing UI input, resize, and clipboard events.
-            std::deque<OutgoingEvent> batch;
-            {
-                QMutexLocker locker(&m_queueMutex);
-                batch.swap(m_outgoing);
-            }
-            for (const OutgoingEvent &ev : batch) {
-                if (m_stopRequested.load() || m_generation.load() != generation)
-                    break;
-                switch (ev.type) {
-                case OutgoingEvent::Mouse:
-                    if (context->input) {
-                        (void)freerdp_input_send_mouse_event(
-                            context->input, ev.flags,
-                            static_cast<UINT16>(std::max(0, ev.x)),
-                            static_cast<UINT16>(std::max(0, ev.y)));
-                    }
-                    break;
-                case OutgoingEvent::ExtendedMouse:
-                    if (context->input) {
-                        (void)freerdp_input_send_extended_mouse_event(
-                            context->input, ev.flags,
-                            static_cast<UINT16>(std::max(0, ev.x)),
-                            static_cast<UINT16>(std::max(0, ev.y)));
-                    }
-                    break;
-                case OutgoingEvent::Key:
-                    if (context->input) {
-                        if (ev.scancode == RDP_SCANCODE_PAUSE) {
-                            if (ev.down)
-                                (void)freerdp_input_send_keyboard_pause_event(context->input);
-                        } else {
-                            (void)freerdp_input_send_keyboard_event_ex(
-                                context->input, ev.down ? TRUE : FALSE, FALSE, ev.scancode);
-                        }
-                    }
-                    break;
-                case OutgoingEvent::UnicodeKey:
-                    if (context->input) {
-                        (void)freerdp_input_send_unicode_keyboard_event(
-                            context->input, ev.down ? 0 : KBD_FLAGS_RELEASE, ev.unicodeChar);
-                    }
-                    break;
-                case OutgoingEvent::Resize:
-                    if (ctx->disp && ctx->disp->SendMonitorLayout) {
-                        (void)sendMonitorLayout(ctx, ev.width, ev.height,
-                                                ev.desktopScaleFactor, ev.deviceScaleFactor);
-                    } else {
-                        ctx->hasPendingResize = true;
-                        ctx->pendingResizeW = ev.width;
-                        ctx->pendingResizeH = ev.height;
-                        ctx->pendingDesktopScale = ev.desktopScaleFactor;
-                        ctx->pendingDeviceScale = ev.deviceScaleFactor;
-                    }
-                    break;
-                case OutgoingEvent::ClipboardAdvertise:
-                    if (ctx->cliprdr && ctx->cliprdrReady)
-                        (void)RdpCallbacks::sendCliprdrFormatList(ctx->cliprdr);
-                    break;
-                }
-            }
+            dispatchOutgoing();
 
             if (!freerdp_check_event_handles(context))
                 break;
         }
+    };
+
+    auto reportOutcome = [&](bool connected, UINT32 lastErr, UINT32 errInfo, const QString &diag) {
+        const bool certPrompt = m_certPromptTriggered.load();
+        const bool authFailure = m_authPromptTriggered.load() || isAuthFailureCode(lastErr);
+        const bool needUser = m_authUsernameRequired.load() || m_username.isEmpty();
+
+        if (certPrompt && !m_ignoreCert) {
+            const QString msg = tr("The server certificate for %1:%2 does not match the stored fingerprint.")
+                                    .arg(m_host)
+                                    .arg(m_port);
+            QMetaObject::invokeMethod(this, [this, generation, msg, diag]() {
+                if (m_generation.load() == generation)
+                    setSessionState(QStringLiteral("cert_required"), msg, false, diag);
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        if (authFailure) {
+            const QString msg = (lastErr == FREERDP_ERROR_CONNECT_WRONG_PASSWORD
+                                 || lastErr == FREERDP_ERROR_CONNECT_LOGON_FAILURE
+                                 || lastErr == FREERDP_ERROR_AUTHENTICATION_FAILED)
+                ? tr("Authentication failed — check your username, domain, or password.")
+                : tr("Enter credentials for %1:%2.").arg(m_host).arg(m_port);
+            QMetaObject::invokeMethod(this, [this, generation, msg, needUser, diag]() {
+                if (m_generation.load() == generation)
+                    setSessionState(QStringLiteral("auth_required"), msg, needUser, diag);
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        if (connected) {
+            // Server or remote user signed out / closed cleanly unless error info reports a fault.
+            if (errInfo == 0
+                || errInfo == ERRINFO_LOGOFF_BY_USER
+                || errInfo == ERRINFO_RPC_INITIATED_DISCONNECT
+                || errInfo == ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER
+                || errInfo == ERRINFO_RPC_INITIATED_LOGOFF) {
+                QMetaObject::invokeMethod(this, [this, generation, diag]() {
+                    if (m_generation.load() == generation)
+                        setSessionState(QStringLiteral("disconnected"), {}, false, diag);
+                }, Qt::QueuedConnection);
+                return;
+            }
+        }
+
+        QString errMsg;
+        if (lastErr != FREERDP_ERROR_SUCCESS) {
+            const char *str = freerdp_get_last_error_string(lastErr);
+            if (str && str[0] != '\0')
+                errMsg = QString::fromUtf8(str);
+        }
+        if (errMsg.isEmpty() && !localLogLines.isEmpty())
+            errMsg = localLogLines.last();
+        if (errMsg.isEmpty())
+            errMsg = tr("Unable to connect to RDP server %1:%2.").arg(m_host).arg(m_port);
+
+        QMetaObject::invokeMethod(this, [this, generation, errMsg, diag]() {
+            if (m_generation.load() == generation)
+                setSessionState(QStringLiteral("error"), errMsg, false, diag);
+        }, Qt::QueuedConnection);
+    };
+
+    configureSettings();
+
+    const bool connected = freerdp_connect(instance) == TRUE;
+    if (connected && !m_stopRequested.load() && m_generation.load() == generation) {
+        QMetaObject::invokeMethod(this, [this, generation]() {
+            if (m_generation.load() == generation)
+                setSessionState(QStringLiteral("connected"));
+        }, Qt::QueuedConnection);
+
+        runEventLoop();
     }
 
     const UINT32 lastErr = freerdp_get_last_error(context);
@@ -1355,64 +1427,7 @@ void RdpSession::runWorker(quint64 generation) {
     if (m_stopRequested.load() || m_generation.load() != generation)
         return;
 
-    const bool certPrompt = m_certPromptTriggered.load();
-    const bool authFailure = m_authPromptTriggered.load() || isAuthFailureCode(lastErr);
-    const bool needUser = m_authUsernameRequired.load() || m_username.isEmpty();
-
-    if (certPrompt && !m_ignoreCert) {
-        const QString msg = tr("The server certificate for %1:%2 does not match the stored fingerprint.")
-                                .arg(m_host)
-                                .arg(m_port);
-        QMetaObject::invokeMethod(this, [this, generation, msg, diag]() {
-            if (m_generation.load() == generation)
-                setSessionState(QStringLiteral("cert_required"), msg, false, diag);
-        }, Qt::QueuedConnection);
-        return;
-    }
-
-    if (authFailure) {
-        const QString msg = (lastErr == FREERDP_ERROR_CONNECT_WRONG_PASSWORD
-                             || lastErr == FREERDP_ERROR_CONNECT_LOGON_FAILURE
-                             || lastErr == FREERDP_ERROR_AUTHENTICATION_FAILED)
-            ? tr("Authentication failed — check your username, domain, or password.")
-            : tr("Enter credentials for %1:%2.").arg(m_host).arg(m_port);
-        QMetaObject::invokeMethod(this, [this, generation, msg, needUser, diag]() {
-            if (m_generation.load() == generation)
-                setSessionState(QStringLiteral("auth_required"), msg, needUser, diag);
-        }, Qt::QueuedConnection);
-        return;
-    }
-
-    if (connected) {
-        // Server or remote user signed out / closed cleanly unless error info reports a fault.
-        if (errInfo == 0
-            || errInfo == ERRINFO_LOGOFF_BY_USER
-            || errInfo == ERRINFO_RPC_INITIATED_DISCONNECT
-            || errInfo == ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER
-            || errInfo == ERRINFO_RPC_INITIATED_LOGOFF) {
-            QMetaObject::invokeMethod(this, [this, generation, diag]() {
-                if (m_generation.load() == generation)
-                    setSessionState(QStringLiteral("disconnected"), {}, false, diag);
-            }, Qt::QueuedConnection);
-            return;
-        }
-    }
-
-    QString errMsg;
-    if (lastErr != FREERDP_ERROR_SUCCESS) {
-        const char *str = freerdp_get_last_error_string(lastErr);
-        if (str && str[0] != '\0')
-            errMsg = QString::fromUtf8(str);
-    }
-    if (errMsg.isEmpty() && !localLogLines.isEmpty())
-        errMsg = localLogLines.last();
-    if (errMsg.isEmpty())
-        errMsg = tr("Unable to connect to RDP server %1:%2.").arg(m_host).arg(m_port);
-
-    QMetaObject::invokeMethod(this, [this, generation, errMsg, diag]() {
-        if (m_generation.load() == generation)
-            setSessionState(QStringLiteral("error"), errMsg, false, diag);
-    }, Qt::QueuedConnection);
+    reportOutcome(connected, lastErr, errInfo, diag);
 }
 
 quint32 RdpSession::x11KeycodeToRdpScancode(quint32 keycode) {

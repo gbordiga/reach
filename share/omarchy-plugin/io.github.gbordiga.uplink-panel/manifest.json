@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.gbordiga.uplink-panel",
   "name": "uplink-panel",
-  "version": "0.9.13",
+  "version": "0.9.14",
   "author": "gbordiga",
   "license": "MIT",
   "description": "Quick-launch favorite SSH, RDP, VNC, and web connections across all Uplink workspaces from the Omarchy bar.",
