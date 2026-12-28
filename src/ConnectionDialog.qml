@@ -376,6 +376,8 @@ Dialog {
         }
     }
 
+    property string saveError: ""
+
     function submit() {
         const host = hostField.text.trim()
         if (host === "") {
@@ -407,15 +409,21 @@ Dialog {
             notes: notesField.text
         }
         const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && effMode !== "custom")
-        if (editing)
-            backend.updateConnection(editId, payload, webProto ? "" : passwordField.text, removePwd)
-        else
-            backend.addConnection(payload, webProto ? "" : passwordField.text)
+        const saved = editing
+            ? backend.updateConnection(editId, payload, webProto ? "" : passwordField.text, removePwd)
+            : backend.addConnection(payload, webProto ? "" : passwordField.text) !== ""
+        if (!saved) {
+            saveError = backend.statusMessage
+            return
+        }
         passwordField.text = ""
         close()
     }
 
-    onOpened: nameField.forceActiveFocus()
+    onOpened: {
+        saveError = ""
+        nameField.forceActiveFocus()
+    }
 
     header: Control {
         padding: 0
@@ -1095,7 +1103,14 @@ Dialog {
                 Layout.bottomMargin: 14
                 spacing: 8
 
-                Item { Layout.fillWidth: true }
+                Label {
+                    Layout.fillWidth: true
+                    text: dlg.saveError
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: theme.fontPx(11)
+                    color: theme.colors.red || theme.foreground
+                }
 
                 Button {
                     id: connCancelBtn

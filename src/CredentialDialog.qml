@@ -150,6 +150,8 @@ Dialog {
         open()
     }
 
+    property string saveError: ""
+
     function submit() {
         const name = nameField.text.trim()
         if (name === "") {
@@ -164,15 +166,21 @@ Dialog {
             keyFile: keyField.text.trim(),
             notes: notesField.text
         }
-        if (editing)
-            backend.updateCredential(editId, payload, secretField.text, clearSecretChecked)
-        else
-            backend.addCredential(payload, secretField.text)
+        const saved = editing
+            ? backend.updateCredential(editId, payload, secretField.text, clearSecretChecked)
+            : backend.addCredential(payload, secretField.text) !== ""
+        if (!saved) {
+            saveError = backend.statusMessage
+            return
+        }
         secretField.text = ""
         close()
     }
 
-    onOpened: nameField.forceActiveFocus()
+    onOpened: {
+        saveError = ""
+        nameField.forceActiveFocus()
+    }
 
     header: Control {
         padding: 0
@@ -528,7 +536,14 @@ Dialog {
                 Layout.bottomMargin: 14
                 spacing: 8
 
-                Item { Layout.fillWidth: true }
+                Label {
+                    Layout.fillWidth: true
+                    text: dlg.saveError
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: theme.fontPx(11)
+                    color: theme.colors.red || theme.foreground
+                }
 
                 Button {
                     id: credCancelBtn

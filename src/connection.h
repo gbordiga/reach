@@ -231,41 +231,8 @@ using ToolFinder = std::function<QString(const QString &)>;
 
 ToolFinder defaultToolFinder();
 
-QString defaultConfigDir();
-QString defaultWorkspacesDir();
-QString defaultConfigPath();
-QString defaultStatePath();
-QString workspaceSlugPath(const QString &workspacesDir, const QString &nameOrSlug);
-
 QString expandUserPath(const QString &path);
 bool isKeyFileMissingLocal(const QString &keyFile);
-QString fileContentHash(const QString &path);
-bool isPathReadOnly(const QString &path);
-QString canonicalWorkspacePath(const QString &path);
-
-bool loadAppState(const QString &statePath, AppState *out);
-bool saveAppState(const QString &statePath, const AppState &state);
-void applyLocalWorkspaceState(WorkspaceData &ws, const LocalWorkspaceState &local,
-                              bool hasSavedState, bool trustFileKeyringFlag);
-void captureLocalWorkspaceState(const WorkspaceData &ws, LocalWorkspaceState &local);
-
-struct DiscoveredWorkspace {
-    QString slug;
-    WorkspaceData ws;
-};
-
-QList<DiscoveredWorkspace> loadAllWorkspaces(
-    const QString &workspacesDir,
-    const AppState &state,
-    QHash<QString, LocalWorkspaceState> *migratedOut = nullptr);
-
-bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error);
-bool saveWorkspaceFile(const QString &path, const WorkspaceData &ws, QString *error,
-                       const SaveWorkspaceOptions &opts = {});
-
-// Legacy convenience wrappers kept for single-file callers/tests.
-bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *error);
-bool saveConnectionsJson(const QString &path, const QList<Connection> &connections, QString *error);
 
 bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *stats, QString *error);
 bool importSshConfigFile(const QString &path, QList<Connection> *out, ImportStats *stats, QString *error);
@@ -280,6 +247,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
 void removeCredentialReferences(WorkspaceData &ws, const QString &credId);
 void mergeGroups(QList<GroupConfig> &dst, const QList<GroupConfig> &src);
+void mergeImportedWorkspace(WorkspaceData &destination, WorkspaceData imported);
 QString extractProxyJumpFromExtraArgs(const QString &extraArgs);
 
 bool launchDetachedWithStdin(const QString &program, const QStringList &args,

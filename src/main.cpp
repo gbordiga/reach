@@ -69,10 +69,15 @@ int main(int argc, char *argv[]) {
         // Optional flags open a workspace/host directly (used by the Omarchy bar plugin).
         // A bare file argument opens/imports an .rtsz or .json file directly.
         QString importArg;
+        const QString workspacePrefix = QStringLiteral("--workspace=");
         for (int i = 1; i < rawArgs.size(); ++i) {
             const QString arg = rawArgs.at(i);
             if (arg == QStringLiteral("--workspace") && i + 1 < rawArgs.size()) {
                 openWorkspaceArg = rawArgs.at(++i);
+                continue;
+            }
+            if (arg.startsWith(workspacePrefix)) {
+                openWorkspaceArg = arg.mid(workspacePrefix.size());
                 continue;
             }
             if (arg == QStringLiteral("--connect") && i + 1 < rawArgs.size()) {

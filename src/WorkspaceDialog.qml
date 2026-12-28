@@ -225,6 +225,8 @@ Dialog {
         open()
     }
 
+    property string saveError: ""
+
     function submit() {
         if (!fieldsEditable) {
             close()
@@ -235,23 +237,27 @@ Dialog {
             nameField.forceActiveFocus()
             return
         }
-        if (editing) {
-            backend.updateWorkspace(editId, name, selectedColor, selectedDefaultCredId, notesField.text)
-            close()
-        } else if (createExternal) {
-            if (newFilePath === "") {
-                backend.openPickNewWorkspaceFile(name)
-                return
-            }
-            if (backend.createSharedWorkspace(newFilePath, name, selectedColor, notesField.text) !== "")
-                close()
-        } else {
-            backend.createWorkspace(name, selectedColor, notesField.text)
-            close()
+        if (!editing && createExternal && newFilePath === "") {
+            backend.openPickNewWorkspaceFile(name)
+            return
         }
+        let saved
+        if (editing)
+            saved = backend.updateWorkspace(editId, name, selectedColor, selectedDefaultCredId, notesField.text)
+        else if (createExternal)
+            saved = backend.createSharedWorkspace(newFilePath, name, selectedColor, notesField.text) !== ""
+        else
+            saved = backend.createWorkspace(name, selectedColor, notesField.text) !== ""
+        if (saved)
+            close()
+        else
+            saveError = backend.statusMessage
     }
 
-    onOpened: nameField.forceActiveFocus()
+    onOpened: {
+        saveError = ""
+        nameField.forceActiveFocus()
+    }
 
     header: Control {
         padding: 0
@@ -825,7 +831,14 @@ Dialog {
                 Layout.bottomMargin: 14
                 spacing: 8
 
-                Item { Layout.fillWidth: true }
+                Label {
+                    Layout.fillWidth: true
+                    text: dlg.saveError
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: theme.fontPx(11)
+                    color: theme.colors.red || theme.foreground
+                }
 
                 Button {
                     id: wsCancelBtn

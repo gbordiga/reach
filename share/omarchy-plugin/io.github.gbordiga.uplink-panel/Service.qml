@@ -75,7 +75,7 @@ Item {
     for (var i = 0; i < parsed.length; i++) {
       var r = parsed[i]
       if (!r || !r.id) continue
-      var k = String(r.workspaceSlug || r.workspaceId || r.workspaceName || "") + ":" + String(r.id)
+      var k = Model.probeKey(r)
       next[k] = {
         state: r.online === true ? "online" : "offline",
         latencyMs: typeof r.latencyMs === "number" ? Math.round(r.latencyMs) : -1,
@@ -112,11 +112,7 @@ Item {
     pendingItem = item
     pendingCheckKey = Model.probeKey(item)
     _singleOutput = ""
-    var args = ["uplink", "check"]
-    if (item.workspaceSlug && Model.safeSlug(item.workspaceSlug)) {
-      args.push("--workspace")
-      args.push(String(item.workspaceSlug))
-    }
+    var args = ["uplink", "check"].concat(Model.workspaceArgs(item))
     args.push(String(item.id))
     args.push("--timeout")
     args.push("1500")
@@ -128,11 +124,7 @@ Item {
 
   function connectHost(item) {
     if (!item || !Model.safeId(item.id)) return false
-    var args = ["uplink", "open"]
-    if (item.workspaceSlug && Model.safeSlug(item.workspaceSlug)) {
-      args.push("--workspace")
-      args.push(String(item.workspaceSlug))
-    }
+    var args = ["uplink", "open"].concat(Model.workspaceArgs(item))
     args.push("--connect")
     args.push(String(item.id))
     Quickshell.execDetached(args)
@@ -251,10 +243,13 @@ Item {
       var reason = ""
       try {
         var parsed = JSON.parse(raw)
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          online = parsed[0].online === true
-          latencyMs = typeof parsed[0].latencyMs === "number" ? Math.round(parsed[0].latencyMs) : -1
-          reason = Model.plainText(parsed[0].reason, 160)
+        if (Array.isArray(parsed)) {
+          var result = parsed.find(function(entry) { return entry && entry.id === item.id })
+          if (result) {
+            online = result.online === true
+            latencyMs = typeof result.latencyMs === "number" ? Math.round(result.latencyMs) : -1
+            reason = Model.plainText(result.reason, 160)
+          }
         }
       } catch (e) {
         online = false

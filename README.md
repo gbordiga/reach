@@ -44,6 +44,9 @@ uplink --help | --version
 ```
 
 Workspace-scoped commands also accept `--config <file>` to operate on a single workspace file directly.
+Without a selector, these commands use the active workspace when available.
+Use `uplink workspaces create <name>` before targeting a new managed workspace with `--workspace`.
+Value options accept `--option=value` as well as `--option value`. Use `--` before a positional ID or path that starts with a dash.
 
 ## Build, test, and install
 

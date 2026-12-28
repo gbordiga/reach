@@ -18,8 +18,17 @@ function safeId(value) {
   return /^[A-Za-z0-9._:-]{1,128}$/.test(String(value || ""))
 }
 
-function safeSlug(value) {
-  return /^[A-Za-z0-9._-]{1,64}$/.test(String(value || ""))
+function workspaceRef(item) {
+  if (!item) return ""
+  var id = String(item.workspaceId || "")
+  if (id !== "" && id.indexOf("\u0000") === -1) return id
+  var slug = String(item.workspaceSlug || "")
+  return /^[A-Za-z0-9._-]{1,64}$/.test(slug) ? slug : ""
+}
+
+function workspaceArgs(item) {
+  var ref = workspaceRef(item)
+  return ref === "" ? [] : ["--workspace=" + ref]
 }
 
 function safeProtocol(value) {
@@ -67,8 +76,7 @@ function probeColorHex(state) {
 
 function probeKey(item) {
   if (!item) return ""
-  var ws = String(item.workspaceSlug || item.workspaceId || item.workspaceName || "")
-  return ws + ":" + String(item.id || "")
+  return JSON.stringify([workspaceRef(item), String(item.id || "")])
 }
 
 function hasProxyJump(item) {
@@ -85,8 +93,6 @@ function sanitizeFavorites(rawList) {
     if (!item || typeof item !== "object") continue
     var id = String(item.id || "")
     if (!safeId(id)) continue
-    var wsSlug = String(item.workspaceSlug || "")
-    if (wsSlug !== "" && !safeSlug(wsSlug)) wsSlug = ""
     out.push({
       id: id,
       name: plainText(item.name || item.host, 80),
@@ -96,8 +102,8 @@ function sanitizeFavorites(rawList) {
       group: plainText(item.group, 80),
       extraArgs: plainText(item.extraArgs, 160),
       displayTarget: plainText(item.displayTarget || item.host, 128),
-      workspaceId: plainText(item.workspaceId, 128),
-      workspaceSlug: wsSlug,
+      workspaceId: String(item.workspaceId || ""),
+      workspaceSlug: String(item.workspaceSlug || ""),
       workspaceName: plainText(item.workspaceName || "Default", 64),
       workspaceColor: safeColorName(item.workspaceColor)
     })
@@ -106,13 +112,13 @@ function sanitizeFavorites(rawList) {
 }
 
 function collectWorkspaces(items) {
-  var seen = {}
+  var seen = Object.create(null)
   var out = []
   var list = Array.isArray(items) ? items : []
   for (var i = 0; i < list.length && out.length < MAX_WORKSPACES; i++) {
     var item = list[i]
     if (!item) continue
-    var key = item.workspaceSlug || item.workspaceId || item.workspaceName
+    var key = workspaceRef(item) || item.workspaceName
     if (seen[key]) continue
     seen[key] = true
     out.push({
@@ -132,7 +138,7 @@ function filterFavorites(items, workspaceKey, query) {
   for (var i = 0; i < list.length; i++) {
     var item = list[i]
     if (!item) continue
-    var itemWs = item.workspaceSlug || item.workspaceId || item.workspaceName
+    var itemWs = workspaceRef(item) || item.workspaceName
     if (ws !== "" && ws !== "__all__" && itemWs !== ws) continue
     if (q !== "") {
       var hay = (item.name + " " + item.displayTarget + " " + item.host + " " + item.group + " " + item.protocol + " " + item.workspaceName).toLowerCase()
@@ -151,12 +157,12 @@ function buildRows(items) {
   for (var i = 0; i < list.length; i++) {
     var item = list[i]
     if (!item) continue
-    var wsKey = item.workspaceSlug || item.workspaceId || item.workspaceName
+    var wsKey = workspaceRef(item) || item.workspaceName
     if (wsKey !== lastKey) {
       var count = 0
       for (var j = i; j < list.length; j++) {
         var next = list[j]
-        var nextKey = next ? (next.workspaceSlug || next.workspaceId || next.workspaceName) : ""
+        var nextKey = next ? (workspaceRef(next) || next.workspaceName) : ""
         if (nextKey !== wsKey) break
         count += 1
       }

@@ -3,7 +3,6 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -12,13 +11,12 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QProcess>
+#include <QPointer>
 #include <QSaveFile>
 #include <QStandardPaths>
-#include <QTcpSocket>
-#include <QTimer>
 #include <QUrl>
 #include <algorithm>
-#include <memory>
+#include <utility>
 
 #ifdef Q_OS_UNIX
 #include <unistd.h>
@@ -27,13 +25,14 @@
 #include "filepicker.h"
 #include "keyring.h"
 #include "translator.h"
+#include "workspace_storage.h"
+#include "tcp_probe.h"
 #include "rdpviewer.h"
 #include "vncviewer.h"
 
 namespace {
 
 constexpr int kMaxUndoSnapshots = 50;
-constexpr int kMaxConcurrentProbes = 16;
 
 QString probeStateString(int state) {
     switch (state) {
@@ -53,16 +52,28 @@ bool defaultRunLaunch(const LaunchCommand &cmd, const QByteArray &stdinData, QSt
     return ok;
 }
 
-bool hostMatchesGroupFilter(const Connection &c, const QString &filter) {
-    if (filter == QStringLiteral("__all__"))
-        return true;
-    if (filter == QStringLiteral("__favorites__"))
-        return c.favorite;
-    if (filter == QStringLiteral("__recent__"))
-        return !c.lastConnected.isEmpty();
-    if (c.group == filter)
-        return true;
-    return c.group.startsWith(filter + QStringLiteral(" / "));
+bool sameEndpoint(const Connection &a, const Connection &b) {
+    return a.protocol == b.protocol && a.probeHost() == b.probeHost()
+        && a.effectivePort() == b.effectivePort();
+}
+
+
+void setLinkedEntry(AppState &state, const QString &path, bool readOnly) {
+    const QString canon = canonicalWorkspacePath(path);
+    for (LinkedWorkspaceEntry &entry : state.linkedWorkspaces) {
+        if (canonicalWorkspacePath(entry.path) == canon) {
+            entry = {path, readOnly};
+            return;
+        }
+    }
+    state.linkedWorkspaces.append({path, readOnly});
+}
+
+void removeLinkedEntry(AppState &state, const QString &path) {
+    const QString canon = canonicalWorkspacePath(path);
+    state.linkedWorkspaces.removeIf([&](const LinkedWorkspaceEntry &entry) {
+        return canonicalWorkspacePath(entry.path) == canon;
+    });
 }
 
 } // namespace
@@ -116,7 +127,7 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
             if (format == QStringLiteral("pick-new-shared"))
                 emit newWorkspaceFilePicked(url.toLocalFile());
             else if (format == QStringLiteral("move-shared"))
-                moveWorkspaceToSharedFile(currentWorkspace().meta.id, url.toLocalFile(), true);
+                moveWorkspaceToSharedFile(std::exchange(m_moveWorkspaceId, {}), url.toLocalFile(), true);
             else if (format == QStringLiteral("create-shared"))
                 createSharedWorkspace(url.toLocalFile());
             else if (format == QStringLiteral("copy"))
@@ -152,11 +163,7 @@ void Backend::loadMultiWorkspaceStore() {
     m_defaults = state.connectionDefaults;
     m_precheckEnabled = m_defaults.precheckEnabled;
     m_probeTimeoutMs = m_defaults.probeTimeoutMs;
-    m_linkedWorkspaces = state.linkedWorkspaces;
     m_workspaceStates = state.workspaceStates;
-
-    const QDir dir(m_workspacesDir);
-    Q_UNUSED(dir);
 
     m_workspaces.clear();
     const QList<DiscoveredWorkspace> discovered = loadAllWorkspaces(m_workspacesDir, state, &m_workspaceStates);
@@ -167,16 +174,24 @@ void Backend::loadMultiWorkspaceStore() {
     if (m_workspaces.isEmpty()) {
         const QString legacyPath = defaultConfigPath();
         WorkspaceData ws;
-        if (QFile::exists(legacyPath)) {
-            QString err;
-            loadWorkspaceFile(legacyPath, &ws, &err);
-            if (ws.meta.name.isEmpty())
-                ws.meta.name = QStringLiteral("Default");
+        QString error;
+        if (QFile::exists(legacyPath) && loadWorkspaceFile(legacyPath, &ws, &error) && !ws.contentHash.isEmpty()) {
             ws.filePath = workspaceSlugPath(m_workspacesDir, ws.meta.name);
-            LocalWorkspaceState migrated;
-            captureLocalWorkspaceState(ws, migrated);
-            m_workspaceStates.insert(ws.meta.id, migrated);
-            saveWorkspaceFile(ws.filePath, ws, nullptr, {false, true});
+            ws.contentHash.clear();
+            ws.readOnly = false;
+            auto &baseline = m_workspaceStates[ws.meta.id];
+            const auto result = writeWorkspace(ws, ws.filePath, false, [&] {
+                return updateWorkspaceState(m_statePath, ws, baseline, [&](AppState &disk) {
+                    if (disk.activeWorkspaceId.isEmpty())
+                        disk.activeWorkspaceId = ws.meta.id;
+                });
+            });
+            if (result.status == WorkspaceWriteStatus::StateError)
+                m_pendingWorkspaceStates.insert(ws.meta.id);
+            else if (!result.fileCommitted())
+                error = result.error.isEmpty()
+                    ? tr("Workspace file changed on disk. Reload or save a copy first.")
+                    : result.error;
         } else {
             ws.meta.id = Connection::newId();
             ws.meta.name = QStringLiteral("Personal");
@@ -184,6 +199,10 @@ void Backend::loadMultiWorkspaceStore() {
             ws.filePath = workspaceSlugPath(m_workspacesDir, ws.meta.name);
         }
         m_workspaces.append(ws);
+        if (!error.isEmpty())
+            setRawError(error);
+        else if (m_pendingWorkspaceStates.contains(ws.meta.id))
+            refreshStatusText();
     }
 
     m_activeWorkspaceIndex = 0;
@@ -195,24 +214,24 @@ void Backend::loadMultiWorkspaceStore() {
     m_workspaceConflict = false;
 }
 
-void Backend::saveState() {
+bool Backend::saveState(const std::function<void(AppState &)> &update) {
     if (m_demoMode || m_singleFileMode || m_statePath.isEmpty())
-        return;
+        return true;
     const WorkspaceData &ws = currentWorkspace();
-    if (!ws.missing) {
-        LocalWorkspaceState ls = m_workspaceStates.value(ws.meta.id);
-        captureLocalWorkspaceState(ws, ls);
-        m_workspaceStates.insert(ws.meta.id, ls);
-    }
-    // Preserve concurrent CLI updates to other workspaces' state entries when saving.
-    AppState state;
-    loadAppState(m_statePath, &state);
-    state.activeWorkspaceId = ws.meta.id;
-    state.connectionDefaults = m_defaults;
-    state.linkedWorkspaces = m_linkedWorkspaces;
-    for (auto it = m_workspaceStates.constBegin(); it != m_workspaceStates.constEnd(); ++it)
-        state.workspaceStates.insert(it.key(), it.value());
-    saveAppState(m_statePath, state);
+    auto &baseline = m_workspaceStates[ws.meta.id];
+    const bool saved = updateWorkspaceState(m_statePath, ws, baseline, [&](AppState &state) {
+        if (state.activeWorkspaceId.isEmpty())
+            state.activeWorkspaceId = ws.meta.id;
+        if (update)
+            update(state);
+    });
+    if (saved && !ws.missing && m_pendingWorkspaceStates.remove(ws.meta.id))
+        refreshStatusText();
+    return saved;
+}
+
+bool Backend::hasPendingWorkspaceState() const {
+    return !m_workspaces.isEmpty() && m_pendingWorkspaceStates.contains(activeWorkspaceId());
 }
 
 void Backend::syncFileWatcher() {
@@ -260,7 +279,7 @@ void Backend::handleWatchedFileChanged() {
     const QString diskHash = fileContentHash(path);
     if (diskHash.isEmpty())
         return;
-    if (!ws.missing && diskHash == ws.contentHash) {
+    if (!ws.missing && !m_workspaceReloadFailed && diskHash == ws.contentHash) {
         syncFileWatcher();
         return;
     }
@@ -286,11 +305,10 @@ bool Backend::reloadActiveWorkspaceFromDisk(bool fromWatcher) {
 
     WorkspaceData reloaded;
     QString err;
-    if (!loadWorkspaceFile(path, &reloaded, &err)) {
-        if (fromWatcher)
-            m_workspaceConflict = true;
+    if (!loadWorkspaceFile(path, &reloaded, &err) || reloaded.contentHash.isEmpty()) {
+        m_workspaceReloadFailed = true;
         rebuildWorkspacesList();
-        setRawError(err);
+        setRawError(err.isEmpty() ? tr("Workspace file is unavailable: %1").arg(path) : err);
         syncFileWatcher();
         return false;
     }
@@ -302,11 +320,30 @@ bool Backend::reloadActiveWorkspaceFromDisk(bool fromWatcher) {
     reloaded.readOnly = ws.configuredReadOnly || isPathReadOnly(path);
     reloaded.missing = false;
     if (!m_singleFileMode) {
-        const bool hasSaved = m_workspaceStates.contains(reloaded.meta.id);
-        applyLocalWorkspaceState(reloaded, m_workspaceStates.value(reloaded.meta.id), hasSaved, !reloaded.linked);
+        AppState state;
+        loadAppState(m_statePath, &state);
+        const auto local = state.workspaceStates.constFind(reloaded.meta.id);
+        if (reloaded.meta.id == ws.meta.id && m_pendingWorkspaceStates.contains(ws.meta.id)) {
+            LocalWorkspaceState pending;
+            captureLocalWorkspaceState(ws, pending);
+            if (local != state.workspaceStates.constEnd()) {
+                LocalWorkspaceState merged = local.value();
+                mergeLocalWorkspaceState(merged, m_workspaceStates.value(ws.meta.id), pending);
+                pending = std::move(merged);
+                m_workspaceStates.insert(ws.meta.id, local.value());
+            }
+            applyLocalWorkspaceState(reloaded, pending, true, !reloaded.linked);
+        } else {
+            if (local != state.workspaceStates.constEnd())
+                m_workspaceStates.insert(reloaded.meta.id, local.value());
+            const bool hasSaved = m_workspaceStates.contains(reloaded.meta.id);
+            applyLocalWorkspaceState(reloaded, m_workspaceStates.value(reloaded.meta.id), hasSaved, !reloaded.linked);
+        }
     }
+    cancelReachability();
     ws = reloaded;
     m_workspaceConflict = false;
+    m_workspaceReloadFailed = false;
     m_undoStack.clear();
     m_redoStack.clear();
     if (fromWatcher) {
@@ -323,13 +360,10 @@ bool Backend::reloadActiveWorkspaceFromDisk(bool fromWatcher) {
     return true;
 }
 
-void Backend::activateWorkspace(bool saveCurrentBeforeState) {
+void Backend::activateWorkspace(const std::function<void(AppState &)> &update) {
     m_workspaceConflict = false;
-    m_probeQueue.clear();
-    if (!m_launchingId.isEmpty()) {
-        m_launchingId.clear();
-        emit launchingChanged();
-    }
+    m_workspaceReloadFailed = false;
+    cancelReachability();
     m_undoStack.clear();
     m_redoStack.clear();
     flushPendingKeyringRemovals(true);
@@ -342,9 +376,12 @@ void Backend::activateWorkspace(bool saveCurrentBeforeState) {
     m_selectedCredentialId.clear();
     m_collapsedGroups.clear();
     m_collapsedSections.clear();
-    if (saveCurrentBeforeState)
-        save();
-    saveState();
+    if (!saveState([&](AppState &state) {
+        state.activeWorkspaceId = currentWorkspace().meta.id;
+        if (update)
+            update(state);
+    }))
+        m_pendingWorkspaceStates.insert(currentWorkspace().meta.id);
     emit historyChanged();
     emit filterChanged();
     rebuildWorkspacesList();
@@ -364,7 +401,7 @@ bool Backend::ensureWritable() {
         setRawError(tr("Workspace \"%1\" is read-only.").arg(ws.meta.name));
         return false;
     }
-    if (m_workspaceConflict) {
+    if (workspaceConflict()) {
         setRawError(tr("Workspace file changed on disk. Reload or save a copy first."));
         return false;
     }
@@ -466,12 +503,16 @@ void Backend::setColumnWidths(int sidebarWidth, int inspectorWidth) {
     const int iw = WorkspaceMeta::clampInspectorWidth(inspectorWidth);
     if (meta.sidebarWidth == sw && meta.inspectorWidth == iw)
         return;
+    const int oldSidebar = meta.sidebarWidth;
+    const int oldInspector = meta.inspectorWidth;
     meta.sidebarWidth = sw;
     meta.inspectorWidth = iw;
-    if (m_singleFileMode)
-        save();
-    else
-        saveState();
+    if (!(m_singleFileMode ? save() : saveState())) {
+        meta.sidebarWidth = oldSidebar;
+        meta.inspectorWidth = oldInspector;
+        if (!m_singleFileMode)
+            setRawError(tr("Could not save workspace state."));
+    }
     emit columnWidthsChanged();
 }
 
@@ -496,7 +537,7 @@ QVariantMap Backend::activeWorkspace() const {
     m.insert(QStringLiteral("readOnly"), ws.readOnly);
     m.insert(QStringLiteral("configuredReadOnly"), ws.configuredReadOnly);
     m.insert(QStringLiteral("missing"), ws.missing);
-    m.insert(QStringLiteral("conflict"), m_workspaceConflict);
+    m.insert(QStringLiteral("conflict"), workspaceConflict());
     return m;
 }
 
@@ -687,13 +728,18 @@ void Backend::refreshTools() {
     }
 }
 
-void Backend::pushUndoSnapshot() {
-    m_undoStack.append(currentWorkspace());
+bool Backend::commitEdit(WorkspaceData before) {
+    if (!save()) {
+        currentWorkspace() = std::move(before);
+        return false;
+    }
+    m_undoStack.append(std::move(before));
     if (m_undoStack.size() > kMaxUndoSnapshots)
         m_undoStack.removeFirst();
     m_redoStack.clear();
     flushPendingKeyringRemovals(false);
     emit historyChanged();
+    return true;
 }
 
 bool Backend::isKeyringIdReferenced(const QString &id) const {
@@ -767,48 +813,51 @@ void Backend::flushPendingKeyringRemovals(bool forceAll) {
 }
 
 bool Backend::save(bool reportError) {
-    if (m_demoMode)
-        return true;
-    WorkspaceData &ws = currentWorkspace();
-    const QString path = m_singleFileMode ? m_singleFilePath : ws.filePath;
-    if (path.isEmpty())
+    if (!saveWorkspace(currentWorkspace(), reportError, [this] { return saveState(); }))
         return false;
-    if (ws.missing) {
-        if (reportError)
-            setRawError(tr("Workspace file is unavailable: %1").arg(path));
-        return false;
-    }
-    if (ws.readOnly) {
-        if (reportError)
-            setRawError(tr("Workspace \"%1\" is read-only.").arg(ws.meta.name));
-        return false;
-    }
-    // Conflict guard: never overwrite external changes silently.
-    if (!ws.contentHash.isEmpty() && QFile::exists(path)) {
-        const QString diskHash = fileContentHash(path);
-        if (!diskHash.isEmpty() && diskHash != ws.contentHash) {
-            m_workspaceConflict = true;
-            emit workspacesChanged();
-            if (reportError)
-                setRawError(tr("Workspace file changed on disk. Reload or save a copy first."));
-            return false;
-        }
-    }
-    SaveWorkspaceOptions opts;
-    opts.omitKeyringFlags = ws.linked;
-    opts.omitLocalFields = !m_singleFileMode;
-    QString err;
-    if (!saveWorkspaceFile(path, ws, &err, opts)) {
-        if (reportError)
-            setRawError(err);
-        return false;
-    }
-    ws.contentHash = fileContentHash(path);
-    ws.lastModified = QFileInfo(path).lastModified();
-    if (!m_singleFileMode)
-        saveState();
     syncFileWatcher();
     return true;
+}
+
+bool Backend::saveWorkspace(WorkspaceData &ws, bool reportError, const std::function<bool()> &writeState) {
+    if (m_demoMode)
+        return true;
+    const QString path = m_singleFileMode ? m_singleFilePath : ws.filePath;
+    const auto result = writeWorkspace(ws, path, m_singleFileMode, writeState);
+    if (result.status == WorkspaceWriteStatus::StateError) {
+        m_pendingWorkspaceStates.insert(ws.meta.id);
+        refreshStatusText();
+    } else if (!result.fileCommitted()) {
+        reportWorkspaceWriteFailure(result, ws, reportError);
+    }
+    return result.fileCommitted();
+}
+
+void Backend::reportWorkspaceWriteFailure(const WorkspaceWriteResult &result, const WorkspaceData &ws,
+                                         bool reportError) {
+    if (result.status == WorkspaceWriteStatus::Changed && &ws == &currentWorkspace()) {
+        m_workspaceConflict = true;
+        emit workspacesChanged();
+    }
+    if (!reportError)
+        return;
+    switch (result.status) {
+    case WorkspaceWriteStatus::Missing:
+        setRawError(tr("Workspace file is unavailable: %1").arg(m_singleFileMode ? m_singleFilePath : ws.filePath));
+        break;
+    case WorkspaceWriteStatus::ReadOnly:
+        setRawError(tr("Workspace \"%1\" is read-only.").arg(ws.meta.name));
+        break;
+    case WorkspaceWriteStatus::Changed:
+        setRawError(tr("Workspace file changed on disk. Reload or save a copy first."));
+        break;
+    case WorkspaceWriteStatus::FileError:
+        setRawError(result.error);
+        break;
+    case WorkspaceWriteStatus::Committed:
+    case WorkspaceWriteStatus::StateError:
+        break;
+    }
 }
 
 void Backend::rebuildWorkspacesList() {
@@ -863,200 +912,6 @@ void Backend::rebuildCredentialsView() {
         emit credentialSelectionChanged();
 }
 
-void Backend::rebuildView() {
-    const WorkspaceData &ws = currentWorkspace();
-
-    // Build hierarchical group tree respecting collapsed state.
-    const QStringList allPaths = ws.allGroupPaths();
-    QHash<QString, int> directOrChildCounts;
-    for (const QString &gp : allPaths) {
-        int count = 0;
-        for (const Connection &h : ws.hosts) {
-            if (h.group == gp || h.group.startsWith(gp + QStringLiteral(" / ")))
-                ++count;
-        }
-        directOrChildCounts.insert(gp, count);
-    }
-
-    QSet<QString> hasChildrenSet;
-    for (const QString &gp : allPaths) {
-        const qsizetype lastSep = gp.lastIndexOf(QStringLiteral(" / "));
-        if (lastSep > 0)
-            hasChildrenSet.insert(gp.left(lastSep));
-    }
-
-    m_groups.clear();
-    m_groupTree.clear();
-    for (const QString &gp : allPaths) {
-        const QStringList parts = gp.split(QStringLiteral(" / "));
-        const int depth = parts.size() - 1;
-        // Skip rows hidden under a collapsed ancestor.
-        bool hidden = false;
-        for (int i = 1; i < parts.size(); ++i) {
-            const QString ancestor = parts.mid(0, i).join(QStringLiteral(" / "));
-            if (m_collapsedGroups.contains(ancestor)) {
-                hidden = true;
-                break;
-            }
-        }
-        const QString defCredId = ws.groupDefaultCredentialId(gp);
-        QString defCredName;
-        if (!defCredId.isEmpty()) {
-            for (const Credential &c : ws.credentials) {
-                if (c.id == defCredId) {
-                    defCredName = c.name;
-                    break;
-                }
-            }
-        }
-        const QString defDeviceType = ws.groupDefaultDeviceType(gp);
-        const QString effDeviceType = ws.effectiveGroupDeviceType(gp);
-        const QVariantMap row{
-            {QStringLiteral("name"), gp},
-            {QStringLiteral("path"), gp},
-            {QStringLiteral("label"), parts.last()},
-            {QStringLiteral("depth"), depth},
-            {QStringLiteral("count"), directOrChildCounts.value(gp)},
-            {QStringLiteral("hasChildren"), hasChildrenSet.contains(gp)},
-            {QStringLiteral("expanded"), !m_collapsedGroups.contains(gp)},
-            {QStringLiteral("defaultCredentialId"), defCredId},
-            {QStringLiteral("defaultCredentialName"), defCredName},
-            {QStringLiteral("defaultDeviceType"), defDeviceType},
-            {QStringLiteral("effectiveDeviceType"), effDeviceType},
-            {QStringLiteral("deviceTypeInherited"), defDeviceType.isEmpty() && !effDeviceType.isEmpty()},
-        };
-        m_groups.append(row);
-        if (!hidden)
-            m_groupTree.append(row);
-    }
-
-    QList<Connection> filtered;
-    for (const Connection &c : ws.hosts) {
-        if (m_protocolFilter != QStringLiteral("all") && c.protocol != m_protocolFilter)
-            continue;
-        if (m_deviceTypeFilter != QStringLiteral("all") && ws.resolveDeviceType(c) != m_deviceTypeFilter)
-            continue;
-        if (!hostMatchesGroupFilter(c, m_groupFilter))
-            continue;
-        const ResolvedCredential resolved = ws.resolveCredential(c);
-        const QString extra = resolved.credentialName + QLatin1Char(' ') + resolved.username + QLatin1Char(' ') + resolved.domain;
-        if (!c.matchesSearch(m_searchQuery, extra))
-            continue;
-        filtered.append(c);
-    }
-
-    std::sort(filtered.begin(), filtered.end(), [this](const Connection &a, const Connection &b) {
-        if (m_sortMode == QStringLiteral("recent") || m_groupFilter == QStringLiteral("__recent__")) {
-            if (a.lastConnected != b.lastConnected)
-                return a.lastConnected > b.lastConnected;
-        } else if (m_sortMode == QStringLiteral("protocol")) {
-            static const QStringList order = Connection::protocols();
-            const qsizetype ia = order.indexOf(a.protocol);
-            const qsizetype ib = order.indexOf(b.protocol);
-            if (ia != ib)
-                return ia < ib;
-        } else if (m_sortMode == QStringLiteral("group")) {
-            if (a.group.isEmpty() != b.group.isEmpty())
-                return !a.group.isEmpty();
-            if (a.group != b.group) {
-                const QStringList pa = a.group.split(QStringLiteral(" / "));
-                const QStringList pb = b.group.split(QStringLiteral(" / "));
-                const qsizetype n = qMin(pa.size(), pb.size());
-                for (qsizetype i = 0; i < n; ++i) {
-                    const int cmp = pa[i].compare(pb[i], Qt::CaseInsensitive);
-                    if (cmp != 0)
-                        return cmp < 0;
-                }
-                if (pa.size() != pb.size())
-                    return pa.size() < pb.size();
-            }
-        }
-        if (a.favorite != b.favorite && (m_sortMode == QStringLiteral("name") || m_sortMode == QStringLiteral("group") || m_sortMode == QStringLiteral("protocol")))
-            return a.favorite && !b.favorite;
-        const int cmp = a.name.compare(b.name, Qt::CaseInsensitive);
-        return cmp != 0 ? cmp < 0 : a.id < b.id;
-    });
-
-    m_filteredHosts.clear();
-    m_filteredHosts.reserve(filtered.size());
-    bool selectedVisible = false;
-    for (const Connection &c : filtered) {
-        m_filteredHosts.append(hostToUiMap(c));
-        if (c.id == m_selectedId)
-            selectedVisible = true;
-    }
-
-    // Build flat or accordion-grouped rows for the list view.
-    m_hostRows.clear();
-    const bool groupByProto = (m_sortMode == QStringLiteral("protocol"));
-    const bool groupByFolder = (m_sortMode == QStringLiteral("group"));
-    if (!groupByProto && !groupByFolder) {
-        for (const QVariant &v : m_filteredHosts) {
-            QVariantMap m = v.toMap();
-            m.insert(QStringLiteral("rowType"), QStringLiteral("host"));
-            m_hostRows.append(m);
-        }
-    } else {
-        auto protoLabel = [](const QString &p) -> QString {
-            if (p == QStringLiteral("ssh")) return QStringLiteral("SSH");
-            if (p == QStringLiteral("rdp")) return QStringLiteral("RDP");
-            if (p == QStringLiteral("vnc")) return QStringLiteral("VNC");
-            if (p == QStringLiteral("web")) return QStringLiteral("Web");
-            return p.toUpper();
-        };
-
-        QHash<QString, int> counts;
-        QHash<QString, int> onlineCounts;
-        for (int i = 0; i < filtered.size(); ++i) {
-            const Connection &c = filtered[i];
-            const QString key = groupByProto
-                ? (QStringLiteral("proto:") + c.protocol)
-                : (QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
-            counts[key] = counts.value(key) + 1;
-            if (m_probes.value(c.id).state == ProbeState::Online)
-                onlineCounts[key] = onlineCounts.value(key) + 1;
-        }
-
-        QString lastKey;
-        for (int i = 0; i < filtered.size(); ++i) {
-            const Connection &c = filtered[i];
-            const QString key = groupByProto
-                ? (QStringLiteral("proto:") + c.protocol)
-                : (QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
-            const bool expanded = !m_collapsedSections.contains(key);
-
-            if (key != lastKey) {
-                lastKey = key;
-                m_hostRows.append(QVariantMap{
-                    {QStringLiteral("rowType"), QStringLiteral("section")},
-                    {QStringLiteral("sectionKey"), key},
-                    {QStringLiteral("sectionKind"), groupByProto ? QStringLiteral("protocol") : QStringLiteral("group")},
-                    {QStringLiteral("label"), groupByProto ? protoLabel(c.protocol) : (c.group.isEmpty() ? tr("Ungrouped") : c.group)},
-                    {QStringLiteral("protocol"), groupByProto ? c.protocol : QString()},
-                    {QStringLiteral("groupPath"), groupByFolder ? c.group : QString()},
-                    {QStringLiteral("groupDeviceType"), groupByFolder ? ws.effectiveGroupDeviceType(c.group) : QString()},
-                    {QStringLiteral("count"), counts.value(key)},
-                    {QStringLiteral("onlineCount"), onlineCounts.value(key)},
-                    {QStringLiteral("expanded"), expanded},
-                });
-            }
-            if (expanded) {
-                QVariantMap m = m_filteredHosts[i].toMap();
-                m.insert(QStringLiteral("rowType"), QStringLiteral("host"));
-                m_hostRows.append(m);
-            }
-        }
-    }
-
-    const QString prevSelected = m_selectedId;
-    if (!selectedVisible)
-        m_selectedId = filtered.isEmpty() ? QString() : filtered.first().id;
-
-    emit connectionsChanged();
-    if (prevSelected != m_selectedId || selectedVisible)
-        emit selectionChanged();
-}
-
 // --- Workspace CRUD ---
 
 QString Backend::createWorkspace(const QString &name, const QString &color, const QString &notes) {
@@ -1080,11 +935,13 @@ QString Backend::createWorkspace(const QString &name, const QString &color, cons
             candidate = workspaceSlugPath(m_workspacesDir, QStringLiteral("%1-%2").arg(trimmed).arg(n++));
         }
         ws.filePath = candidate;
+        if (!saveWorkspace(ws, true))
+            return {};
     }
 
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
-    activateWorkspace(true);
+    activateWorkspace();
     setStatus(StatusKind::WorkspaceCreated, false, {trimmed});
     return ws.meta.id;
 }
@@ -1102,7 +959,7 @@ bool Backend::updateWorkspace(const QString &id, const QString &name, const QStr
         setRawError(tr("Workspace \"%1\" is read-only.").arg(m_workspaces[idx].meta.name));
         return false;
     }
-    if (idx == m_activeWorkspaceIndex && m_workspaceConflict) {
+    if (idx == m_activeWorkspaceIndex && workspaceConflict()) {
         setRawError(tr("Workspace file changed on disk. Reload or save a copy first."));
         return false;
     }
@@ -1111,23 +968,25 @@ bool Backend::updateWorkspace(const QString &id, const QString &name, const QStr
         setRawError(tr("Workspace name cannot be empty."));
         return false;
     }
-    m_workspaces[idx].meta.name = trimmed;
+    WorkspaceData &ws = m_workspaces[idx];
+    const WorkspaceMeta previous = ws.meta;
+    ws.meta.name = trimmed;
     if (WorkspaceMeta::colors().contains(color))
-        m_workspaces[idx].meta.color = color;
-    m_workspaces[idx].meta.defaultCredentialId = defaultCredentialId;
-    m_workspaces[idx].meta.notes = notes;
-    if (idx == m_activeWorkspaceIndex) {
-        save();
-        rebuildWorkspacesList();
+        ws.meta.color = color;
+    ws.meta.defaultCredentialId = defaultCredentialId;
+    ws.meta.notes = notes;
+    const bool active = idx == m_activeWorkspaceIndex;
+    const bool saved = active ? save() : (m_singleFileMode || saveWorkspace(ws, true));
+    if (!saved) {
+        ws.meta = previous;
+        if (active)
+            rebuildWorkspacesList();
+        return false;
+    }
+    rebuildWorkspacesList();
+    if (active) {
         rebuildCredentialsView();
         rebuildView();
-    } else if (!m_demoMode && !m_singleFileMode) {
-        SaveWorkspaceOptions opts;
-        opts.omitKeyringFlags = m_workspaces[idx].linked;
-        opts.omitLocalFields = true;
-        saveWorkspaceFile(m_workspaces[idx].filePath, m_workspaces[idx], nullptr, opts);
-        m_workspaces[idx].contentHash = fileContentHash(m_workspaces[idx].filePath);
-        rebuildWorkspacesList();
     }
     setStatus(StatusKind::WorkspaceUpdated, false, {trimmed});
     return true;
@@ -1145,10 +1004,19 @@ bool Backend::deleteWorkspace(const QString &id) {
         setRawError(tr("Linked workspaces must be unlinked, not deleted."));
         return false;
     }
+    const WorkspaceData &workspace = idx == m_activeWorkspaceIndex ? currentWorkspace() : m_workspaces.at(idx);
+    if (!m_demoMode && !m_singleFileMode) {
+        const auto result = removeWorkspaceFile(workspace, workspace.filePath);
+        if (!result.fileCommitted()) {
+            reportWorkspaceWriteFailure(result, workspace, true);
+            return false;
+        }
+    }
     const WorkspaceData removed = m_workspaces.takeAt(idx);
     m_workspaceStates.remove(removed.meta.id);
-    if (!m_demoMode && !m_singleFileMode && !removed.filePath.isEmpty())
-        QFile::remove(removed.filePath);
+    m_pendingWorkspaceStates.remove(removed.meta.id);
+    if (idx < m_activeWorkspaceIndex)
+        --m_activeWorkspaceIndex;
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
     if (m_keyring && !m_demoMode) {
@@ -1161,7 +1029,7 @@ bool Backend::deleteWorkspace(const QString &id) {
                 m_keyring->remove(h.id, [](bool, const QString &) {});
         }
     }
-    activateWorkspace();
+    activateWorkspace([&](AppState &state) { state.workspaceStates.remove(removed.meta.id); });
     setStatus(StatusKind::WorkspaceDeleted, false, {removed.meta.name});
     return true;
 }
@@ -1200,6 +1068,7 @@ void Backend::openMoveWorkspaceToSharedPicker() {
     const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
     const QString slug = WorkspaceMeta::sanitizeSlug(ws.meta.name);
     const QString suggested = QDir(baseDir).filePath(slug + QStringLiteral(".uplink.json"));
+    m_moveWorkspaceId = ws.meta.id;
     m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("move-shared"));
 }
 
@@ -1209,6 +1078,65 @@ void Backend::copyFilePath(const QString &path) {
     if (QClipboard *cb = QGuiApplication::clipboard())
         cb->setText(path);
     setStatus(StatusKind::Copied, false, {path});
+}
+
+bool Backend::saveNewExternalWorkspace(WorkspaceData &destination, const WorkspaceData *source) {
+    const QString &path = destination.filePath;
+    const bool managed = !m_demoMode && !m_singleFileMode;
+    if (managed) {
+        const QString canon = canonicalWorkspacePath(path);
+        bool alreadyLinked = false;
+        auto &baseline = m_workspaceStates[destination.meta.id];
+        if (!updateWorkspaceState(m_statePath, destination, baseline, [&](AppState &state) {
+            alreadyLinked = std::any_of(state.linkedWorkspaces.cbegin(), state.linkedWorkspaces.cend(),
+                [&](const LinkedWorkspaceEntry &entry) { return canonicalWorkspacePath(entry.path) == canon; });
+            if (!alreadyLinked) {
+                state.linkedWorkspaces.append({path, false});
+                if (state.activeWorkspaceId.isEmpty())
+                    state.activeWorkspaceId = activeWorkspaceId();
+            }
+        })) {
+            setRawError(tr("Could not save workspace state."));
+            return false;
+        }
+        if (alreadyLinked) {
+            setRawError(tr("Destination file is already used by another workspace (%1).").arg(path));
+            return false;
+        }
+    }
+
+    const auto cancelRegistration = [&] {
+        if (managed && !updateAppState(m_statePath, [&](AppState &state) {
+            removeLinkedEntry(state, path);
+            if (!source)
+                state.workspaceStates.remove(destination.meta.id);
+        })) {
+            setRawError(m_statusMessage + QLatin1Char('\n')
+                        + tr("Could not undo workspace registration for %1.").arg(path));
+        }
+    };
+    if (source && workspaceFileChanged(*source, source->filePath)) {
+        reportWorkspaceWriteFailure({WorkspaceWriteStatus::Changed, {}}, *source, true);
+        cancelRegistration();
+        return false;
+    }
+    const auto written = writeWorkspace(destination, path, false);
+    if (!written.fileCommitted()) {
+        reportWorkspaceWriteFailure(written, destination, true);
+        cancelRegistration();
+        return false;
+    }
+
+    if (source) {
+        const auto removed = removeWorkspaceFile(*source, source->filePath);
+        if (!removed.fileCommitted()) {
+            setRawError(tr("Workspace copied to %1, but the original file could not be removed.").arg(path));
+            cancelRegistration();
+            return false;
+        }
+    }
+    m_pendingWorkspaceStates.remove(destination.meta.id);
+    return true;
 }
 
 bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPath, bool overwrite) {
@@ -1224,6 +1152,10 @@ bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPa
     }
     if (ws.missing) {
         setRawError(tr("Workspace file is unavailable: %1").arg(ws.filePath));
+        return false;
+    }
+    if (workspaceFileChanged(ws, ws.filePath)) {
+        setRawError(tr("Workspace file changed on disk. Reload or save a copy first."));
         return false;
     }
 
@@ -1258,48 +1190,16 @@ bool Backend::moveWorkspaceToSharedFile(const QString &id, const QString &destPa
         }
     }
 
-    // Write the clean external file keeping the same workspace ID so personal state stays intact.
-    QString err;
-    SaveWorkspaceOptions opts;
-    opts.omitKeyringFlags = true;
-    opts.omitLocalFields = true;
-    if (!saveWorkspaceFile(expanded, ws, &err, opts)) {
-        setRawError(err);
+    WorkspaceData destination = ws;
+    destination.filePath = QFileInfo(expanded).absoluteFilePath();
+    destination.linked = true;
+    destination.configuredReadOnly = false;
+    destination.readOnly = isPathReadOnly(destination.filePath);
+    destination.contentHash = overwrite ? fileContentHash(destination.filePath) : QString();
+    if (!saveNewExternalWorkspace(destination, &ws))
         return false;
-    }
+    ws = std::move(destination);
 
-    const QString absDest = QFileInfo(expanded).absoluteFilePath();
-    const QString oldLocalPath = ws.filePath;
-
-    LocalWorkspaceState ls = m_workspaceStates.value(ws.meta.id);
-    captureLocalWorkspaceState(ws, ls);
-    m_workspaceStates.insert(ws.meta.id, ls);
-
-    ws.filePath = absDest;
-    ws.linked = true;
-    ws.configuredReadOnly = false;
-    ws.readOnly = isPathReadOnly(absDest);
-    ws.missing = false;
-    ws.contentHash = fileContentHash(absDest);
-    ws.lastModified = QFileInfo(absDest).lastModified();
-
-    bool alreadyLinked = false;
-    for (LinkedWorkspaceEntry &le : m_linkedWorkspaces) {
-        if (canonicalWorkspacePath(le.path) == canon) {
-            le.path = absDest;
-            le.readOnly = false;
-            alreadyLinked = true;
-            break;
-        }
-    }
-    if (!alreadyLinked)
-        m_linkedWorkspaces.append(LinkedWorkspaceEntry{absDest, false});
-    saveState();
-
-    if (!oldLocalPath.isEmpty() && canonicalWorkspacePath(oldLocalPath) != canonicalWorkspacePath(absDest))
-        QFile::remove(oldLocalPath);
-
-    m_workspaceConflict = false;
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -1358,18 +1258,8 @@ QString Backend::createSharedWorkspace(const QString &path, const QString &name,
     ws.configuredReadOnly = false;
     ws.readOnly = false;
 
-    QString err;
-    SaveWorkspaceOptions opts;
-    opts.omitKeyringFlags = true;
-    opts.omitLocalFields = true;
-    if (!saveWorkspaceFile(ws.filePath, ws, &err, opts)) {
-        setRawError(err);
+    if (!saveNewExternalWorkspace(ws))
         return {};
-    }
-    ws.contentHash = fileContentHash(ws.filePath);
-    ws.lastModified = QFileInfo(ws.filePath).lastModified();
-
-    m_linkedWorkspaces.append(LinkedWorkspaceEntry{ws.filePath, false});
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
     activateWorkspace();
@@ -1413,10 +1303,17 @@ bool Backend::linkWorkspace(const QString &path, bool readOnly) {
     ws.linked = true;
     ws.configuredReadOnly = readOnly;
     ws.readOnly = readOnly || isPathReadOnly(expanded);
-    const bool hasSaved = m_workspaceStates.contains(ws.meta.id);
-    applyLocalWorkspaceState(ws, m_workspaceStates.value(ws.meta.id), hasSaved, false);
+    AppState state;
+    loadAppState(m_statePath, &state);
+    const bool hasSaved = state.workspaceStates.contains(ws.meta.id);
+    applyLocalWorkspaceState(ws, state.workspaceStates.value(ws.meta.id), hasSaved, false);
 
-    m_linkedWorkspaces.append(LinkedWorkspaceEntry{fi.absoluteFilePath(), readOnly});
+    if (!saveState([&](AppState &state) { setLinkedEntry(state, fi.absoluteFilePath(), readOnly); })) {
+        setRawError(tr("Could not save workspace state."));
+        return false;
+    }
+    if (hasSaved)
+        m_workspaceStates.insert(ws.meta.id, state.workspaceStates.value(ws.meta.id));
     m_workspaces.append(ws);
     m_activeWorkspaceIndex = m_workspaces.size() - 1;
     activateWorkspace();
@@ -1432,12 +1329,14 @@ bool Backend::unlinkWorkspace(const QString &id) {
     const int idx = workspaceIndexById(id);
     if (idx < 0 || !m_workspaces[idx].linked)
         return false;
-    const WorkspaceData removed = m_workspaces.takeAt(idx);
-    const QString canon = canonicalWorkspacePath(removed.filePath);
-    for (int i = m_linkedWorkspaces.size() - 1; i >= 0; --i) {
-        if (canonicalWorkspacePath(m_linkedWorkspaces[i].path) == canon)
-            m_linkedWorkspaces.removeAt(i);
+    const QString path = m_workspaces[idx].filePath;
+    if (!saveState([&](AppState &state) { removeLinkedEntry(state, path); })) {
+        setRawError(tr("Could not save workspace state."));
+        return false;
     }
+    const WorkspaceData removed = m_workspaces.takeAt(idx);
+    if (idx < m_activeWorkspaceIndex)
+        --m_activeWorkspaceIndex;
     if (m_activeWorkspaceIndex >= m_workspaces.size())
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
     activateWorkspace();
@@ -1450,16 +1349,12 @@ bool Backend::setWorkspaceReadOnly(const QString &id, bool readOnly) {
     if (idx < 0 || !m_workspaces[idx].linked)
         return false;
     WorkspaceData &ws = m_workspaces[idx];
-    ws.configuredReadOnly = readOnly;
-    ws.readOnly = readOnly || isPathReadOnly(ws.filePath);
-    const QString canon = canonicalWorkspacePath(ws.filePath);
-    for (LinkedWorkspaceEntry &le : m_linkedWorkspaces) {
-        if (canonicalWorkspacePath(le.path) == canon) {
-            le.readOnly = readOnly;
-            break;
-        }
+    if (!saveState([&](AppState &state) { setLinkedEntry(state, ws.filePath, readOnly); })) {
+        setRawError(tr("Could not save workspace state."));
+        return false;
     }
-    saveState();
+    ws.configuredReadOnly = readOnly;
+    ws.readOnly = ws.missing || readOnly || isPathReadOnly(ws.filePath);
     rebuildWorkspacesList();
     return true;
 }
@@ -1497,20 +1392,37 @@ void Backend::switchWorkspace(const QString &id) {
     if (idx < 0 || idx == m_activeWorkspaceIndex)
         return;
     m_activeWorkspaceIndex = idx;
+    if (!m_singleFileMode && !m_demoMode && !m_pendingWorkspaceStates.contains(id)) {
+        AppState state;
+        loadAppState(m_statePath, &state);
+        const auto local = state.workspaceStates.constFind(id);
+        if (local != state.workspaceStates.constEnd()) {
+            WorkspaceData &ws = currentWorkspace();
+            m_workspaceStates.insert(id, local.value());
+            applyLocalWorkspaceState(ws, local.value(), true, !ws.linked);
+        }
+    }
     activateWorkspace();
     setStatus(StatusKind::WorkspaceSwitched, false, {currentWorkspace().meta.name});
+    if (!m_singleFileMode)
+        handleWatchedFileChanged();
 }
 
 bool Backend::selectWorkspaceTarget(const QString &workspaceRef) {
     const QString ref = workspaceRef.trimmed();
+    int matchedWs = workspaceIndexById(workspaceRef);
+    if (matchedWs < 0 && ref != workspaceRef && !ref.isEmpty())
+        matchedWs = workspaceIndexById(ref);
+    if (matchedWs >= 0) {
+        switchWorkspace(m_workspaces[matchedWs].meta.id);
+        return true;
+    }
     if (ref.isEmpty())
         return false;
-    int matchedWs = -1;
     for (int i = 0; i < m_workspaces.size(); ++i) {
         const WorkspaceData &ws = m_workspaces[i];
         const QString slug = QFileInfo(ws.filePath).completeBaseName();
-        if (ws.meta.id == ref
-            || slug.compare(ref, Qt::CaseInsensitive) == 0
+        if (slug.compare(ref, Qt::CaseInsensitive) == 0
             || ws.meta.name.compare(ref, Qt::CaseInsensitive) == 0) {
             matchedWs = i;
             break;
@@ -1528,12 +1440,11 @@ bool Backend::openConnectionTarget(const QString &workspaceRef, const QString &h
     if (wantedId.isEmpty())
         return false;
 
-    const QString ref = workspaceRef.trimmed();
-    if (!ref.isEmpty())
-        selectWorkspaceTarget(ref);
+    if (!workspaceRef.isEmpty() && !selectWorkspaceTarget(workspaceRef))
+        return false;
 
     int hostIdx = hostIndexById(wantedId);
-    if (hostIdx < 0 && ref.isEmpty()) {
+    if (hostIdx < 0 && workspaceRef.isEmpty()) {
         for (int i = 0; i < m_workspaces.size(); ++i) {
             for (int j = 0; j < m_workspaces[i].hosts.size(); ++j) {
                 if (m_workspaces[i].hosts[j].id == wantedId) {
@@ -1550,11 +1461,7 @@ bool Backend::openConnectionTarget(const QString &workspaceRef, const QString &h
     if (hostIdx < 0)
         return false;
 
-    setViewMode(QStringLiteral("hosts"));
-    setGroupFilter(QStringLiteral("__all__"));
-    setProtocolFilter(QStringLiteral("all"));
-    setSearchQuery({});
-    setSelectedId(wantedId);
+    jumpToHost(wantedId);
     connectById(wantedId);
     return true;
 }
@@ -1609,9 +1516,9 @@ void Backend::selectRelative(int delta) {
     if (visibleIds.isEmpty())
         return;
     qsizetype current = visibleIds.indexOf(m_selectedId);
-    if (current < 0)
-        current = 0;
-    const qsizetype next = qBound(qsizetype(0), current + delta, visibleIds.size() - 1);
+    const qsizetype next = current < 0
+        ? (delta < 0 ? visibleIds.size() - 1 : 0)
+        : qBound(qsizetype(0), current + delta, visibleIds.size() - 1);
     setSelectedId(visibleIds.at(next));
 }
 
@@ -1681,9 +1588,10 @@ void Backend::toggleSectionExpanded(const QString &sectionKey) {
 void Backend::setGroupDefaultCredential(const QString &groupPath, const QString &credentialId) {
     if (groupPath.isEmpty() || groupPath.startsWith(QStringLiteral("__")) || !ensureWritable())
         return;
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().setGroupDefaultCredentialId(groupPath, credentialId);
-    save();
+    if (!commitEdit(std::move(before)))
+        return;
     rebuildCredentialsView();
     rebuildView();
     setStatus(StatusKind::GroupCredUpdated, false, {groupPath});
@@ -1692,9 +1600,10 @@ void Backend::setGroupDefaultCredential(const QString &groupPath, const QString 
 void Backend::setGroupDefaultDeviceType(const QString &groupPath, const QString &deviceType) {
     if (groupPath.isEmpty() || groupPath.startsWith(QStringLiteral("__")) || !ensureWritable())
         return;
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().setGroupDefaultDeviceType(groupPath, deviceType);
-    save();
+    if (!commitEdit(std::move(before)))
+        return;
     rebuildView();
     setStatus(StatusKind::GroupTypeUpdated, false, {groupPath});
 }
@@ -1728,11 +1637,12 @@ QString Backend::createGroup(const QString &parentPath, const QString &name,
         ? QString()
         : rawType;
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     ws.groups.append(GroupConfig{fullPath, defaultCredentialId.trimmed(), cleanType});
+    if (!commitEdit(std::move(before)))
+        return {};
     if (!cleanParent.isEmpty())
         m_collapsedGroups.remove(cleanParent);
-    save();
     rebuildCredentialsView();
     rebuildView();
     setStatus(StatusKind::GroupCreated, false, {fullPath});
@@ -1764,7 +1674,7 @@ bool Backend::renameGroup(const QString &oldPath, const QString &newName) {
         }
     }
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     const QString oldPrefix = oldPath + QStringLiteral(" / ");
     const QString newPrefix = newPath + QStringLiteral(" / ");
 
@@ -1780,6 +1690,8 @@ bool Backend::renameGroup(const QString &oldPath, const QString &newName) {
         else if (h.group.startsWith(oldPrefix))
             h.group = newPrefix + h.group.mid(oldPrefix.size());
     }
+    if (!commitEdit(std::move(before)))
+        return false;
     if (m_groupFilter == oldPath)
         m_groupFilter = newPath;
     else if (m_groupFilter.startsWith(oldPrefix))
@@ -1796,7 +1708,6 @@ bool Backend::renameGroup(const QString &oldPath, const QString &newName) {
     }
     m_collapsedGroups = updatedCollapsed;
 
-    save();
     emit filterChanged();
     rebuildCredentialsView();
     rebuildView();
@@ -1830,7 +1741,7 @@ bool Backend::moveGroup(const QString &sourcePath, const QString &targetParentPa
         }
     }
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     const QString oldPrefix = sourcePath + QStringLiteral(" / ");
     const QString newPrefix = destPath + QStringLiteral(" / ");
 
@@ -1846,6 +1757,8 @@ bool Backend::moveGroup(const QString &sourcePath, const QString &targetParentPa
         else if (h.group.startsWith(oldPrefix))
             h.group = newPrefix + h.group.mid(oldPrefix.size());
     }
+    if (!commitEdit(std::move(before)))
+        return false;
     if (m_groupFilter == sourcePath)
         m_groupFilter = destPath;
     else if (m_groupFilter.startsWith(oldPrefix))
@@ -1853,7 +1766,6 @@ bool Backend::moveGroup(const QString &sourcePath, const QString &targetParentPa
     if (!cleanTarget.isEmpty())
         m_collapsedGroups.remove(cleanTarget);
 
-    save();
     emit filterChanged();
     rebuildCredentialsView();
     rebuildView();
@@ -1872,7 +1784,7 @@ bool Backend::deleteGroup(const QString &groupPath) {
     const QString parentPath = lastSep < 0 ? QString() : groupPath.left(lastSep);
     const QString prefix = groupPath + QStringLiteral(" / ");
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     for (int i = ws.groups.size() - 1; i >= 0; --i) {
         if (ws.groups[i].path == groupPath || ws.groups[i].path.startsWith(prefix))
             ws.groups.removeAt(i);
@@ -1881,11 +1793,12 @@ bool Backend::deleteGroup(const QString &groupPath) {
         if (h.group == groupPath || h.group.startsWith(prefix))
             h.group = parentPath;
     }
+    if (!commitEdit(std::move(before)))
+        return false;
     if (m_groupFilter == groupPath || m_groupFilter.startsWith(prefix))
         m_groupFilter = parentPath.isEmpty() ? QStringLiteral("__all__") : parentPath;
     m_collapsedGroups.remove(groupPath);
 
-    save();
     emit filterChanged();
     rebuildCredentialsView();
     rebuildView();
@@ -1905,9 +1818,10 @@ bool Backend::moveConnectionToGroup(const QString &hostId, const QString &target
     if (currentWorkspace().hosts[idx].group == cleanGroup)
         return true;
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts[idx].group = cleanGroup;
-    save();
+    if (!commitEdit(std::move(before)))
+        return false;
     rebuildCredentialsView();
     rebuildView();
     setStatus(StatusKind::HostMoved, false, {
@@ -1989,10 +1903,11 @@ QString Backend::addConnection(const QVariantMap &data, const QString &password)
     c.id = Connection::newId();
     c.hasKeyringPassword = false;
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts.append(c);
+    if (!commitEdit(std::move(before)))
+        return {};
     m_selectedId = c.id;
-    save();
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2034,13 +1949,15 @@ bool Backend::updateConnection(const QString &id, const QVariantMap &data,
         return false;
     }
 
-    pushUndoSnapshot();
-    const bool hostChanged = (updated.probeHost() != currentWorkspace().hosts[idx].probeHost())
-        || (updated.effectivePort() != currentWorkspace().hosts[idx].effectivePort());
+    WorkspaceData before = currentWorkspace();
+    const bool hostChanged = !sameEndpoint(updated, currentWorkspace().hosts[idx]);
     currentWorkspace().hosts[idx] = updated;
+    if (!commitEdit(std::move(before)))
+        return false;
     if (hostChanged)
-        m_probes.remove(id);
-    save();
+        invalidateHostProbe(id);
+    else if (m_launchingId == id)
+        cancelPendingLaunch();
     rebuildCredentialsView();
     rebuildView();
     setStatus(StatusKind::Updated, false, {updated.name});
@@ -2094,10 +2011,11 @@ bool Backend::deleteConnection(const QString &id) {
 
     const QString name = currentWorkspace().hosts[idx].name;
     const bool hadPassword = currentWorkspace().hosts[idx].hasKeyringPassword;
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts.removeAt(idx);
-    m_probes.remove(id);
-    save();
+    if (!commitEdit(std::move(before)))
+        return false;
+    invalidateHostProbe(id);
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2121,10 +2039,11 @@ QString Backend::duplicateConnection(const QString &id) {
     copy.hasKeyringPassword = false;
     copy.lastConnected.clear();
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts.append(copy);
+    if (!commitEdit(std::move(before)))
+        return {};
     m_selectedId = copy.id;
-    save();
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2138,14 +2057,20 @@ void Backend::toggleFavorite(const QString &id) {
         return;
     if (!m_singleFileMode) {
         // Favorites are personal (stored in state.json), allowed even on read-only linked workspaces.
-        currentWorkspace().hosts[idx].favorite = !currentWorkspace().hosts[idx].favorite;
-        saveState();
+        bool &favorite = currentWorkspace().hosts[idx].favorite;
+        favorite = !favorite;
+        if (!saveState()) {
+            favorite = !favorite;
+            setRawError(tr("Could not save workspace state."));
+            return;
+        }
         rebuildView();
         return;
     }
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts[idx].favorite = !currentWorkspace().hosts[idx].favorite;
-    save();
+    if (!commitEdit(std::move(before)))
+        return;
     rebuildView();
 }
 
@@ -2162,10 +2087,11 @@ QString Backend::addCredential(const QVariantMap &data, const QString &secret) {
     c.id = Credential::newId();
     c.hasKeyringPassword = false;
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().credentials.append(c);
+    if (!commitEdit(std::move(before)))
+        return {};
     m_selectedCredentialId = c.id;
-    save();
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2203,9 +2129,10 @@ bool Backend::updateCredential(const QString &id, const QVariantMap &data,
         return false;
 
     Credential updated = Credential::fromVariantMap(data, currentWorkspace().credentials[idx]);
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().credentials[idx] = updated;
-    save();
+    if (!commitEdit(std::move(before)))
+        return false;
     rebuildCredentialsView();
     rebuildView();
     setStatus(StatusKind::CredUpdated, false, {updated.name});
@@ -2261,11 +2188,12 @@ bool Backend::deleteCredential(const QString &id) {
 
     const QString name = currentWorkspace().credentials[idx].name;
     const bool hadSecret = currentWorkspace().credentials[idx].hasKeyringPassword;
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().credentials.removeAt(idx);
     // Clean workspace/group defaults that referenced this credential.
     removeCredentialReferences(currentWorkspace(), id);
-    save();
+    if (!commitEdit(std::move(before)))
+        return false;
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2287,10 +2215,11 @@ QString Backend::duplicateCredential(const QString &id) {
     copy.name = tr("%1 (copy)").arg(copy.name);
     copy.hasKeyringPassword = false;
 
-    pushUndoSnapshot();
+    WorkspaceData before = currentWorkspace();
     currentWorkspace().credentials.append(copy);
+    if (!commitEdit(std::move(before)))
+        return {};
     m_selectedCredentialId = copy.id;
-    save();
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2338,12 +2267,9 @@ void Backend::jumpToHost(const QString &id) {
     if (idx < 0)
         return;
     const Connection &c = currentWorkspace().hosts[idx];
-    m_collapsedSections.remove(QStringLiteral("proto:") + c.protocol);
-    m_collapsedSections.remove(QStringLiteral("group:") + (c.group.isEmpty() ? QStringLiteral("__ungrouped__") : c.group));
-    setGroupFilter(QStringLiteral("__all__"));
-    setProtocolFilter(QStringLiteral("all"));
-    setSearchQuery(QString());
-    rebuildView();
+    m_collapsedSections.remove(hostSectionKey(c, true));
+    m_collapsedSections.remove(hostSectionKey(c, false));
+    clearFilters();
     setSelectedId(id);
     setViewMode(QStringLiteral("hosts"));
 }
@@ -2369,10 +2295,16 @@ static void restoreWorkspaceSnapshot(WorkspaceData &dst, WorkspaceData snapshot)
 void Backend::undo() {
     if (m_undoStack.isEmpty() || !ensureWritable())
         return;
-    m_redoStack.append(currentWorkspace());
-    restoreWorkspaceSnapshot(currentWorkspace(), m_undoStack.takeLast());
+    WorkspaceData before = currentWorkspace();
+    restoreWorkspaceSnapshot(currentWorkspace(), m_undoStack.last());
+    if (!save()) {
+        currentWorkspace() = std::move(before);
+        return;
+    }
+    m_undoStack.removeLast();
+    invalidateRestoredProbes(before);
+    m_redoStack.append(std::move(before));
     flushPendingKeyringRemovals(false);
-    save();
     emit historyChanged();
     rebuildWorkspacesList();
     rebuildCredentialsView();
@@ -2383,10 +2315,16 @@ void Backend::undo() {
 void Backend::redo() {
     if (m_redoStack.isEmpty() || !ensureWritable())
         return;
-    m_undoStack.append(currentWorkspace());
-    restoreWorkspaceSnapshot(currentWorkspace(), m_redoStack.takeLast());
+    WorkspaceData before = currentWorkspace();
+    restoreWorkspaceSnapshot(currentWorkspace(), m_redoStack.last());
+    if (!save()) {
+        currentWorkspace() = std::move(before);
+        return;
+    }
+    m_redoStack.removeLast();
+    invalidateRestoredProbes(before);
+    m_undoStack.append(std::move(before));
     flushPendingKeyringRemovals(false);
-    save();
     emit historyChanged();
     rebuildWorkspacesList();
     rebuildCredentialsView();
@@ -2443,150 +2381,121 @@ QString Backend::missingToolMessage(const QString &protocol, const QString &fall
     return fallback;
 }
 
+void Backend::cancelPendingLaunch() {
+    ++m_launchGeneration;
+    delete std::exchange(m_launchProbe, nullptr);
+    if (!m_launchingId.isEmpty()) {
+        const QString id = std::exchange(m_launchingId, {});
+        if (!m_runningProbes.contains(id) && m_probes.value(id).state == ProbeState::Checking)
+            m_probes.remove(id);
+        emit launchingChanged();
+    }
+}
+
 void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) {
     const int idx = hostIndexById(id);
-    if (idx < 0)
+    if (idx < 0 || (m_launchingId == id && !force && !forcePrompt))
         return;
 
+    cancelPendingLaunch();
     const Connection conn = currentWorkspace().hosts[idx];
     const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
     const LaunchCommand checkCmd = buildLaunchCommand(conn, resolved, false, m_toolFinder);
     if (!checkCmd.isValid()) {
         const QString reason = missingToolMessage(conn.protocol, checkCmd.error);
+        rebuildView();
         setRawError(reason);
         emit launchFailed(conn.id, conn.name, conn.protocol, reason);
         return;
     }
 
-    // SSH handles ProxyJump bastions and interactive diagnostics inside its own terminal.
-    const bool needsPrecheck = m_precheckEnabled && !force
-        && conn.protocol != QStringLiteral("ssh");
-    if (!needsPrecheck) {
-        proceedAfterPrecheck(conn, forcePrompt);
+    m_launchingId = id;
+    emit launchingChanged();
+    // SSH handles ProxyJump and interactive diagnostics in its terminal.
+    if (!m_precheckEnabled || force || conn.protocol == QStringLiteral("ssh")) {
+        rebuildView();
+        proceedAfterPrecheck(id, forcePrompt);
         return;
     }
 
     const QString host = conn.probeHost();
     const int port = conn.effectivePort();
-    if (host.isEmpty() || port <= 0) {
-        setRawError(tr("Host cannot be empty."));
-        return;
-    }
-    if (m_launchingId == id)
-        return;
-
-    m_launchingId = id;
-    emit launchingChanged();
     m_probes.insert(id, {ProbeState::Checking, -1});
-    rebuildView();
-    setStatus(StatusKind::Prechecking, false, {conn.name});
-
-    const QString wsId = currentWorkspace().meta.id;
-    const QString targetDisplay = (conn.protocol == QStringLiteral("web"))
-        ? conn.targetUrl()
-        : QStringLiteral("%1:%2").arg(host).arg(port);
-
-    auto *socket = new QTcpSocket(this);
-    auto *timer = new QTimer(socket);
-    auto *elapsed = new QElapsedTimer();
-    auto finished = std::make_shared<bool>(false);
-    timer->setSingleShot(true);
-
-    auto complete = [this, socket, elapsed, finished, conn, wsId, host, port, targetDisplay, forcePrompt](bool online, const QString &failReason) {
-        if (*finished)
-            return;
-        *finished = true;
-        const int ms = online ? static_cast<int>(elapsed->elapsed()) : -1;
-        delete elapsed;
-        socket->abort();
-        socket->deleteLater();
-
-        if (m_launchingId == conn.id) {
-            m_launchingId.clear();
-            emit launchingChanged();
-        }
-        if (currentWorkspace().meta.id != wsId)
-            return;
-
-        m_probes.insert(conn.id, {online ? ProbeState::Online : ProbeState::Offline, ms});
-        rebuildView();
-
-        if (online) {
-            const int liveIdx = hostIndexById(conn.id);
-            proceedAfterPrecheck(liveIdx >= 0 ? currentWorkspace().hosts[liveIdx] : conn, forcePrompt);
-            return;
-        }
-
-        const QString reason = failReason.isEmpty()
-            ? tr("Timed out reaching %1:%2 — verify your network or VPN connection.").arg(host).arg(port)
-            : failReason;
-        setRawError(tr("%1 is unreachable: %2").arg(conn.name, reason));
-        emit launchUnreachable(conn.id, conn.name, conn.protocol, targetDisplay, reason);
-    };
-
-    connect(socket, &QTcpSocket::connected, this, [complete]() { complete(true, {}); });
-    connect(socket, &QTcpSocket::errorOccurred, this, [complete, socket, host, port](QAbstractSocket::SocketError err) {
-        QString reason;
-        if (err == QAbstractSocket::HostNotFoundError)
-            reason = tr("Could not resolve host \"%1\".").arg(host);
-        else if (err == QAbstractSocket::ConnectionRefusedError)
-            reason = tr("Connection refused on port %1.").arg(port);
-        else
-            reason = socket->errorString();
-        complete(false, reason);
-    });
-    connect(timer, &QTimer::timeout, this, [complete]() { complete(false, {}); });
-
-    elapsed->start();
-    timer->start(m_probeTimeoutMs);
-    socket->connectToHost(host, static_cast<quint16>(port));
-}
-
-void Backend::proceedAfterPrecheck(const Connection &conn, bool forcePrompt) {
-    const int idx = hostIndexById(conn.id);
-    const Connection liveConn = idx >= 0 ? currentWorkspace().hosts[idx] : conn;
-    const ResolvedCredential resolved = currentWorkspace().resolveCredential(liveConn);
-
-    if (liveConn.protocol == QStringLiteral("vnc")) {
-        if (!forcePrompt && resolved.hasKeyringPassword && !resolved.keyringId.isEmpty()
-            && m_keyring && !m_demoMode) {
-            m_keyring->lookup(resolved.keyringId, [this, liveConn, resolved](bool ok, const QString &secret, const QString &) {
-                launchWithPassword(liveConn, resolved, ok ? secret : QString());
-            });
-            return;
-        }
-        launchWithPassword(liveConn, resolved, {});
-        return;
-    }
-
-    if (liveConn.protocol != QStringLiteral("rdp")) {
-        launchWithPassword(liveConn, resolved, {});
-        return;
-    }
-
-    if (!forcePrompt && !resolved.username.isEmpty() && resolved.hasKeyringPassword
-        && !resolved.keyringId.isEmpty() && m_keyring && !m_demoMode) {
-        m_keyring->lookup(resolved.keyringId, [this, liveConn, resolved](bool ok, const QString &secret, const QString &err) {
-            if (!ok) {
-                if (!m_hasCustomLaunchRunner) {
-                    launchWithPassword(liveConn, resolved, {});
-                    return;
-                }
-                emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(
-                    liveConn, resolved, err.isEmpty() ? tr("No password found in keyring.") : err));
+    m_launchProbe = startTcpProbe(this, host, port, m_probeTimeoutMs,
+        [this, conn, host, port, forcePrompt](const TcpProbeResult &result) {
+            m_launchProbe = nullptr;
+            m_probes.insert(conn.id, {result.online() ? ProbeState::Online : ProbeState::Offline, result.latencyMs});
+            rebuildView();
+            if (result.online()) {
+                proceedAfterPrecheck(conn.id, forcePrompt);
                 return;
             }
-            launchWithPassword(liveConn, resolved, secret);
+
+            using Outcome = TcpProbeResult::Outcome;
+            QString reason = result.detail;
+            switch (result.outcome) {
+            case Outcome::InvalidEndpoint: reason = tr("Host cannot be empty."); break;
+            case Outcome::HostNotFound: reason = tr("Could not resolve host \"%1\".").arg(host); break;
+            case Outcome::Refused: reason = tr("Connection refused on port %1.").arg(port); break;
+            case Outcome::TimedOut:
+                reason = tr("Timed out reaching %1:%2 — verify your network or VPN connection.").arg(host).arg(port);
+                break;
+            case Outcome::Online:
+            case Outcome::SocketError:
+                break;
+            }
+            cancelPendingLaunch();
+            const QString display = conn.protocol == QStringLiteral("web")
+                ? conn.targetUrl() : QStringLiteral("%1:%2").arg(host).arg(port);
+            setRawError(tr("%1 is unreachable: %2").arg(conn.name, reason));
+            emit launchUnreachable(conn.id, conn.name, conn.protocol, display, reason);
         });
+    rebuildView();
+    setStatus(StatusKind::Prechecking, false, {conn.name});
+}
+
+void Backend::proceedAfterPrecheck(const QString &id, bool forcePrompt) {
+    const int idx = hostIndexById(id);
+    if (idx < 0) {
+        cancelPendingLaunch();
         return;
     }
 
-    if (!forcePrompt && !m_hasCustomLaunchRunner) {
-        launchWithPassword(liveConn, resolved, {});
+    const Connection conn = currentWorkspace().hosts[idx];
+    const ResolvedCredential resolved = currentWorkspace().resolveCredential(conn);
+    const bool rdp = conn.protocol == QStringLiteral("rdp");
+    const bool vnc = conn.protocol == QStringLiteral("vnc");
+    const bool useKeyring = !forcePrompt && (vnc || (rdp && !resolved.username.isEmpty()))
+        && resolved.hasKeyringPassword && !resolved.keyringId.isEmpty() && m_keyring && !m_demoMode;
+    if (useKeyring) {
+        const quint64 generation = m_launchGeneration;
+        m_keyring->lookup(resolved.keyringId,
+            [self = QPointer<Backend>(this), generation, id, resolved, rdp](bool ok, const QString &secret, const QString &error) {
+                if (!self || self->m_launchGeneration != generation)
+                    return;
+                const int liveIndex = self->hostIndexById(id);
+                self->cancelPendingLaunch();
+                if (liveIndex < 0)
+                    return;
+                const Connection live = self->currentWorkspace().hosts[liveIndex];
+                const ResolvedCredential current = self->currentWorkspace().resolveCredential(live);
+                if (current.toVariantMap() != resolved.toVariantMap())
+                    return;
+                if (rdp && !ok && self->m_hasCustomLaunchRunner) {
+                    emit self->rdpLoginRequested(id, self->buildRdpPromptInfo(
+                        live, current, error.isEmpty() ? tr("No password found in keyring.") : error));
+                } else {
+                    self->launchWithPassword(live, current, ok ? secret : QString());
+                }
+            });
         return;
     }
 
-    emit rdpLoginRequested(liveConn.id, buildRdpPromptInfo(liveConn, resolved));
+    cancelPendingLaunch();
+    if (rdp && (forcePrompt || m_hasCustomLaunchRunner))
+        emit rdpLoginRequested(id, buildRdpPromptInfo(conn, resolved));
+    else
+        launchWithPassword(conn, resolved, {});
 }
 
 void Backend::storeSecretForHostOrCredential(const QString &hostId, const QString &username,
@@ -2596,6 +2505,9 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         return;
     const int idx = hostIndexById(hostId);
     if (idx < 0)
+        return;
+
+    if ((currentWorkspace().missing || (m_singleFileMode && currentWorkspace().readOnly)) && !ensureWritable())
         return;
 
     Connection conn = currentWorkspace().hosts[idx];
@@ -2619,7 +2531,7 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
             const int ci = credIndexById(credId);
             if (ci >= 0) {
                 currentWorkspace().credentials[ci].hasKeyringPassword = true;
-                if (currentWorkspace().linked)
+                if (!m_singleFileMode)
                     saveState();
                 else
                     save(false);
@@ -2634,14 +2546,17 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         || cleanDomain != resolved.domain
         || !resolved.credentialId.isEmpty()
         || currentWorkspace().hosts[idx].credentialMode != QStringLiteral("custom")) {
-        pushUndoSnapshot();
+        if (!ensureWritable())
+            return;
+        WorkspaceData before = currentWorkspace();
         currentWorkspace().hosts[idx].credentialMode = QStringLiteral("custom");
         currentWorkspace().hosts[idx].credentialId.clear();
         currentWorkspace().hosts[idx].username = cleanUser;
         currentWorkspace().hosts[idx].domain = cleanDomain;
         currentWorkspace().hosts[idx].keyFile.clear();
+        if (!commitEdit(std::move(before)))
+            return;
         conn = currentWorkspace().hosts[idx];
-        save(false);
         rebuildCredentialsView();
         rebuildView();
     }
@@ -2656,7 +2571,7 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         const int hi = hostIndexById(hostId);
         if (hi >= 0) {
             currentWorkspace().hosts[hi].hasKeyringPassword = true;
-            if (currentWorkspace().linked)
+            if (!m_singleFileMode)
                 saveState();
             else
                 save(false);
@@ -2669,7 +2584,7 @@ void Backend::submitRdpCredentials(const QString &id, const QString &username,
                                    const QString &domain, const QString &password,
                                    bool saveToKeyring) {
     const int idx = hostIndexById(id);
-    if (idx < 0)
+    if (idx < 0 || currentWorkspace().hosts[idx].protocol != QStringLiteral("rdp"))
         return;
     const QString cleanUser = username.trimmed();
     const QString cleanDomain = domain.trimmed();
@@ -2683,9 +2598,8 @@ void Backend::submitRdpCredentials(const QString &id, const QString &username,
     effective.username = cleanUser;
     effective.domain = cleanDomain;
 
-    storeSecretForHostOrCredential(id, cleanUser, cleanDomain, password, saveToKeyring);
-    const int liveIdx = hostIndexById(id);
-    launchWithPassword(liveIdx >= 0 ? currentWorkspace().hosts[liveIdx] : conn, effective, password, true);
+    if (launchWithPassword(conn, effective, password, true))
+        storeSecretForHostOrCredential(id, cleanUser, cleanDomain, password, saveToKeyring);
 }
 
 void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
@@ -2706,24 +2620,16 @@ void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &r
         conn.dynamicRes,
         canSave,
         this);
+    const QString wsId = currentWorkspace().meta.id;
     connect(session, &RdpSession::saveCredentialsRequested, this,
-            [this](const QString &hostId, const QString &user, const QString &domain,
+            [this, wsId](const QString &hostId, const QString &user, const QString &domain,
                    const QString &pwd, bool saveFlag) {
-                storeSecretForHostOrCredential(hostId, user, domain, pwd, saveFlag);
+                if (currentWorkspace().meta.id == wsId)
+                    storeSecretForHostOrCredential(hostId, user, domain, pwd, saveFlag);
             });
     connect(session, &RdpSession::windowClosed, session, &QObject::deleteLater);
-    const QString wsId = currentWorkspace().meta.id;
-    const QString hostId = conn.id;
-    connect(session, &RdpSession::stateChanged, this, [this, session, hostId, wsId]() {
-        if (currentWorkspace().meta.id != wsId)
-            return;
-        if (session->state() == QStringLiteral("connected")) {
-            m_probes.insert(hostId, {ProbeState::Online, 1});
-            rebuildView();
-        } else if (session->state() == QStringLiteral("error")) {
-            m_probes.insert(hostId, {ProbeState::Offline, -1});
-            rebuildView();
-        }
+    connect(session, &RdpSession::stateChanged, this, [this, session, conn, wsId]() {
+        updateViewerState(wsId, conn, session->state());
     });
     // RdpViewerWindow starts the session once window/fullscreen geometry settles.
     emit rdpSessionRequested(session);
@@ -2743,29 +2649,21 @@ void Backend::openVncSession(const Connection &conn, const ResolvedCredential &r
         conn.ignoreCert,
         canSave,
         this);
+    const QString wsId = currentWorkspace().meta.id;
     connect(session, &VncSession::saveCredentialsRequested, this,
-            [this](const QString &hostId, const QString &user, const QString &pwd, bool saveFlag) {
-                storeSecretForHostOrCredential(hostId, user, {}, pwd, saveFlag);
+            [this, wsId](const QString &hostId, const QString &user, const QString &pwd, bool saveFlag) {
+                if (currentWorkspace().meta.id == wsId)
+                    storeSecretForHostOrCredential(hostId, user, {}, pwd, saveFlag);
             });
     connect(session, &VncSession::windowClosed, session, &QObject::deleteLater);
-    const QString wsId = currentWorkspace().meta.id;
-    const QString hostId = conn.id;
-    connect(session, &VncSession::stateChanged, this, [this, session, hostId, wsId]() {
-        if (currentWorkspace().meta.id != wsId)
-            return;
-        if (session->state() == QStringLiteral("connected")) {
-            m_probes.insert(hostId, {ProbeState::Online, 1});
-            rebuildView();
-        } else if (session->state() == QStringLiteral("error")) {
-            m_probes.insert(hostId, {ProbeState::Offline, -1});
-            rebuildView();
-        }
+    connect(session, &VncSession::stateChanged, this, [this, session, conn, wsId]() {
+        updateViewerState(wsId, conn, session->state());
     });
     emit vncSessionRequested(session);
     session->start();
 }
 
-void Backend::launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
+bool Backend::launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
                                  const QString &password, bool forceStdin) {
     const bool useStdin = (forceStdin || !password.isEmpty()) && conn.protocol == QStringLiteral("rdp");
     const LaunchCommand cmd = buildLaunchCommand(conn, resolved, useStdin, m_toolFinder);
@@ -2773,39 +2671,114 @@ void Backend::launchWithPassword(const Connection &conn, const ResolvedCredentia
         const QString reason = missingToolMessage(conn.protocol, cmd.error);
         setRawError(reason);
         emit launchFailed(conn.id, conn.name, conn.protocol, reason);
-        return;
+        return false;
     }
 
-    QString err;
-    const QByteArray payload = useStdin ? (password.toUtf8() + '\n') : QByteArray();
     if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("vnc")) {
         openVncSession(conn, resolved, password);
-    } else if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
+        return true;
+    }
+    if (!m_hasCustomLaunchRunner && conn.protocol == QStringLiteral("rdp")) {
         openRdpSession(conn, resolved, password);
-    } else if (!m_launchRunner(cmd, payload, &err)) {
-        setRawError(err);
-        emit launchFailed(conn.id, conn.name, conn.protocol, err);
-        return;
-    } else {
-        emit launchSucceeded(conn.id, conn.protocol);
+        return true;
     }
 
+    QString error;
+    const QByteArray payload = useStdin ? (password.toUtf8() + '\n') : QByteArray();
+    const QString workspaceId = currentWorkspace().meta.id;
+    if (!m_launchRunner(cmd, payload, &error)) {
+        const QString reason = error.isEmpty() ? tr("Could not start %1.").arg(cmd.program) : error;
+        setRawError(reason);
+        emit launchFailed(conn.id, conn.name, conn.protocol, reason);
+        return false;
+    }
+
+    recordConnected(workspaceId, conn);
+    setStatus(StatusKind::Connected, false, {conn.name});
+    emit launchSucceeded(conn.id, conn.protocol);
+    return true;
+}
+
+void Backend::updateViewerState(const QString &workspaceId, const Connection &conn, const QString &state) {
+    // Authentication and viewer errors do not establish TCP reachability.
+    if (state != QStringLiteral("connected"))
+        return;
     const int idx = hostIndexById(conn.id);
-    if (idx >= 0) {
-        currentWorkspace().hosts[idx].lastConnected = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    if (currentWorkspace().meta.id == workspaceId && idx >= 0
+        && sameEndpoint(currentWorkspace().hosts[idx], conn)) {
+        m_probes.insert(conn.id, {ProbeState::Online, m_probes.value(conn.id).latencyMs});
+        setStatus(StatusKind::Connected, false, {conn.name});
+    }
+    recordConnected(workspaceId, conn);
+}
+
+void Backend::recordConnected(const QString &workspaceId, const Connection &conn) {
+    const int index = workspaceIndexById(workspaceId);
+    if (index < 0)
+        return;
+    WorkspaceData &ws = m_workspaces[index];
+    auto host = std::find_if(ws.hosts.begin(), ws.hosts.end(), [&](const Connection &candidate) {
+        return candidate.id == conn.id && sameEndpoint(candidate, conn);
+    });
+    if (host == ws.hosts.end())
+        return;
+
+    host->lastConnected = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    if (index == m_activeWorkspaceIndex) {
         if (m_singleFileMode)
             save(false);
         else
             saveState();
         rebuildView();
+    } else if (!m_singleFileMode && !m_demoMode) {
+        updateWorkspaceState(m_statePath, ws, m_workspaceStates[workspaceId]);
     }
-    setStatus(StatusKind::Connected, false, {conn.name});
+}
+
+void Backend::cancelReachability(bool clearResults) {
+    cancelPendingLaunch();
+    qDeleteAll(m_runningProbes);
+    m_runningProbes.clear();
+    m_probeQueue.clear();
+    if (clearResults)
+        m_probes.clear();
+    else
+        m_probes.removeIf([](QHash<QString, ProbeInfo>::iterator probe) {
+            return probe.value().state == ProbeState::Checking;
+        });
+    m_batchCompleted = 0;
+    m_batchOnline = 0;
+    emit probeChanged();
+}
+
+void Backend::invalidateRestoredProbes(const WorkspaceData &before) {
+    cancelReachability(false);
+    for (const Connection &host : before.hosts) {
+        if (!m_probes.contains(host.id))
+            continue;
+        const int index = hostIndexById(host.id);
+        if (index < 0 || !sameEndpoint(host, currentWorkspace().hosts[index]))
+            m_probes.remove(host.id);
+    }
+}
+
+void Backend::invalidateHostProbe(const QString &id) {
+    if (m_launchingId == id)
+        cancelPendingLaunch();
+    delete m_runningProbes.take(id);
+    m_probeQueue.removeAll(id);
+    m_probes.remove(id);
+    startNextProbes();
+    if (m_runningProbes.isEmpty() && m_probeQueue.isEmpty()) {
+        m_batchCompleted = 0;
+        m_batchOnline = 0;
+    }
+    emit probeChanged();
 }
 
 void Backend::probeSelected() {
-    if (hostIndexById(m_selectedId) < 0)
-        return;
-    if (!m_probeQueue.contains(m_selectedId))
+    if (hostIndexById(m_selectedId) >= 0 && !m_runningProbes.contains(m_selectedId)
+        && !m_probeQueue.contains(m_selectedId))
         m_probeQueue.append(m_selectedId);
     startNextProbes();
 }
@@ -2813,78 +2786,48 @@ void Backend::probeSelected() {
 void Backend::probeVisible() {
     for (const QVariant &v : m_filteredHosts) {
         const QString id = v.toMap().value(QStringLiteral("id")).toString();
-        if (!id.isEmpty() && !m_probeQueue.contains(id))
+        if (!id.isEmpty() && !m_runningProbes.contains(id) && !m_probeQueue.contains(id))
             m_probeQueue.append(id);
     }
     startNextProbes();
 }
 
 void Backend::startNextProbes() {
-    const QString wsId = currentWorkspace().meta.id;
-    while (m_probingCount < kMaxConcurrentProbes && !m_probeQueue.isEmpty()) {
+    bool started = false;
+    while (m_runningProbes.size() < kMaxConcurrentTcpProbes && !m_probeQueue.isEmpty()) {
         const QString id = m_probeQueue.takeFirst();
         const int idx = hostIndexById(id);
         if (idx < 0)
             continue;
-        const QString host = currentWorkspace().hosts[idx].probeHost();
-        const int port = currentWorkspace().hosts[idx].effectivePort();
-        const QString name = currentWorkspace().hosts[idx].name;
-        if (host.isEmpty() || port <= 0) {
-            m_probes.insert(id, {ProbeState::Offline, -1});
-            continue;
-        }
-
+        const Connection conn = currentWorkspace().hosts[idx];
         m_probes.insert(id, {ProbeState::Checking, -1});
-        ++m_probingCount;
+        auto *probe = startTcpProbe(this, conn.probeHost(), conn.effectivePort(), m_probeTimeoutMs,
+            [this, id, name = conn.name](const TcpProbeResult &result) {
+                m_runningProbes.remove(id);
+                m_probes.insert(id, {result.online() ? ProbeState::Online : ProbeState::Offline, result.latencyMs});
+                ++m_batchCompleted;
+                if (result.online())
+                    ++m_batchOnline;
+                if (!m_probeQueue.isEmpty())
+                    startNextProbes();
+                emit probeChanged();
+                rebuildView();
+                if (!m_runningProbes.isEmpty() || !m_probeQueue.isEmpty())
+                    return;
+
+                const int completed = std::exchange(m_batchCompleted, 0);
+                const int online = std::exchange(m_batchOnline, 0);
+                if (completed == 1)
+                    setStatus(StatusKind::ProbeDone, !result.online(), {name, QString::number(result.latencyMs)});
+                else
+                    setStatus(StatusKind::ProbeBatchDone, false, {}, online, completed);
+            });
+        m_runningProbes.insert(id, probe);
+        started = true;
+    }
+    if (started) {
         emit probeChanged();
         rebuildView();
-
-        auto *socket = new QTcpSocket(this);
-        auto *timer = new QTimer(socket);
-        auto *elapsed = new QElapsedTimer();
-        auto finished = std::make_shared<bool>(false);
-        timer->setSingleShot(true);
-
-        auto complete = [this, socket, elapsed, finished, id, name, wsId](bool online) {
-            if (*finished)
-                return;
-            *finished = true;
-            const int ms = online ? static_cast<int>(elapsed->elapsed()) : -1;
-            delete elapsed;
-            socket->abort();
-            socket->deleteLater();
-            --m_probingCount;
-            // Drop stale status updates if the user switched workspaces mid-probe.
-            if (currentWorkspace().meta.id != wsId) {
-                emit probeChanged();
-                return;
-            }
-            m_probes.insert(id, {online ? ProbeState::Online : ProbeState::Offline, ms});
-            emit probeChanged();
-            rebuildView();
-            if (m_probingCount == 0 && m_probeQueue.isEmpty()) {
-                int onlineCount = 0;
-                for (const QVariant &v : m_filteredHosts) {
-                    if (v.toMap().value(QStringLiteral("probeState")).toString() == QStringLiteral("online"))
-                        ++onlineCount;
-                }
-                if (m_filteredHosts.size() == 1 || id == m_selectedId)
-                    setStatus(StatusKind::ProbeDone, !online, {name, QString::number(ms)});
-                else
-                    setStatus(StatusKind::ProbeBatchDone, false, {}, onlineCount, m_filteredHosts.size());
-            }
-            startNextProbes();
-        };
-
-        connect(socket, &QTcpSocket::connected, this, [complete]() { complete(true); });
-        connect(socket, &QTcpSocket::errorOccurred, this, [complete](QAbstractSocket::SocketError) {
-            complete(false);
-        });
-        connect(timer, &QTimer::timeout, this, [complete]() { complete(false); });
-
-        elapsed->start();
-        timer->start(m_probeTimeoutMs);
-        socket->connectToHost(host, static_cast<quint16>(port));
     }
 }
 
@@ -2937,13 +2880,13 @@ bool Backend::importFromPath(const QString &path, const QString &formatHint) {
         return false;
     }
 
-    pushUndoSnapshot();
-    currentWorkspace().credentials.append(imported.credentials);
-    mergeGroups(currentWorkspace().groups, imported.groups);
-    currentWorkspace().hosts.append(imported.hosts);
-    if (!imported.hosts.isEmpty())
-        m_selectedId = imported.hosts.first().id;
-    save();
+    WorkspaceData before = currentWorkspace();
+    const QString firstHostId = imported.hosts.isEmpty() ? QString() : imported.hosts.first().id;
+    mergeImportedWorkspace(currentWorkspace(), std::move(imported));
+    if (!commitEdit(std::move(before)))
+        return false;
+    if (!firstHostId.isEmpty())
+        m_selectedId = firstHostId;
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -2990,8 +2933,7 @@ void Backend::clearStatus() {
     m_statusArgs.clear();
     m_statusCount = 0;
     m_statusCount2 = 0;
-    m_statusMessage.clear();
-    emit statusChanged();
+    refreshStatusText();
 }
 
 int Backend::defaultPortFor(const QString &protocol, bool useTls) const {
@@ -2999,19 +2941,27 @@ int Backend::defaultPortFor(const QString &protocol, bool useTls) const {
 }
 
 void Backend::updateConnectionDefaults(const QVariantMap &defaults) {
-    m_defaults = ConnectionDefaults::fromVariantMap(defaults, m_defaults);
+    const auto updated = ConnectionDefaults::fromVariantMap(defaults, m_defaults);
+    if (!saveState([&](AppState &state) { state.connectionDefaults = updated; })) {
+        setRawError(tr("Could not save workspace state."));
+        return;
+    }
+    m_defaults = updated;
     m_precheckEnabled = m_defaults.precheckEnabled;
     m_probeTimeoutMs = m_defaults.probeTimeoutMs;
-    saveState();
     emit connectionDefaultsChanged();
     setStatus(StatusKind::DefaultsSaved, false);
 }
 
 void Backend::resetConnectionDefaults() {
-    m_defaults = ConnectionDefaults{};
+    const ConnectionDefaults defaults;
+    if (!saveState([&](AppState &state) { state.connectionDefaults = defaults; })) {
+        setRawError(tr("Could not save workspace state."));
+        return;
+    }
+    m_defaults = defaults;
     m_precheckEnabled = m_defaults.precheckEnabled;
     m_probeTimeoutMs = m_defaults.probeTimeoutMs;
-    saveState();
     emit connectionDefaultsChanged();
     setStatus(StatusKind::DefaultsReset, false);
 }
@@ -3164,6 +3114,10 @@ void Backend::refreshStatusText() {
     case StatusKind::RawError:
         m_statusMessage = m_statusArgs.value(0);
         break;
+    }
+    if (hasPendingWorkspaceState()) {
+        const QString warning = tr("Local workspace state could not be saved.");
+        m_statusMessage = m_statusMessage.isEmpty() ? warning : warning + QLatin1Char(' ') + m_statusMessage;
     }
     emit statusChanged();
 }

@@ -1,6 +1,7 @@
 #include <QDir>
 #include <QFile>
 #include <QHash>
+#include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,6 +16,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QCryptographicHash>
 #include <QTcpServer>
 #include <QTemporaryDir>
@@ -23,6 +25,10 @@
 
 #include "backend.h"
 #include "connection.h"
+#include "workspace_storage.h"
+#include "tcp_probe.h"
+#include <utility>
+#include "filepicker.h"
 #include "keyring.h"
 #include "rdpviewer.h"
 #include "theme.h"
@@ -317,6 +323,54 @@ ToolFinder fakeTools(const QStringList &present) {
         return present.contains(name) ? QStringLiteral("/usr/bin/%1").arg(name) : QString();
     };
 }
+
+struct IsolatedConfig {
+    QTemporaryDir directory;
+    const QByteArray previous = qgetenv("XDG_CONFIG_HOME");
+
+    IsolatedConfig() { qputenv("XDG_CONFIG_HOME", directory.path().toUtf8()); }
+    ~IsolatedConfig() {
+        if (previous.isNull())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", previous);
+    }
+};
+
+struct CliResult {
+    int code;
+    QByteArray output;
+    QByteArray error;
+};
+
+CliResult runUplink(const QStringList &arguments) {
+    QProcess process;
+    process.start(QCoreApplication::applicationDirPath() + "/uplink", arguments);
+    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit)
+        return {-1, process.readAllStandardOutput(), process.readAllStandardError()};
+    return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
+}
+
+WorkspaceData workspaceWithHost(const QString &workspaceId, const QString &hostId) {
+    WorkspaceData workspace;
+    workspace.meta.id = workspaceId;
+    workspace.meta.name = workspaceId;
+    Connection host;
+    host.id = hostId;
+    host.name = hostId;
+    host.protocol = QStringLiteral("ssh");
+    host.host = QStringLiteral("127.0.0.1");
+    workspace.hosts.append(host);
+    return workspace;
+}
+
+class DeferredFilePicker : public FilePicker {
+public:
+    QString format;
+    void openImport(const QString &) override {}
+    void saveExport(const QUrl &, const QString &requestedFormat) override { format = requestedFormat; }
+    void choose(const QString &path) { emit exportSelected(QUrl::fromLocalFile(path), format); }
+};
 
 } // namespace
 
@@ -1105,6 +1159,168 @@ Host app-internal
         Translator translator(dir.path() + "/language", dir.path());
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+    }
+
+    void recentSectionsAreUniqueAndSelectionFollowsVisibleRows() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("hosts.json");
+        WorkspaceData workspace = workspaceWithHost("test", "first");
+        auto &first = workspace.hosts[0];
+        first.group = "Alpha";
+        first.lastConnected = "2026-03-03T00:00:00Z";
+        first.deviceType = "server";
+        Connection second = first;
+        second.id = "second";
+        second.name = second.id;
+        second.group = "Beta";
+        second.protocol = "rdp";
+        second.lastConnected = "2026-03-02T00:00:00Z";
+        second.deviceType = "pc";
+        Connection third = first;
+        third.id = "third";
+        third.name = third.id;
+        third.lastConnected = "2026-03-01T00:00:00Z";
+        workspace.hosts.append({second, third});
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        Backend backend(path);
+        backend.setGroupFilter("__recent__");
+        for (const QString &mode : {QString("protocol"), QString("group")}) {
+            backend.setSortMode(mode);
+            const QVariantList rows = backend.hostRows();
+            QCOMPARE(rows.size(), 5);
+            QCOMPARE(rows[0].toMap().value("count").toInt(), 2);
+            QCOMPARE(rows[1].toMap().value("id").toString(), QString("first"));
+            QCOMPARE(rows[2].toMap().value("id").toString(), QString("third"));
+            QCOMPARE(rows[3].toMap().value("count").toInt(), 1);
+            QCOMPARE(rows[4].toMap().value("id").toString(), QString("second"));
+
+            backend.setSelectedId("first");
+            backend.selectRelative(1);
+            QCOMPARE(backend.selectedId(), QString("third"));
+            const QString firstSection = rows[0].toMap().value("sectionKey").toString();
+            const QString secondSection = rows[3].toMap().value("sectionKey").toString();
+            backend.toggleSectionExpanded(firstSection);
+            QCOMPARE(backend.selectedId(), QString("second"));
+            backend.toggleSectionExpanded(secondSection);
+            QVERIFY(backend.selectedId().isEmpty());
+            QVERIFY(backend.selectedConnection().isEmpty());
+            backend.toggleSectionExpanded(firstSection);
+            backend.toggleSectionExpanded(secondSection);
+        }
+        backend.setDeviceTypeFilter("server");
+        backend.jumpToHost("second");
+        QCOMPARE(backend.deviceTypeFilter(), QString("all"));
+        QCOMPARE(backend.selectedId(), QString("second"));
+        const QVariantList visible = backend.hostRows();
+        QVERIFY(std::any_of(visible.cbegin(), visible.cend(), [](const QVariant &row) {
+            return row.toMap().value("id").toString() == QStringLiteral("second");
+        }));
+    }
+
+    void groupTreeCountsDescendantsAndKeepsSectionKeysDistinct() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("hosts.json");
+        WorkspaceData workspace = workspaceWithHost("test", "a");
+        workspace.hosts[0].group = "Lab / Linux";
+        for (const auto &entry : QList<QPair<QString, QString>>{
+                 {"b", "Lab / Linux / DB"}, {"c", "lab"}, {"d", "__ungrouped__"}, {"e", ""}}) {
+            Connection host = workspace.hosts[0];
+            host.id = entry.first;
+            host.group = entry.second;
+            workspace.hosts.append(host);
+        }
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        Backend backend(path);
+        QHash<QString, QVariantMap> groups;
+        for (const QVariant &value : backend.groupTree()) {
+            const QVariantMap row = value.toMap();
+            groups.insert(row.value("path").toString(), row);
+        }
+        QCOMPARE(groups.value("Lab").value("count").toInt(), 2);
+        QCOMPARE(groups.value("Lab / Linux").value("count").toInt(), 2);
+        QCOMPARE(groups.value("Lab / Linux / DB").value("count").toInt(), 1);
+        QCOMPARE(groups.value("lab").value("count").toInt(), 1);
+        backend.toggleGroupExpanded("Lab");
+        QCOMPARE(backend.groupTree().size(), groups.size() - 2);
+
+        backend.setSortMode("group");
+        QString namedSection;
+        QString emptySection;
+        const QVariantList rows = backend.hostRows();
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value("rowType").toString() != "section")
+                continue;
+            const QString group = row.value("groupPath").toString();
+            if (group.isEmpty())
+                emptySection = row.value("sectionKey").toString();
+            if (group == "__ungrouped__")
+                namedSection = row.value("sectionKey").toString();
+        }
+        QVERIFY(!namedSection.isEmpty());
+        QVERIFY(!emptySection.isEmpty());
+        QVERIFY(namedSection != emptySection);
+        backend.toggleSectionExpanded(namedSection);
+        backend.jumpToHost("d");
+        QCOMPARE(backend.selectedId(), QString("d"));
+        QCOMPARE(backend.hostRows().size(), rows.size());
+    }
+
+    void workspacePickerAndHostPaneWorkAcrossWorkspaceSwitch() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        WorkspaceData first = workspaceWithHost("alpha", "host-a");
+        WorkspaceData second = workspaceWithHost("beta", "host-b");
+        second.hosts[0].group = "Servers";
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "alpha"), first, nullptr));
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "beta"), second, nullptr));
+        Backend backend({}, nullptr);
+        Theme theme;
+        Translator translator;
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings.append(error.toString());
+        });
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *switcher = item(window->contentItem(), "workspaceSwitcher");
+        auto *picker = window->findChild<QObject *>("workspacePopup");
+        QVERIFY(switcher && picker);
+        const auto click = [&](QQuickItem *target) {
+            const auto center = QPointF(target->width() / 2, target->height() / 2);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, target->mapToScene(center).toPoint());
+        };
+        click(switcher);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        auto *content = qvariant_cast<QQuickItem *>(picker->property("contentItem"));
+        QVERIFY(content);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = item(content, "workspaceRow_beta")) != nullptr);
+        click(row);
+        QTRY_COMPARE(backend.activeWorkspaceId(), QString("beta"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QCOMPARE(backend.selectedId(), QString("host-b"));
+
+        backend.setSortMode("group");
+        QQuickItem *section = nullptr;
+        QTRY_VERIFY((section = item(window->contentItem(), "sectionHeader_group:Servers")) != nullptr);
+        click(section);
+        QTRY_VERIFY(backend.selectedId().isEmpty());
+        auto *inspector = item(window->contentItem(), "inspectorPane");
+        QVERIFY(inspector && inspector->isVisible());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void accordionGroupingByGroupAndProtocol() {
@@ -1970,9 +2186,12 @@ Host app-internal
             QVERIFY(lastSession);
             QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("auth_required"), 5000);
 
+            QCOMPARE(liveBackend.recentCount(), 0);
+
             // Saving from an "inherit" host switches credentialMode to "custom" so subsequent connects auto-login.
             lastSession->retryWithCredentials({}, QStringLiteral("secret123"), true);
             QTRY_COMPARE_WITH_TIMEOUT(lastSession->state(), QStringLiteral("connected"), 5000);
+            QCOMPARE(liveBackend.recentCount(), 1);
             QCOMPARE(vncKeyring.secrets.value(vncHostId), QStringLiteral("secret123"));
             QCOMPARE(liveBackend.selectedConnection().value("credentialMode").toString(), QStringLiteral("custom"));
             QCOMPARE(liveBackend.selectedConnection().value("hasKeyringPassword").toBool(), true);
@@ -2788,6 +3007,914 @@ Host app-internal
         backend.setDeviceTypeFilter(QStringLiteral("firewall"));
         QCOMPARE(backend.filteredCount(), 1);
         backend.clearFilters();
+    }
+
+    void moveWorkspacePreservesNewerSource() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = workspaceSlugPath(defaultWorkspacesDir(), "local");
+        const QString destination = config.directory.filePath("shared.json");
+        WorkspaceData workspace = workspaceWithHost("local", "node");
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        QVERIFY(write(destination, "{}"));
+
+        DeferredFilePicker picker;
+        Backend backend({}, &picker);
+        backend.openMoveWorkspaceToSharedPicker();
+        workspace.hosts[0].name = "Edited on disk";
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        picker.choose(destination);
+        QVERIFY(backend.statusIsError());
+        QVERIFY(QFileInfo::exists(path));
+        QFile originalDestination(destination);
+        QVERIFY(originalDestination.open(QIODevice::ReadOnly));
+        QCOMPARE(originalDestination.readAll(), QByteArray("{}"));
+        originalDestination.close();
+
+        backend.reloadActiveWorkspace();
+        backend.openMoveWorkspaceToSharedPicker();
+        const QString otherId = backend.createWorkspace("Second", "green");
+        QVERIFY(!otherId.isEmpty());
+        picker.choose(destination);
+        QVERIFY2(!backend.statusIsError(), qPrintable(backend.statusMessage()));
+        QCOMPARE(backend.activeWorkspaceId(), otherId);
+        QVERIFY(!QFileInfo::exists(path));
+        WorkspaceData moved;
+        QVERIFY(loadWorkspaceFile(destination, &moved, nullptr));
+        QCOMPARE(moved.meta.id, workspace.meta.id);
+        QCOMPARE(moved.hosts[0].name, QString("Edited on disk"));
+    }
+
+    void switchingReloadsWorkspaceAndFailedEditsRollBack() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString first = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        const QString path = workspaceSlugPath(defaultWorkspacesDir(), "beta");
+        QVERIFY(saveWorkspaceFile(first, workspaceWithHost("alpha", "other"), nullptr));
+        WorkspaceData workspace = workspaceWithHost("beta", "node");
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        FakeKeyring keyring;
+        Backend backend({}, nullptr, &keyring);
+        QCOMPARE(backend.activeWorkspaceId(), QString("alpha"));
+
+        workspace.hosts[0].name = "New name on disk";
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        backend.switchWorkspace(workspace.meta.id);
+        backend.setSelectedId("node");
+        QCOMPARE(backend.selectedConnection().value("name").toString(), workspace.hosts[0].name);
+
+        workspace.hosts[0].name = "Concurrent modification";
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        const QString failedId = backend.addConnection({
+            {"name", "Pending"}, {"host", "localhost"}, {"protocol", "rdp"},
+            {"credentialMode", "custom"}, {"username", "alice"},
+        }, "test-password");
+        QVERIFY(failedId.isEmpty());
+        QVERIFY(backend.statusIsError());
+        QVERIFY(backend.workspaceConflict());
+        QCOMPARE(backend.totalCount(), 1);
+        QCOMPARE(backend.selectedId(), QString("node"));
+        QVERIFY(!backend.canUndo());
+        QVERIFY(keyring.secrets.isEmpty());
+
+        backend.reloadActiveWorkspace();
+        QCOMPARE(backend.selectedConnection().value("name").toString(), workspace.hosts[0].name);
+        const QString added = backend.addConnection({{"name", "Retry"}, {"host", "localhost"}});
+        QVERIFY2(!added.isEmpty(), qPrintable(backend.statusMessage()));
+        WorkspaceData saved;
+        QVERIFY(loadWorkspaceFile(path, &saved, nullptr));
+        QCOMPARE(saved.hosts.size(), 2);
+        QCOMPARE(saved.hosts[0].name, workspace.hosts[0].name);
+    }
+
+    void concurrentWorkspaceStateWritesPreserveOtherChanges() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString alphaPath = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        const QString betaPath = workspaceSlugPath(defaultWorkspacesDir(), "beta");
+        QVERIFY(saveWorkspaceFile(alphaPath, workspaceWithHost("alpha", "alpha-host"), nullptr));
+        QVERIFY(saveWorkspaceFile(betaPath, workspaceWithHost("beta", "beta-host"), nullptr));
+
+        Backend first({}, nullptr);
+        Backend second({}, nullptr);
+        second.switchWorkspace("beta");
+        Backend third({}, nullptr);
+        QCOMPARE(third.activeWorkspaceId(), QString("beta"));
+        second.toggleFavorite("beta-host");
+        first.setColumnWidths(256, 400);
+        third.setColumnWidths(300, 410);
+        third.updateConnectionDefaults({{"sshPort", 2222}});
+        first.toggleFavorite("alpha-host");
+
+        AppState state;
+        QVERIFY(loadAppState(defaultStatePath(), &state));
+        QVERIFY(state.workspaceStates.value("beta").favorites.contains("beta-host"));
+        QVERIFY(state.workspaceStates.value("alpha").favorites.contains("alpha-host"));
+        QCOMPARE(state.workspaceStates.value("beta").sidebarWidth, 300);
+        QCOMPARE(state.workspaceStates.value("alpha").sidebarWidth, 256);
+        QCOMPARE(state.connectionDefaults.sshPort, 2222);
+        QCOMPARE(state.activeWorkspaceId, QString("beta"));
+
+        first.switchWorkspace("beta");
+        QCOMPARE(first.favoriteCount(), 1);
+        first.toggleFavorite("beta-host");
+        QVERIFY(loadAppState(defaultStatePath(), &state));
+        QVERIFY(!state.workspaceStates.value("beta").favorites.contains("beta-host"));
+    }
+
+    void workspaceWatcherRecoversAfterInvalidJson() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("watched.json");
+        WorkspaceData workspace = workspaceWithHost("watched", "node");
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        const QString originalHash = fileContentHash(path);
+        Backend backend(path);
+        backend.setSelectedId("node");
+
+        for (const bool changed : {false, true}) {
+            QSaveFile broken(path);
+            QVERIFY(broken.open(QIODevice::WriteOnly));
+            QCOMPARE(broken.write("{"), 1);
+            QVERIFY(broken.commit());
+            QTRY_VERIFY(backend.workspaceConflict());
+            QCOMPARE(backend.totalCount(), 1);
+
+            if (changed)
+                workspace.hosts[0].name = "Repaired";
+            QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+            if (!changed)
+                QCOMPARE(fileContentHash(path), originalHash);
+            QTRY_VERIFY(!backend.workspaceConflict());
+            QCOMPARE(backend.selectedConnection().value("name").toString(), workspace.hosts[0].name);
+        }
+    }
+
+    void cliParsesOptionValuesAndPositionalDelimiter() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = config.directory.filePath("standalone.json");
+        const auto add = runUplink({"add", "--config=" + path, "--protocol=ssh",
+                                    "--host", "localhost", "--notes", "--json"});
+        QCOMPARE(add.code, 0);
+        QVERIFY(add.output.startsWith("Added "));
+        const auto list = runUplink({"list", "--config", path, "--json"});
+        QCOMPARE(list.code, 0);
+        const auto results = QJsonDocument::fromJson(list.output).array();
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toObject().value("notes").toString(), QString("--json"));
+
+        WorkspaceData workspace;
+        QVERIFY(loadWorkspaceFile(path, &workspace, nullptr));
+        workspace.hosts[0].id = "--flag";
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+        const auto removed = runUplink({"remove", "--json", "--config", path, "--", "--flag"});
+        QCOMPARE(removed.code, 0);
+        QCOMPARE(QJsonDocument::fromJson(removed.output).object().value("removed").toString(), QString("--flag"));
+    }
+
+    void cliRejectsInvalidArgumentsBeforeTouchingWorkspace() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = config.directory.filePath("workspace.json");
+        QVERIFY(saveWorkspaceFile(path, workspaceWithHost("test", "node"), nullptr));
+        const QString hash = fileContentHash(path);
+        for (const QStringList &arguments : QList<QStringList>{
+                 {"remove", "node", "--config", path, "--jsno"},
+                 {"remove", "node", "--config", path, "extra"},
+                 {"remove", "node", "--config", path, "--workspace", "other"},
+                 {"remove", "node", "--config"},
+                 {"remove", "node", "--config", path, "--config", path},
+                 {"add", "--config", path, "--host", "localhost", "--protocol", "ssh", "--port", "65536"},
+                 {"credentials", "add", "--config", path, "--name", "User", "--kind", "invalid"},
+                 {"import", path, "--config", path, "--format", "invalid"},
+                 {"check", "--config", path, "--timeout", "0"},
+                 {"list", "--all-workspaces", "--config", path}}) {
+            const auto result = runUplink(arguments);
+            QCOMPARE(result.code, 1);
+            QVERIFY(!result.error.isEmpty());
+            QVERIFY(result.output.isEmpty());
+            QCOMPARE(fileContentHash(path), hash);
+        }
+    }
+
+    void cliUsesActiveWorkspaceAndRejectsUnknownNames() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString alphaPath = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        const QString betaPath = workspaceSlugPath(defaultWorkspacesDir(), "beta");
+        QVERIFY(saveWorkspaceFile(alphaPath, workspaceWithHost("id-alpha", "host-a"), nullptr));
+        QVERIFY(saveWorkspaceFile(betaPath, workspaceWithHost("id-beta", "host-b"), nullptr));
+        QVERIFY(updateAppState(defaultStatePath(), [](AppState &state) { state.activeWorkspaceId = "id-beta"; }));
+
+        const auto listed = runUplink({"list", "--json"});
+        QCOMPARE(listed.code, 0);
+        const auto rows = QJsonDocument::fromJson(listed.output).array();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().toObject().value("id").toString(), QString("host-b"));
+        const auto added = runUplink({"add", "--host", "localhost", "--protocol", "ssh", "--name", "New"});
+        QCOMPARE(added.code, 0);
+        WorkspaceData beta;
+        QVERIFY(loadWorkspaceFile(betaPath, &beta, nullptr));
+        QCOMPARE(beta.hosts.size(), 2);
+
+        const auto typo = runUplink({"add", "--workspace", "btea", "--host", "localhost", "--protocol", "ssh"});
+        QCOMPARE(typo.code, 1);
+        QVERIFY(typo.error.contains("Workspace not found"));
+        QVERIFY(!QFileInfo::exists(workspaceSlugPath(defaultWorkspacesDir(), "btea")));
+        const auto removed = runUplink({"workspaces", "remove", "id-alpha", "--json"});
+        QCOMPARE(removed.code, 0);
+        QVERIFY(!QFileInfo::exists(alphaPath));
+        QVERIFY(QFileInfo::exists(betaPath));
+    }
+
+    void cliUnlinkRejectsAmbiguousNamesAndPrefersExactId() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString firstPath = config.directory.filePath("one/inventory.json");
+        const QString secondPath = config.directory.filePath("two/inventory.json");
+        auto first = workspaceWithHost("first-id", "first-host");
+        first.meta.name = "second-id";
+        QVERIFY(saveWorkspaceFile(firstPath, first, nullptr));
+        QVERIFY(saveWorkspaceFile(secondPath, workspaceWithHost("second-id", "second-host"), nullptr));
+        QCOMPARE(runUplink({"workspaces", "link", firstPath}).code, 0);
+        QCOMPARE(runUplink({"workspaces", "link", secondPath}).code, 0);
+
+        const auto ambiguous = runUplink({"workspaces", "unlink", "inventory", "--json"});
+        QCOMPARE(ambiguous.code, 1);
+        QVERIFY(ambiguous.error.contains("Ambiguous workspace"));
+        const auto exact = runUplink({"workspaces", "unlink", "second-id", "--json"});
+        QCOMPARE(exact.code, 0);
+        QCOMPARE(QJsonDocument::fromJson(exact.output).object().value("unlinked").toString(), secondPath);
+        QVERIFY(QFileInfo::exists(secondPath));
+
+        QVERIFY(QFile::remove(firstPath));
+        const auto missing = runUplink({"list", "--workspace", firstPath, "--json"});
+        QCOMPARE(missing.code, 1);
+        QVERIFY(missing.error.contains("missing or unreadable"));
+        QCOMPARE(runUplink({"workspaces", "unlink", firstPath}).code, 0);
+    }
+
+    void cliExportProtectsSourceAndReportsSshHostCount() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString source = config.directory.filePath("inventory.json");
+        const QString target = config.directory.filePath("ssh_config");
+        WorkspaceData workspace = workspaceWithHost("inventory", "ssh-host");
+        Connection web = workspace.hosts[0];
+        web.id = "web-host";
+        web.protocol = "web";
+        workspace.hosts.append(web);
+        QVERIFY(saveWorkspaceFile(source, workspace, nullptr));
+        const QString hash = fileContentHash(source);
+        for (const QString &format : {QString("ssh"), QString("json")}) {
+            const auto result = runUplink({"export", source, "--config", source, "--format", format, "--json"});
+            QCOMPARE(result.code, 1);
+            QVERIFY(result.error.contains("source workspace"));
+            QCOMPARE(fileContentHash(source), hash);
+        }
+        const auto invalid = runUplink({"export", target, "--config", source, "--format", "invalid", "--json"});
+        QCOMPARE(invalid.code, 1);
+        QVERIFY(!QFileInfo::exists(target));
+        const auto ssh = runUplink({"export", target, "--config", source, "--format", "ssh", "--json"});
+        QCOMPARE(ssh.code, 0);
+        const auto result = QJsonDocument::fromJson(ssh.output).object();
+        QCOMPARE(result.value("format").toString(), QString("ssh"));
+        QCOMPARE(result.value("exported").toInt(), 1);
+        QVERIFY(QFileInfo::exists(target));
+    }
+
+    void cliDeletionPrefersExactIdsAndRejectsAmbiguousPrefixes() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = config.directory.filePath("inventory.json");
+        WorkspaceData workspace = workspaceWithHost("inventory", "abc-long");
+        Connection exactHost = workspace.hosts.first();
+        exactHost.id = "abc";
+        workspace.hosts.append(exactHost);
+        Credential longerCredential;
+        longerCredential.id = "cred-long";
+        longerCredential.name = "Long";
+        Credential exactCredential = longerCredential;
+        exactCredential.id = "cred";
+        workspace.credentials = {longerCredential, exactCredential};
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        const CliResult ambiguousHost = runUplink({"remove", "ab", "--config", path, "--json"});
+        QCOMPARE(ambiguousHost.code, 1);
+        QVERIFY(ambiguousHost.error.contains("Ambiguous"));
+        const CliResult ambiguousCredential = runUplink({"credentials", "remove", "cr", "--config", path, "--json"});
+        QCOMPARE(ambiguousCredential.code, 1);
+        QVERIFY(ambiguousCredential.error.contains("Ambiguous"));
+
+        const CliResult removeHost = runUplink({"remove", "abc", "--config", path, "--json"});
+        QCOMPARE(removeHost.code, 0);
+        QCOMPARE(QJsonDocument::fromJson(removeHost.output).object().value("removed").toString(), QString("abc"));
+        const CliResult removeCredential = runUplink({"credentials", "remove", "cred", "--config", path, "--json"});
+        QCOMPARE(removeCredential.code, 0);
+        QCOMPARE(QJsonDocument::fromJson(removeCredential.output).object().value("removed").toString(), QString("cred"));
+
+        WorkspaceData saved;
+        QVERIFY(loadWorkspaceFile(path, &saved, nullptr));
+        QCOMPARE(saved.hosts.size(), 1);
+        QCOMPARE(saved.hosts.first().id, QString("abc-long"));
+        QCOMPARE(saved.credentials.size(), 1);
+        QCOMPARE(saved.credentials.first().id, QString("cred-long"));
+        QCOMPARE(runUplink({"remove", "abc-l", "--config", path, "--json"}).code, 0);
+    }
+
+    void tcpProbeCompletesAsynchronouslyAndSupportsCancellation() {
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost));
+        QObject owner;
+        QList<TcpProbeResult> results;
+        auto complete = [&](const TcpProbeResult &result) { results.append(result); };
+
+        startTcpProbe(&owner, "127.0.0.1", listener.serverPort(), 500, complete);
+        delete startTcpProbe(&owner, "127.0.0.1", listener.serverPort(), 500, complete);
+        startTcpProbe(&owner, "127.0.0.1", 65536, 500, complete);
+        QVERIFY(results.isEmpty());
+        QTRY_COMPARE(results.size(), 2);
+        QCOMPARE(std::count_if(results.cbegin(), results.cend(), [](const TcpProbeResult &result) {
+            return result.online() && result.latencyMs >= 0;
+        }), 1);
+        QCOMPARE(std::count_if(results.cbegin(), results.cend(), [](const TcpProbeResult &result) {
+            return result.outcome == TcpProbeResult::Outcome::InvalidEndpoint;
+        }), 1);
+    }
+
+    void switchingWorkspaceCancelsBatchAndLaunchForSharedHostId() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost));
+        WorkspaceData first = workspaceWithHost("alpha", "shared");
+        first.hosts[0].protocol = "web";
+        first.hosts[0].host = "127.0.0.1";
+        first.hosts[0].port = listener.serverPort();
+        WorkspaceData second = first;
+        second.meta.id = "beta";
+        second.meta.name = "Beta";
+        for (int i = 0; i < kMaxConcurrentTcpProbes + 2; ++i) {
+            Connection host = first.hosts[0];
+            host.id = QString::number(i);
+            first.hosts.append(host);
+        }
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "alpha"), first, nullptr));
+        QVERIFY(saveWorkspaceFile(workspaceSlugPath(defaultWorkspacesDir(), "beta"), second, nullptr));
+
+        Backend backend({}, nullptr);
+        backend.setToolFinder(fakeTools({"xdg-open"}));
+        int launches = 0;
+        backend.setLaunchRunner([&](const LaunchCommand &, const QByteArray &, QString *) {
+            ++launches;
+            return true;
+        });
+        backend.probeVisible();
+        backend.connectById("shared");
+        QVERIFY(backend.probing());
+        QVERIFY(backend.launching());
+        backend.switchWorkspace("beta");
+        QVERIFY(!backend.probing());
+        QVERIFY(!backend.launching());
+        backend.setSelectedId("shared");
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("unknown"));
+        backend.connectById("shared");
+        backend.probeVisible();
+        QTRY_COMPARE(launches, 1);
+        QTRY_VERIFY(!backend.probing() && !backend.launching());
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QString("online"));
+    }
+
+    void deletingConnectionCancelsPrecheckAndForceSupersedesIt() {
+        QTemporaryDir directory;
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost));
+        Backend backend(directory.filePath("workspace.json"));
+        backend.setToolFinder(fakeTools({"xdg-open"}));
+        int launches = 0;
+        backend.setLaunchRunner([&](const LaunchCommand &, const QByteArray &, QString *) {
+            ++launches;
+            return true;
+        });
+        QSignalSpy unreachable(&backend, &Backend::launchUnreachable);
+        const QVariantMap data {
+            {"host", "127.0.0.1"}, {"protocol", "web"}, {"port", static_cast<int>(listener.serverPort())},
+        };
+        const QString deleted = backend.addConnection(data);
+        QVERIFY(!deleted.isEmpty());
+        backend.connectById(deleted);
+        QVERIFY(backend.deleteConnection(deleted));
+        QVERIFY(!backend.launching());
+
+        const QString forced = backend.addConnection(data);
+        backend.connectById(forced);
+        backend.connectById(forced, true);
+        QCOMPARE(launches, 1);
+        QCoreApplication::processEvents();
+        QCOMPARE(launches, 1);
+        QCOMPARE(unreachable.size(), 0);
+        QVERIFY(!backend.launching());
+    }
+
+    void delayedKeyringLookupCannotLaunchAfterSwitchingAwayAndBack() {
+        class DelayedKeyring : public FakeKeyring {
+        public:
+            LookupCallback pending;
+            void lookup(const QString &, LookupCallback callback) override { pending = std::move(callback); }
+        } keyring;
+
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        Backend backend({}, nullptr, &keyring);
+        backend.setPrecheckEnabled(false);
+        backend.setToolFinder(fakeTools({"sdl-freerdp3"}));
+        int launches = 0;
+        backend.setLaunchRunner([&](const LaunchCommand &, const QByteArray &, QString *) {
+            ++launches;
+            return true;
+        });
+        const QString first = backend.activeWorkspaceId();
+        const QString id = backend.addConnection({
+            {"name", "RDP"}, {"host", "localhost"}, {"protocol", "rdp"},
+            {"credentialMode", "custom"}, {"username", "user"},
+        }, "test-password");
+        const QString other = backend.createWorkspace("Second", "green");
+        backend.switchWorkspace(first);
+        backend.connectById(id);
+        QVERIFY(keyring.pending);
+        backend.switchWorkspace(other);
+        backend.switchWorkspace(first);
+        auto stale = std::exchange(keyring.pending, {});
+        stale(true, "test-password", {});
+        QCOMPARE(launches, 0);
+        backend.connectById(id);
+        QVERIFY(keyring.pending);
+        auto current = std::exchange(keyring.pending, {});
+        current(true, "test-password", {});
+        QCOMPARE(launches, 1);
+    }
+
+    void failedRdpLaunchDoesNotRememberCredentials() {
+        QTemporaryDir directory;
+        FakeKeyring keyring;
+        Backend backend(directory.filePath("rdp.json"), nullptr, &keyring);
+        backend.setLaunchRunner([](const LaunchCommand &, const QByteArray &, QString *) { return false; });
+        const QString id = backend.addConnection({
+            {"name", "RDP"}, {"host", "localhost"}, {"protocol", "rdp"}, {"credentialMode", "none"},
+        });
+        QSignalSpy failure(&backend, &Backend::launchFailed);
+        backend.submitRdpCredentials(id, "user", {}, "test-password", true);
+        QCOMPARE(failure.size(), 1);
+        QVERIFY(!failure.first().at(3).toString().isEmpty());
+        QVERIFY(keyring.secrets.isEmpty());
+        QCOMPARE(backend.recentCount(), 0);
+        QCOMPARE(backend.selectedConnection().value("credentialMode").toString(), QString("none"));
+    }
+
+    void cliCheckPrefersExactIdAndCompletesQueuedTargets() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost));
+        listener.setMaxPendingConnections(64);
+        WorkspaceData workspace = workspaceWithHost("test", "node-long");
+        workspace.hosts[0].host.clear();
+        workspace.hosts[0].favorite = true;
+        Connection online;
+        online.id = "node";
+        online.name = "Node";
+        online.protocol = "ssh";
+        online.host = "127.0.0.1";
+        online.port = listener.serverPort();
+        workspace.hosts.append(online);
+        for (int i = 0; i < kMaxConcurrentTcpProbes + 2; ++i) {
+            Connection missing = workspace.hosts[0];
+            missing.id = QString("missing-%1").arg(i);
+            workspace.hosts.append(missing);
+        }
+        const QString path = config.directory.filePath("test.json");
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        const auto exact = runUplink({"check", "node", "--config", path, "--json", "--timeout", "500"});
+        QCOMPARE(exact.code, 0);
+        const auto matches = QJsonDocument::fromJson(exact.output).array();
+        QCOMPARE(matches.size(), 1);
+        QVERIFY(matches.first().toObject().value("online").toBool());
+
+        const auto favorite = runUplink({"check", "node", "--favorites", "--config", path, "--json"});
+        QCOMPARE(favorite.code, 1);
+        QVERIFY(favorite.output.isEmpty());
+
+        const auto all = runUplink({"check", "--config", path, "--json", "--timeout", "500"});
+        QCOMPARE(all.code, 1);
+        const auto rows = QJsonDocument::fromJson(all.output).array();
+        QCOMPARE(rows.size(), workspace.hosts.size());
+        QCOMPARE(rows.first().toObject().value("reason").toString(), QString("Invalid host or port"));
+        QCOMPARE(rows.last().toObject().value("id").toString(), workspace.hosts.last().id);
+    }
+
+    void webPrechecksUseTheBrowserEndpoint() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = config.directory.filePath("web.json");
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
+        const int port = listener.serverPort();
+        const QString url = QStringLiteral("http://127.0.0.1:%1/console").arg(port);
+        const CliResult added = runUplink({"add", "--protocol", "web", "--host", url, "--config", path, "--json"});
+        QCOMPARE(added.code, 0);
+        const QJsonObject entry = QJsonDocument::fromJson(added.output).object();
+        QCOMPARE(entry.value("port").toInt(), port);
+        const QString id = entry.value("id").toString();
+        const CliResult checked = runUplink({"check", id, "--config", path, "--json"});
+        QCOMPARE(checked.code, 0);
+        const QJsonObject result = QJsonDocument::fromJson(checked.output).array().first().toObject();
+        QCOMPARE(result.value("port").toInt(), port);
+        QVERIFY(result.value("online").toBool());
+
+        Backend backend(path);
+        backend.setToolFinder(fakeTools({"xdg-open"}));
+        QString launched;
+        backend.setLaunchRunner([&](const LaunchCommand &command, const QByteArray &, QString *) {
+            launched = command.args.constLast();
+            return true;
+        });
+        backend.connectById(id);
+        QTRY_COMPARE(launched, url);
+
+        Connection connection;
+        connection.protocol = "web";
+        connection.host = "http://localhost/console";
+        connection.port = 443;
+        QCOMPARE(connection.effectivePort(), 80);
+        connection.host = "127.0.0.1/console";
+        connection.useTls = false;
+        connection.port = port;
+        QCOMPARE(connection.targetUrl(), url);
+    }
+
+    void importKeepsInheritedWorkspaceCredential() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString sourcePath = config.directory.filePath("source.json");
+        const QString cliPath = config.directory.filePath("cli.json");
+        const QString guiPath = config.directory.filePath("gui.json");
+        WorkspaceData source = workspaceWithHost("source", "imported-node");
+        source.hosts[0].credentialMode = "inherit";
+        Credential inherited;
+        inherited.id = "source-default";
+        inherited.name = "Source default";
+        inherited.username = "ops";
+        source.credentials.append(inherited);
+        source.meta.defaultCredentialId = inherited.id;
+        QVERIFY(saveWorkspaceFile(sourcePath, source, nullptr));
+
+        WorkspaceData destination;
+        destination.meta.id = "destination";
+        destination.meta.name = "Destination";
+        Credential existing = inherited;
+        existing.id = "target-default";
+        existing.username = "deploy";
+        destination.credentials.append(existing);
+        destination.meta.defaultCredentialId = existing.id;
+        QVERIFY(saveWorkspaceFile(cliPath, destination, nullptr));
+        QVERIFY(saveWorkspaceFile(guiPath, destination, nullptr));
+
+        QCOMPARE(runUplink({"import", sourcePath, "--config", cliPath, "--json"}).code, 0);
+        Backend backend(guiPath);
+        QVERIFY(backend.importFromPath(sourcePath));
+        for (const QString &path : {cliPath, guiPath}) {
+            WorkspaceData merged;
+            QVERIFY(loadWorkspaceFile(path, &merged, nullptr));
+            QCOMPARE(merged.hosts.size(), 1);
+            QCOMPARE(merged.meta.defaultCredentialId, existing.id);
+            QCOMPARE(merged.resolveCredential(merged.hosts.first()).username, inherited.username);
+        }
+    }
+
+    void missingJsonImportFailsWithoutCreatingDestination() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString missing = config.directory.filePath("missing.json");
+        const QString destination = config.directory.filePath("new.json");
+        const CliResult result = runUplink({"import", missing, "--config", destination, "--json"});
+        QCOMPARE(result.code, 1);
+        QVERIFY(result.error.contains("missing.json"));
+        QVERIFY(!QFileInfo::exists(destination));
+
+        Backend backend(destination);
+        QVERIFY(!backend.importFromPath(missing));
+        QVERIFY(backend.statusIsError());
+        QVERIFY(!QFileInfo::exists(destination));
+    }
+
+    void readOnlyWorkspaceDoesNotRememberChangedLogin() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = config.directory.filePath("shared.json");
+        WorkspaceData workspace = workspaceWithHost("shared", "rdp");
+        workspace.hosts[0].protocol = "rdp";
+        workspace.hosts[0].credentialMode = "custom";
+        workspace.hosts[0].username = "existing";
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr, {true, true}));
+        FakeKeyring keyring;
+        Backend backend({}, nullptr, &keyring);
+        QVERIFY(backend.linkWorkspace(path, true));
+        backend.setSelectedId("rdp");
+
+        QStringList launchedArgs;
+        backend.setLaunchRunner([&](const LaunchCommand &command, const QByteArray &, QString *) {
+            launchedArgs = command.args;
+            return true;
+        });
+        const QString hash = fileContentHash(path);
+        backend.submitRdpCredentials("rdp", "different", {}, "test-secret", true);
+        QVERIFY(launchedArgs.contains("/u:different"));
+        QVERIFY(backend.statusIsError());
+        QVERIFY(keyring.secrets.isEmpty());
+        QCOMPARE(backend.selectedConnection().value("username").toString(), QString("existing"));
+        QCOMPARE(fileContentHash(path), hash);
+
+        backend.submitRdpCredentials("rdp", "existing", {}, "test-secret", true);
+        QCOMPARE(keyring.secrets.value("rdp"), QString("test-secret"));
+        QCOMPARE(fileContentHash(path), hash);
+        Backend reloaded({}, nullptr, &keyring);
+        reloaded.setSelectedId("rdp");
+        QVERIFY(reloaded.selectedConnection().value("hasKeyringPassword").toBool());
+    }
+
+    void panelUsesWorkspaceIdsForGroupingAndLaunch() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString firstPath = config.directory.filePath("first/inventory.json");
+        const QString secondPath = config.directory.filePath("second/inventory.json");
+        WorkspaceData first = workspaceWithHost("ws-first", "first-host");
+        first.meta.name = "ws-second";
+        WorkspaceData second = workspaceWithHost("ws-second", "second-host");
+        second.meta.name = "Z Second";
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        second.hosts[0].port = server.serverPort();
+        QVERIFY(saveWorkspaceFile(firstPath, first, nullptr));
+        QVERIFY(saveWorkspaceFile(secondPath, second, nullptr));
+        QCOMPARE(runUplink({"workspaces", "link", firstPath}).code, 0);
+        QCOMPARE(runUplink({"workspaces", "link", secondPath}).code, 0);
+        const CliResult results = runUplink({"list", "--all-workspaces", "--json"});
+        QCOMPARE(results.code, 0);
+        const QJsonArray rows = QJsonDocument::fromJson(results.output).array();
+        QCOMPARE(rows.size(), 2);
+
+        QFile model(QFINDTESTDATA("../share/omarchy-plugin/io.github.gbordiga.uplink-panel/Model.js"));
+        QVERIFY(model.open(QIODevice::ReadOnly));
+        QCOMPARE(model.readLine().trimmed(), QByteArray(".pragma library"));
+        QJSEngine js;
+        const QJSValue script = js.evaluate(QString::fromUtf8(model.readAll()), model.fileName());
+        QVERIFY2(!script.isError(), qPrintable(script.toString()));
+        const QJSValue json = js.globalObject().property("JSON");
+        const QJSValue panelRows = json.property("parse").call({QString::fromUtf8(results.output)});
+        const QJSValue favorites = js.globalObject().property("sanitizeFavorites").call({panelRows});
+        QVERIFY2(!favorites.isError(), qPrintable(favorites.toString()));
+        const QJSValue groups = js.globalObject().property("collectWorkspaces").call({favorites});
+        QCOMPARE(groups.property("length").toInt(), 2);
+        QCOMPARE(groups.property(1).property("key").toString(), QString("ws-second"));
+        const QJSValue selected = favorites.property(1);
+        const QJSValue arguments = js.globalObject().property("workspaceArgs").call({selected});
+        QCOMPARE(arguments.property("length").toInt(), 1);
+        const QStringList selector{arguments.property(0).toString()};
+        QCOMPARE(selector, QStringList{"--workspace=ws-second"});
+        const QString probeKey = js.globalObject().property("probeKey").call({selected}).toString();
+        const CliResult probe = runUplink(QStringList{"check"} + selector + QStringList{"second-host", "--json"});
+        QCOMPARE(probe.code, 0);
+        const QJsonObject target = QJsonDocument::fromJson(probe.output).array().first().toObject();
+        QCOMPARE(target.value("id").toString(), QString("second-host"));
+        QCOMPARE(target.value("port").toInt(), static_cast<int>(server.serverPort()));
+        const CliResult allProbes = runUplink({"check", "second-host", "--all-workspaces", "--json"});
+        QCOMPARE(allProbes.code, 0);
+        const QJSValue checked = json.property("parse").call({QString::fromUtf8(allProbes.output)}).property(0);
+        QCOMPARE(checked.property("workspaceId").toString(), QString("ws-second"));
+        QCOMPARE(js.globalObject().property("probeKey").call({checked}).toString(), probeKey);
+
+        Backend backend({}, nullptr);
+        backend.setToolFinder(fakeTools({"ssh", "xdg-terminal-exec"}));
+        backend.setLaunchRunner([](const LaunchCommand &, const QByteArray &, QString *) { return true; });
+        QVERIFY(backend.openConnectionTarget(selected.property("workspaceId").toString(), "second-host"));
+        QCOMPARE(backend.activeWorkspaceId(), QString("ws-second"));
+    }
+
+    void managedWorkspaceWriteReportsCommittedFileSeparately() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        WorkspaceData workspace = workspaceWithHost("alpha", "node");
+        workspace.hosts[0].favorite = true;
+        CliResult competing;
+        const auto initial = writeWorkspace(workspace, path, false, [&] {
+            competing = runUplink({"add", "--config", path, "--protocol", "ssh",
+                                   "--host", "localhost", "--name", "Concurrent writer"});
+            return false;
+        });
+        QVERIFY(initial.status == WorkspaceWriteStatus::StateError);
+        QVERIFY(initial.fileCommitted());
+        QCOMPARE(workspace.contentHash, fileContentHash(path));
+        QCOMPARE(competing.code, 1);
+        QVERIFY(competing.error.contains("Could not write"));
+
+        WorkspaceData stale = workspace;
+        WorkspaceData saved;
+        QVERIFY(loadWorkspaceFile(path, &saved, nullptr));
+        QCOMPARE(saved.hosts.size(), 1);
+        QVERIFY(!saved.hosts[0].favorite);
+
+        workspace.hosts[0].name = "Updated";
+        bool stateCalled = false;
+        const auto standalone = writeWorkspace(workspace, path, true, [&] {
+            stateCalled = true;
+            return false;
+        });
+        QVERIFY(standalone.status == WorkspaceWriteStatus::Committed);
+        QVERIFY(!stateCalled);
+
+        const auto conflicting = writeWorkspace(stale, path, false, [&] {
+            stateCalled = true;
+            return true;
+        });
+        QVERIFY(conflicting.status == WorkspaceWriteStatus::Changed);
+        QVERIFY(!stateCalled);
+        QVERIFY(loadWorkspaceFile(path, &saved, nullptr));
+        QCOMPARE(saved.hosts[0].name, QString("Updated"));
+        QVERIFY(saved.hosts[0].favorite);
+    }
+
+    void stateFailurePreservesFileAndGuiCanRetryPersonalChanges() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString workspacePath = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        const QString statePath = defaultStatePath();
+        QVERIFY(saveWorkspaceFile(workspacePath, workspaceWithHost("alpha", "node"), nullptr));
+        const QByteArray invalidState("{broken");
+        QVERIFY(write(statePath, invalidState));
+        AppState state;
+        QVERIFY(!loadAppState(statePath, &state));
+
+        Backend backend({}, nullptr);
+        const QString id = backend.addConnection({
+            {"name", "Kept"}, {"host", "localhost"}, {"protocol", "ssh"}, {"favorite", true},
+        });
+        QVERIFY(!id.isEmpty());
+        QVERIFY(backend.statusIsError());
+        QVERIFY(backend.statusMessage().contains("Local workspace state could not be saved"));
+        QVERIFY(backend.canUndo());
+        QCOMPARE(backend.favoriteCount(), 1);
+        WorkspaceData committed;
+        QVERIFY(loadWorkspaceFile(workspacePath, &committed, nullptr));
+        QCOMPARE(committed.hosts.size(), 2);
+
+        const auto cli = runUplink({"add", "--workspace", "alpha", "--protocol", "ssh",
+                                    "--host", "localhost", "--name", "Via CLI", "--json"});
+        QCOMPARE(cli.code, 1);
+        QVERIFY(cli.error.contains("Workspace file saved"));
+        QFile corrupt(statePath);
+        QVERIFY(corrupt.open(QIODevice::ReadOnly));
+        QCOMPARE(corrupt.readAll(), invalidState);
+        corrupt.close();
+        QVERIFY(loadWorkspaceFile(workspacePath, &committed, nullptr));
+        QCOMPARE(committed.hosts.size(), 3);
+
+        QVERIFY(QFile::remove(statePath));
+        backend.reloadActiveWorkspace();
+        QCOMPARE(backend.favoriteCount(), 1);
+        backend.setColumnWidths(256, 400);
+        QVERIFY(!backend.statusIsError());
+        QVERIFY(loadAppState(statePath, &state));
+        QVERIFY(state.workspaceStates.value("alpha").favorites.contains(id));
+        QCOMPARE(state.workspaceStates.value("alpha").sidebarWidth, 256);
+        QCOMPARE(QFileInfo(statePath).permissions() & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther),
+                 QFileDevice::Permissions{});
+    }
+
+    void moveKeepsExistingDestinationWhenStateCannotBeSaved() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString sourcePath = workspaceSlugPath(defaultWorkspacesDir(), "local");
+        const QString destinationPath = config.directory.filePath("shared.json");
+        QVERIFY(saveWorkspaceFile(sourcePath, workspaceWithHost("local", "node"), nullptr));
+        const QByteArray priorDestination("{}");
+        QVERIFY(write(destinationPath, priorDestination));
+        const QString priorHash = fileContentHash(destinationPath);
+        const QString sourceHash = fileContentHash(sourcePath);
+        QVERIFY(QDir().mkpath(defaultStatePath()));
+
+        Backend backend({}, nullptr);
+        QVERIFY(!backend.moveWorkspaceToSharedFile("local", destinationPath, true));
+        QVERIFY(backend.statusIsError());
+        QCOMPARE(fileContentHash(sourcePath), sourceHash);
+        QCOMPARE(fileContentHash(destinationPath), priorHash);
+        QVERIFY(!backend.activeWorkspaceLinked());
+
+        QVERIFY(QDir().rmdir(defaultStatePath()));
+        QVERIFY2(backend.moveWorkspaceToSharedFile("local", destinationPath, true), qPrintable(backend.statusMessage()));
+        QVERIFY(!QFileInfo::exists(sourcePath));
+        QVERIFY(backend.activeWorkspaceLinked());
+        AppState state;
+        QVERIFY(loadAppState(defaultStatePath(), &state));
+        QCOMPARE(state.linkedWorkspaces.size(), 1);
+        QCOMPARE(state.linkedWorkspaces.first().path, destinationPath);
+    }
+
+    void moveRefusesDestinationLinkedByAnotherInstance() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString sourcePath = workspaceSlugPath(defaultWorkspacesDir(), "local");
+        const QString destinationPath = config.directory.filePath("linked.json");
+        QVERIFY(saveWorkspaceFile(sourcePath, workspaceWithHost("local", "node"), nullptr));
+        QVERIFY(saveWorkspaceFile(destinationPath, workspaceWithHost("other", "other-node"), nullptr));
+        const QString destinationHash = fileContentHash(destinationPath);
+
+        Backend first({}, nullptr);
+        Backend second({}, nullptr);
+        QVERIFY(second.linkWorkspace(destinationPath, true));
+        QVERIFY(!first.moveWorkspaceToSharedFile("local", destinationPath, true));
+        QVERIFY(first.statusIsError());
+        QVERIFY(QFileInfo::exists(sourcePath));
+        QCOMPARE(fileContentHash(destinationPath), destinationHash);
+        AppState state;
+        QVERIFY(loadAppState(defaultStatePath(), &state));
+        QCOMPARE(state.linkedWorkspaces.size(), 1);
+        QVERIFY(state.linkedWorkspaces.first().readOnly);
+    }
+
+    void staleWorkspaceDeletionKeepsFileAndKeyring() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString firstPath = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        const QString otherPath = workspaceSlugPath(defaultWorkspacesDir(), "other");
+        WorkspaceData first = workspaceWithHost("alpha", "node");
+        first.hosts[0].hasKeyringPassword = true;
+        QVERIFY(saveWorkspaceFile(firstPath, first, nullptr));
+        QVERIFY(saveWorkspaceFile(otherPath, workspaceWithHost("other", "other-node"), nullptr));
+        FakeKeyring keyring;
+        keyring.secrets.insert("node", "test-secret");
+        Backend backend({}, nullptr, &keyring);
+        QCOMPARE(backend.activeWorkspaceId(), QString("alpha"));
+
+        first.hosts[0].name = "Externally edited";
+        QVERIFY(saveWorkspaceFile(firstPath, first, nullptr));
+        const QString changed = fileContentHash(firstPath);
+        QVERIFY(!backend.deleteWorkspace("alpha"));
+        QVERIFY(backend.workspaceConflict());
+        QCOMPARE(backend.workspaces().size(), 2);
+        QCOMPARE(fileContentHash(firstPath), changed);
+        QVERIFY(keyring.secrets.contains("node"));
+
+        backend.reloadActiveWorkspace();
+        QVERIFY(backend.deleteWorkspace("alpha"));
+        QVERIFY(!QFileInfo::exists(firstPath));
+        QVERIFY(!keyring.secrets.contains("node"));
+        QCOMPARE(backend.activeWorkspaceId(), QString("other"));
+    }
+
+    void legacyMigrationKeepsStateAndAllowsImmediateEdits() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        QVERIFY(QDir().mkpath(defaultConfigDir()));
+        const QByteArray legacy = R"({"version":1,"connections":[{"id":"old","name":"Old","protocol":"ssh","host":"localhost","favorite":true}]})";
+        QVERIFY(write(defaultConfigPath(), legacy));
+
+        Backend backend({}, nullptr);
+        QCOMPARE(backend.favoriteCount(), 1);
+        Backend reopened({}, nullptr);
+        QCOMPARE(reopened.activeWorkspaceId(), backend.activeWorkspaceId());
+        QCOMPARE(reopened.favoriteCount(), 1);
+        const QString id = backend.addConnection({{"name", "New"}, {"protocol", "ssh"}, {"host", "localhost"}});
+        QVERIFY2(!id.isEmpty(), qPrintable(backend.statusMessage()));
+        QVERIFY(!backend.workspaceConflict());
+        QCOMPARE(backend.totalCount(), 2);
+        QFile original(defaultConfigPath());
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), legacy);
+    }
+
+    void emptyLocalStateOverridesOldPersonalFields() {
+        IsolatedConfig config;
+        QVERIFY(config.directory.isValid());
+        const QString path = workspaceSlugPath(defaultWorkspacesDir(), "alpha");
+        WorkspaceData workspace = workspaceWithHost("alpha", "node");
+        workspace.hosts[0].favorite = true;
+        QVERIFY(saveWorkspaceFile(path, workspace, nullptr));
+
+        Backend first({}, nullptr);
+        QCOMPARE(first.favoriteCount(), 1);
+        first.toggleFavorite("node");
+        QCOMPARE(first.favoriteCount(), 0);
+
+        AppState state;
+        QVERIFY(loadAppState(defaultStatePath(), &state));
+        QVERIFY(state.workspaceStates.contains("alpha"));
+        QVERIFY(state.workspaceStates.value("alpha").favorites.isEmpty());
+        Backend reopened({}, nullptr);
+        QCOMPARE(reopened.favoriteCount(), 0);
     }
 
     void sharedLinkedWorkspacesAndLocalState() {

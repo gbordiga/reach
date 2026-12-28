@@ -14,6 +14,7 @@
 #include "vncviewer.h"
 
 class FilePicker;
+struct WorkspaceWriteResult;
 class Keyring;
 class QFileSystemWatcher;
 class Translator;
@@ -87,7 +88,7 @@ public:
     bool activeWorkspaceReadOnly() const;
     bool activeWorkspaceLinked() const;
     bool activeWorkspaceMissing() const;
-    bool workspaceConflict() const { return m_workspaceConflict; }
+    bool workspaceConflict() const { return m_workspaceConflict || m_workspaceReloadFailed; }
     QString viewMode() const { return m_viewMode; }
 
     QVariantList connections() const { return m_filteredHosts; }
@@ -115,10 +116,10 @@ public:
 
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     bool canRedo() const { return !m_redoStack.isEmpty(); }
-    bool probing() const { return m_probingCount > 0; }
+    bool probing() const { return !m_runningProbes.isEmpty(); }
     bool launching() const { return !m_launchingId.isEmpty(); }
     QString statusMessage() const { return m_statusMessage; }
-    bool statusIsError() const { return m_statusIsError; }
+    bool statusIsError() const { return m_statusIsError || hasPendingWorkspaceState(); }
     QVariantMap availableTools() const;
     int sidebarWidth() const;
     int inspectorWidth() const;
@@ -309,26 +310,40 @@ private:
     int hostIndexById(const QString &id) const;
     int credIndexById(const QString &id) const;
     void loadMultiWorkspaceStore();
-    void saveState();
+    bool saveState(const std::function<void(AppState &)> &update = {});
+    bool hasPendingWorkspaceState() const;
     void syncFileWatcher();
     void handleWatchedFileChanged();
     bool reloadActiveWorkspaceFromDisk(bool fromWatcher);
-    void activateWorkspace(bool saveCurrentBeforeState = false);
+    void activateWorkspace(const std::function<void(AppState &)> &update = {});
     bool ensureWritable();
-    void pushUndoSnapshot();
+    bool commitEdit(WorkspaceData before);
     bool save(bool reportError = true);
+    bool saveWorkspace(WorkspaceData &ws, bool reportError, const std::function<bool()> &writeState = {});
+    void reportWorkspaceWriteFailure(const WorkspaceWriteResult &result, const WorkspaceData &ws, bool reportError);
+    bool saveNewExternalWorkspace(WorkspaceData &destination, const WorkspaceData *source = nullptr);
     void rebuildWorkspacesList();
     void rebuildCredentialsView();
     void rebuildView();
+    void rebuildGroupTree(const WorkspaceData &ws);
+    QList<const Connection *> filteredAndSortedHosts(const WorkspaceData &ws) const;
+    void rebuildHostRows(const WorkspaceData &ws, const QList<const Connection *> &hosts);
+    static QString hostSectionKey(const Connection &host, bool byProtocol);
     QVariantMap hostToUiMap(const Connection &c) const;
     QVariantMap credToUiMap(const Credential &c) const;
     void setStatus(StatusKind kind, bool isError = false, const QStringList &args = {}, int count = 0, int count2 = 0);
     void setRawError(const QString &message);
     void refreshStatusText();
     void startNextProbes();
+    void cancelReachability(bool clearResults = true);
+    void invalidateRestoredProbes(const WorkspaceData &before);
+    void cancelPendingLaunch();
+    void invalidateHostProbe(const QString &id);
+    void recordConnected(const QString &workspaceId, const Connection &conn);
+    void updateViewerState(const QString &workspaceId, const Connection &conn, const QString &state);
     QString missingToolMessage(const QString &protocol, const QString &fallback) const;
     void startConnectFlow(const QString &id, bool force, bool forcePrompt);
-    void proceedAfterPrecheck(const Connection &conn, bool forcePrompt);
+    void proceedAfterPrecheck(const QString &id, bool forcePrompt);
     QVariantMap buildRdpPromptInfo(const Connection &conn, const ResolvedCredential &resolved,
                                    const QString &errorMessage = {}) const;
     bool isKeyringIdReferenced(const QString &id) const;
@@ -341,7 +356,7 @@ private:
                         const QString &password);
     void openVncSession(const Connection &conn, const ResolvedCredential &resolved,
                         const QString &password);
-    void launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
+    bool launchWithPassword(const Connection &conn, const ResolvedCredential &resolved,
                             const QString &password, bool forceStdin = false);
 
     bool m_singleFileMode = false;
@@ -360,10 +375,12 @@ private:
     int m_probeTimeoutMs = 1500;
 
     QList<WorkspaceData> m_workspaces;
-    QList<LinkedWorkspaceEntry> m_linkedWorkspaces;
     QHash<QString, LocalWorkspaceState> m_workspaceStates;
+    QSet<QString> m_pendingWorkspaceStates;
     int m_activeWorkspaceIndex = 0;
     bool m_workspaceConflict = false;
+    bool m_workspaceReloadFailed = false;
+    QString m_moveWorkspaceId;
     QFileSystemWatcher *m_fileWatcher = nullptr;
     QVariantList m_workspaceList;
     QString m_viewMode = QStringLiteral("hosts"); // hosts | credentials
@@ -381,7 +398,11 @@ private:
 
     QHash<QString, ProbeInfo> m_probes;
     QStringList m_probeQueue;
-    int m_probingCount = 0;
+    QHash<QString, QObject *> m_runningProbes;
+    int m_batchCompleted = 0;
+    int m_batchOnline = 0;
+    QObject *m_launchProbe = nullptr;
+    quint64 m_launchGeneration = 0;
     QString m_launchingId;
 
     QList<WorkspaceData> m_undoStack;
