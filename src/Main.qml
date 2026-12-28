@@ -2183,6 +2183,102 @@ size: 28
             }
         }
 
+        // Floating status / error toast (replaces the removed bottom status bar).
+        property string lastToastText: ""
+        property bool toastDismissed: false
+
+        Timer {
+            id: toastTimer
+            interval: 3500
+            repeat: false
+            onTriggered: rootItem.toastDismissed = true
+        }
+
+        Connections {
+            target: backend
+            function onStatusChanged() {
+                if (backend.statusMessage !== "") {
+                    rootItem.lastToastText = backend.statusMessage
+                    rootItem.toastDismissed = false
+                    if (!backend.statusIsError)
+                        toastTimer.restart()
+                    else
+                        toastTimer.stop()
+                } else {
+                    toastTimer.stop()
+                }
+            }
+        }
+
+        Rectangle {
+            id: statusToast
+            objectName: "statusToast"
+            z: 80
+            visible: backend.statusMessage !== "" && !rootItem.toastDismissed
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 16
+            anchors.bottomMargin: 16
+            width: Math.min(toastRow.implicitWidth + 24, Math.max(220, parent.width - 32))
+            implicitHeight: Math.max(36, toastRow.implicitHeight + 14)
+            radius: Math.min(8, theme.radius)
+            color: win.panelColor
+            border.width: 1
+            border.color: backend.statusIsError
+                ? Qt.rgba(win.dangerColor.r, win.dangerColor.g, win.dangerColor.b, 0.55)
+                : win.borderColor
+
+            RowLayout {
+                id: toastRow
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                spacing: 8
+
+                IconGlyph {
+                    visible: backend.statusIsError
+                    name: "alert"
+                    size: 13
+                    color: win.dangerColor
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: backend.statusMessage
+                    font.pixelSize: theme.fontPx(11)
+                    color: backend.statusIsError ? win.dangerColor : theme.foreground
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    width: 22
+                    height: 22
+                    radius: Math.min(4, theme.radius)
+                    color: toastCloseMouse.containsMouse ? win.hoverBg : "transparent"
+                    Layout.alignment: Qt.AlignVCenter
+                    IconGlyph {
+                        anchors.centerIn: parent
+                        name: "x"
+                        size: 11
+                        color: win.mutedColor
+                    }
+                    MouseArea {
+                        id: toastCloseMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            toastTimer.stop()
+                            rootItem.toastDismissed = true
+                        }
+                    }
+                }
+            }
+        }
+
         // Floating drag pill when dragging a host onto a sidebar folder.
         Rectangle {
             id: hostDragProxy

@@ -264,6 +264,27 @@ Host app-internal
         QVERIFY(sshCmd.args.contains("ops@10.0.0.1"));
         QVERIFY(sshCmd.args.contains("-J"));
 
+        // Safe -o options remain allowed; command-executing/config-loading flags are blocked.
+        ssh.extraArgs = "-o StrictHostKeyChecking=no";
+        QVERIFY(buildLaunchCommand(ssh, sshCred, false, fakeTools({"ssh", "omarchy-launch-tui"})).isValid());
+        for (const QString &unsafe : {
+                 QStringLiteral("-o ProxyCommand=id"),
+                 QStringLiteral("-oProxyCommand=id"),
+                 QStringLiteral("-o LocalCommand=id"),
+                 QStringLiteral("-o PermitLocalCommand=yes"),
+                 QStringLiteral("-o KnownHostsCommand=id"),
+                 QStringLiteral("-o RemoteCommand=id"),
+                 QStringLiteral("-o Include=/tmp/x"),
+                 QStringLiteral("-o Match=all"),
+                 QStringLiteral("-F /tmp/ssh_config"),
+             }) {
+            ssh.extraArgs = unsafe;
+            const LaunchCommand blocked = buildLaunchCommand(ssh, sshCred, false, fakeTools({"ssh", "omarchy-launch-tui"}));
+            QVERIFY2(!blocked.isValid(), qPrintable(QString("Expected blocked: %1").arg(unsafe)));
+            QVERIFY2(!blocked.error.isEmpty(), qPrintable(QString("Expected error for: %1").arg(unsafe)));
+        }
+        ssh.extraArgs = "-J jump.example";
+
         ResolvedCredential rdpCred;
         rdpCred.username = QStringLiteral("admin");
         rdpCred.domain = QStringLiteral("CORP");

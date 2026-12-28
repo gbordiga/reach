@@ -497,7 +497,7 @@ WorkspaceWriteResult commitWorkspaceBytes(const QString &path, const QByteArray 
                                           const WorkspaceData *expected) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly))
+    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not write %1.", path)};
     if (file.write(data) != data.size())
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not save %1.", path)};

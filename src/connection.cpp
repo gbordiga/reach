@@ -1323,6 +1323,7 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
     };
 
     QXmlStreamReader xml(bytes);
+    xml.setEntityExpansionLimit(64);
     bool sawRoot = false;
     QList<RawObj> objects;
     QHash<QString, RawObj> byId;
@@ -1717,12 +1718,27 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.error = trConn("Invalid web URL.");
             return cmd;
         }
-        auto appendInsecureChromiumArgs = [](QStringList &args) {
-            QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-            if (cacheRoot.isEmpty())
-                cacheRoot = QDir::tempPath();
+        auto appendInsecureChromiumArgs = [](QStringList &args, QString *errorOut) -> bool {
+            const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+            if (cacheRoot.isEmpty()) {
+                if (errorOut)
+                    *errorOut = trConn("Could not determine cache directory for isolated browser profile.");
+                return false;
+            }
             const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("uplink/webapp-insecure"));
-            QDir().mkpath(profileDir);
+            const QFileInfo existing(profileDir);
+            if (existing.isSymLink()) {
+                if (errorOut)
+                    *errorOut = trConn("Refusing to use symlinked browser profile directory.");
+                return false;
+            }
+            if (!QDir().mkpath(profileDir)) {
+                if (errorOut)
+                    *errorOut = trConn("Could not create isolated browser profile directory.");
+                return false;
+            }
+            QFile::setPermissions(profileDir,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
             // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
             // even while the main browser is already running, without weakening normal browsing.
             args << QStringLiteral("--ignore-certificate-errors")
@@ -1730,12 +1746,15 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                  << QStringLiteral("--no-first-run")
                  << QStringLiteral("--no-default-browser-check")
                  << QStringLiteral("--test-type");
+            return true;
         };
         if (const QString webapp = findTool(QStringLiteral("omarchy-launch-webapp")); !webapp.isEmpty()) {
             cmd.program = webapp;
             cmd.args = {url};
-            if (connection.ignoreCert)
-                appendInsecureChromiumArgs(cmd.args);
+            if (connection.ignoreCert && !appendInsecureChromiumArgs(cmd.args, &cmd.error)) {
+                cmd.program.clear();
+                return cmd;
+            }
             return cmd;
         }
         if (connection.ignoreCert) {
@@ -1743,7 +1762,10 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                 if (const QString bin = findTool(candidate); !bin.isEmpty()) {
                     cmd.program = bin;
                     cmd.args = {QStringLiteral("--app=%1").arg(url)};
-                    appendInsecureChromiumArgs(cmd.args);
+                    if (!appendInsecureChromiumArgs(cmd.args, &cmd.error)) {
+                        cmd.program.clear();
+                        return cmd;
+                    }
                     return cmd;
                 }
             }
@@ -1784,8 +1806,47 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             sshArgs << QStringLiteral("-p") << QString::number(p);
         if (!resolved.keyFile.isEmpty())
             sshArgs << QStringLiteral("-i") << resolved.keyFile;
-        if (!connection.extraArgs.isEmpty())
-            sshArgs << QProcess::splitCommand(connection.extraArgs);
+        if (!connection.extraArgs.isEmpty()) {
+            const QStringList extraTokens = QProcess::splitCommand(connection.extraArgs);
+            static const QStringList kBlockedOptions{
+                QStringLiteral("proxycommand"),
+                QStringLiteral("localcommand"),
+                QStringLiteral("permitlocalcommand"),
+                QStringLiteral("knownhostscommand"),
+                QStringLiteral("remotecommand"),
+                QStringLiteral("include"),
+                QStringLiteral("match"),
+            };
+            auto isBlockedOption = [&](const QString &rawOpt) -> QString {
+                const QString lower = rawOpt.trimmed().toLower();
+                for (const QString &blocked : kBlockedOptions) {
+                    if (lower == blocked || lower.startsWith(blocked + QLatin1Char('='))
+                        || lower.startsWith(blocked + QLatin1Char(' '))) {
+                        return blocked;
+                    }
+                }
+                return {};
+            };
+            for (qsizetype i = 0; i < extraTokens.size(); ++i) {
+                const QString &tok = extraTokens.at(i);
+                if (tok == QStringLiteral("-F") || tok.startsWith(QStringLiteral("-F"))) {
+                    cmd.error = trConnArg("Blocked unsafe SSH option: %1", tok);
+                    return cmd;
+                }
+                if (tok == QStringLiteral("-o") && i + 1 < extraTokens.size()) {
+                    if (const QString hit = isBlockedOption(extraTokens.at(i + 1)); !hit.isEmpty()) {
+                        cmd.error = trConnArg("Blocked unsafe SSH option: %1", hit);
+                        return cmd;
+                    }
+                } else if (tok.startsWith(QStringLiteral("-o")) && tok.size() > 2) {
+                    if (const QString hit = isBlockedOption(tok.mid(2)); !hit.isEmpty()) {
+                        cmd.error = trConnArg("Blocked unsafe SSH option: %1", hit);
+                        return cmd;
+                    }
+                }
+            }
+            sshArgs << extraTokens;
+        }
         // Terminate option parsing before the destination so host/user values cannot inject flags.
         sshArgs << QStringLiteral("--")
                 << (resolved.username.isEmpty()

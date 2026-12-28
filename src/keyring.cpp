@@ -54,8 +54,9 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
                        QStringLiteral("--label=%1").arg(itemLabel),
                        QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
-    const QByteArray payload = secret.toUtf8();
+    QByteArray payload = secret.toUtf8();
     proc->write(payload);
+    payload.fill('\0');
     proc->closeWriteChannel();
 }
 
@@ -81,10 +82,14 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
                 proc->deleteLater();
                 if (!callback)
                     return;
-                if (status == QProcess::NormalExit && exitCode == 0)
-                    callback(true, QString::fromUtf8(out), {});
-                else
+                if (status == QProcess::NormalExit && exitCode == 0) {
+                    const QString secretText = QString::fromUtf8(out);
+                    out.fill('\0');
+                    callback(true, secretText, {});
+                } else {
+                    out.fill('\0');
                     callback(false, {}, err.isEmpty() ? tr("No password found in keyring.") : err);
+                }
             });
     connect(proc, &QProcess::errorOccurred, this,
             [proc, done, callback](QProcess::ProcessError) {
