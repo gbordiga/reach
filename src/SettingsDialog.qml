@@ -8,6 +8,7 @@ Dialog {
     objectName: "settingsDialog"
     anchors.centerIn: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     padding: 0
     topPadding: 0
     bottomPadding: 0

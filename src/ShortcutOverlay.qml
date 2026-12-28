@@ -7,6 +7,7 @@ Popup {
     objectName: "help"
     anchors.centerIn: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     focus: true
     padding: 0
     background: Rectangle {

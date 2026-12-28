@@ -9,6 +9,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: 460
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     focus: true
     padding: 20
     background: Rectangle {

@@ -8,6 +8,7 @@ Dialog {
     objectName: "rdpLoginDialog"
     anchors.centerIn: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     padding: 22
     Material.roundedScale: theme.radius
     background: Rectangle {

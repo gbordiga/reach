@@ -8,6 +8,7 @@ Dialog {
     objectName: "workspaceDialog"
     anchors.centerIn: Overlay.overlay
     modal: true
+    Overlay.modal: Rectangle { color: theme.light ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(0, 0, 0, 0.58) }
     padding: 0
     topPadding: 0
     bottomPadding: 0
@@ -269,9 +270,9 @@ Dialog {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
-                Layout.rightMargin: 16
-                Layout.topMargin: 16
-                Layout.bottomMargin: 14
+                Layout.rightMargin: 14
+                Layout.topMargin: 14
+                Layout.bottomMargin: 12
                 spacing: 12
 
                 Rectangle {
@@ -545,7 +546,7 @@ Dialog {
                             id: missPill
                             anchors.centerIn: parent
                             text: qsTr("Missing")
-                            font.pixelSize: theme.fontPx(9)
+                            font.pixelSize: theme.fontPx(10)
                             font.bold: true
                             color: dlg.warnColor
                         }
@@ -564,7 +565,7 @@ Dialog {
                             id: roPill
                             anchors.centerIn: parent
                             text: qsTr("Read-only")
-                            font.pixelSize: theme.fontPx(9)
+                            font.pixelSize: theme.fontPx(10)
                             font.bold: true
                             color: dlg.mutedColor
                         }
