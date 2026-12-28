@@ -2,7 +2,6 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="HostListPane.qml">HostListPane.qml</file>
-        <file alias="WorkspaceInspector.qml">WorkspaceInspector.qml</file>
         <file alias="WorkspacePicker.qml">WorkspacePicker.qml</file>
         <file alias="SessionHost.qml">SessionHost.qml</file>
         <file alias="IconGlyph.qml">IconGlyph.qml</file>

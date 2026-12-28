@@ -253,8 +253,7 @@ private slots:
         QTRY_VERIFY((section = item(window->contentItem(), "sectionHeader_group:Servers")) != nullptr);
         click(section);
         QTRY_VERIFY(backend.selectedId().isEmpty());
-        auto *inspector = item(window->contentItem(), "inspectorPane");
-        QVERIFY(inspector && inspector->isVisible());
+        QVERIFY(item(window->contentItem(), "inspectorPane") == nullptr);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
@@ -559,7 +558,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Clicking the inspector overflow button opens a visible, right-aligned menu.
+        // Clicking the inline host overflow button opens a visible, unclipped menu.
         auto *moreBtn = item(window->contentItem(), "moreButton");
         QVERIFY(moreBtn);
         const QPoint moreCenter = moreBtn->mapToScene(QPointF(moreBtn->width() / 2.0, moreBtn->height() / 2.0)).toPoint();
@@ -569,7 +568,9 @@ private slots:
         QTRY_VERIFY(hostMoreMenu->property("opened").toBool());
         QVERIFY(hostMoreMenu->property("width").toReal() >= 150.0);
         QVERIFY(hostMoreMenu->property("height").toReal() >= 60.0);
-        const qreal menuRightInScene = moreBtn->mapToScene(QPointF(hostMoreMenu->property("x").toReal() + hostMoreMenu->property("width").toReal(), 0)).x();
+        auto *hostList = item(window->contentItem(), "connectionsList");
+        QVERIFY(hostList);
+        const qreal menuRightInScene = hostList->mapToScene(QPointF(hostMoreMenu->property("x").toReal() + hostMoreMenu->property("width").toReal(), 0)).x();
         QVERIFY2(menuRightInScene <= window->width(), qPrintable(QString("menu clipped right: %1 > %2").arg(menuRightInScene).arg(window->width())));
         maybeSave("more-menu");
         // Modal guard prevents single-key shortcuts while menu is open; Escape closes it.
@@ -738,6 +739,7 @@ private slots:
         QMetaObject::invokeMethod(connDlg, "openEdit", Q_ARG(QVariant, QVariant::fromValue(backend.selectedConnection())));
         QTRY_VERIFY(connDlg->property("opened").toBool());
         connDlg->setProperty("selectedCredMode", QString("custom"));
+        connDlg->setProperty("activeTab", 1);
         auto *connUser = connDlg->findChild<QObject *>("connectionUserField");
         auto *connPass = connDlg->findChild<QObject *>("connectionPasswordField");
         QVERIFY(connUser && connPass);
@@ -861,59 +863,27 @@ private slots:
         QTRY_VERIFY(backend.sidebarWidth() > static_cast<int>(sbStartW) + 20);
         QTRY_COMPARE(qRound(sbPane->width()), backend.sidebarWidth());
 
-        auto *insPane = item(window->contentItem(), "inspectorPane");
-        auto *insDiv = item(window->contentItem(), "inspectorDivider");
-        QVERIFY(insPane && insDiv);
-        const qreal insStartW = insPane->width();
-        const QPoint insPt = insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint();
-        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, insPt);
-        QTest::mouseMove(window, insPt - QPoint(50, 0));
-        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, insPt - QPoint(50, 0));
-        QTRY_VERIFY(backend.inspectorWidth() > static_cast<int>(insStartW) + 20);
-        QTRY_COMPARE(qRound(insPane->width()), backend.inspectorWidth());
-
-        // Double-click resets custom widths back to responsive default (0).
+        // Double-click resets custom sidebar width back to responsive default (0).
         QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
                            sbDiv->mapToScene(QPointF(0.5, sbDiv->height() / 2.0)).toPoint());
         QTRY_COMPARE(backend.sidebarWidth(), 0);
-        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
-                           insDiv->mapToScene(QPointF(0.5, insDiv->height() / 2.0)).toPoint());
-        QTRY_COMPARE(backend.inspectorWidth(), 0);
 
         // Responsive narrow window shrinks smoothly down to 640x480 without clipping the center pane
         // or overlapping sidebar footer buttons.
         auto verifySidebarFooter = [&]() {
             auto *sb = item(window->contentItem(), "sidebarPane");
-            auto *newButton = item(sb, "newButton");
-            auto *transferButton = item(sb, "transferMenuButton");
             auto *settingsButton = item(sb, "settingsButton");
             auto *shortcutsButton = item(sb, "shortcutsButton");
-            QVERIFY(sb && newButton && transferButton && settingsButton && shortcutsButton);
+            QVERIFY(sb && settingsButton && shortcutsButton);
             const QRectF sbRect(sb->mapToScene(QPointF(0, 0)), QSizeF(sb->width(), sb->height()));
-            const QRectF newRect(newButton->mapToScene(QPointF(0, 0)), QSizeF(newButton->width(), newButton->height()));
-            const QRectF trRect(transferButton->mapToScene(QPointF(0, 0)), QSizeF(transferButton->width(), transferButton->height()));
             const QRectF setRect(settingsButton->mapToScene(QPointF(0, 0)), QSizeF(settingsButton->width(), settingsButton->height()));
             const QRectF scRect(shortcutsButton->mapToScene(QPointF(0, 0)), QSizeF(shortcutsButton->width(), shortcutsButton->height()));
-            QVERIFY2(newRect.left() >= sbRect.left() && newRect.right() <= sbRect.right(), "newButton overflows sidebar");
-            QVERIFY2(newRect.bottom() <= trRect.top() + 0.5, "newButton overlaps utility row");
-            QVERIFY2(trRect.right() <= setRect.left() + 0.5, "transferMenuButton overlaps settingsButton");
             QVERIFY2(setRect.right() <= scRect.left() + 0.5, "settingsButton overlaps shortcutsButton");
-            QVERIFY2(trRect.left() >= sbRect.left() && scRect.right() <= sbRect.right(), "utility buttons overflow sidebar");
-            QVERIFY2(qAbs(trRect.center().y() - setRect.center().y()) < 1.0 && qAbs(setRect.center().y() - scRect.center().y()) < 1.0,
-                     qPrintable(QString("utility buttons misaligned vertically: tr=%1 set=%2 sc=%3")
-                                    .arg(trRect.center().y()).arg(setRect.center().y()).arg(scRect.center().y())));
+            QVERIFY2(setRect.left() >= sbRect.left() && scRect.right() <= sbRect.right(), "utility buttons overflow sidebar");
+            QVERIFY2(qAbs(setRect.center().y() - scRect.center().y()) < 1.0,
+                     qPrintable(QString("utility buttons misaligned vertically: set=%1 sc=%2")
+                                    .arg(setRect.center().y()).arg(scRect.center().y())));
         };
-
-        // Transfer menu opens above the button and closes with Escape.
-        auto *transferBtnItem = item(window->contentItem(), "transferMenuButton");
-        auto *transferMenu = window->findChild<QObject *>("transferMenu");
-        QVERIFY(transferBtnItem && transferMenu);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          transferBtnItem->mapToScene(QPointF(transferBtnItem->width() / 2.0, transferBtnItem->height() / 2.0)).toPoint());
-        QTRY_VERIFY(transferMenu->property("opened").toBool());
-        maybeSave("transfer-menu");
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!transferMenu->property("visible").toBool());
 
         backend.setSortMode("group");
         window->resize(640, 480);
@@ -978,6 +948,14 @@ private slots:
         QVERIFY(write(fakeOmarchy, script.toUtf8()));
         QVERIFY(QFile::setPermissions(fakeOmarchy, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
 
+        const QString fakeShell = dir.filePath("omarchy-shell");
+        const QString shellScript = QStringLiteral(
+            "#!/bin/sh\n"
+            "echo \"shell:$*\" >> \"%1\"\n"
+            "exit 0\n").arg(logFile);
+        QVERIFY(write(fakeShell, shellScript.toUtf8()));
+        QVERIFY(QFile::setPermissions(fakeShell, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
         OmarchyPluginManager mgr(fakeOmarchy, bundleDir, pluginsDir);
         QVERIFY(mgr.hasOmarchy());
         QVERIFY(mgr.bundleFound());
@@ -996,6 +974,11 @@ private slots:
         QVERIFY(QFileInfo(mgr.targetPath()).isSymLink());
         QCOMPARE(QDir::cleanPath(QFileInfo(mgr.targetPath()).symLinkTarget()),
                  QDir::cleanPath(QDir(bundleDir).canonicalPath()));
+        QFile log(logFile);
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QString logText = QString::fromUtf8(log.readAll());
+        QVERIFY(logText.contains("shell:shell rescanPlugins"));
+        QVERIFY(logText.indexOf("shell:shell rescanPlugins") < logText.indexOf("plugin enable io.github.gbordiga.uplink-panel --section right"));
 
         mgr.moveToSection("left");
         QTRY_VERIFY(!mgr.busy());

@@ -11,6 +11,153 @@ Item {
     signal newHostRequested(string group)
     signal newGroupRequested(string group)
     signal importRequested()
+    signal editHostRequested(var host)
+    signal moveHostRequested(var host)
+    signal deleteHostRequested(var host)
+
+    readonly property bool menuOpen: hostContextMenu.opened
+    function closeMenu() { hostContextMenu.close() }
+
+    property var menuHost: null
+    function openHostMenu(host, anchorItem, mx, my) {
+        if (!host || !host.id)
+            return
+        menuHost = host
+        backend.setSelectedId(host.id)
+        const mapped = anchorItem ? anchorItem.mapToItem(hostsPane, mx, my) : Qt.point(mx, my)
+        const menuW = 204
+        const maxX = Math.max(8, hostsPane.width - menuW - 8)
+        hostContextMenu.x = Math.max(8, Math.min(maxX, mapped.x))
+        hostContextMenu.y = Math.max(8, Math.min(Math.max(8, hostsPane.height - 260), mapped.y))
+        hostContextMenu.open()
+    }
+
+    Menu {
+        id: hostContextMenu
+        objectName: "hostMoreMenu"
+        width: 204
+        modal: true
+        Overlay.modal: Rectangle { color: "transparent" }
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: presentation.panelColor
+            border.color: presentation.borderColor
+            border.width: 1
+            radius: Math.min(8, theme.radius)
+        }
+
+        readonly property var h: hostsPane.menuHost || ({})
+        readonly property var res: (h && h.resolvedCredential) ? h.resolvedCredential : ({})
+
+        MenuItem {
+            text: qsTr("Connect")
+            height: 34
+            onTriggered: if (hostContextMenu.h.id) backend.connectById(hostContextMenu.h.id)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "play"; size: 13; color: theme.accent }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); font.weight: Font.Medium; color: theme.foreground }
+            }
+        }
+
+        MenuItem {
+            visible: hostContextMenu.h.protocol === "rdp"
+            height: visible ? 34 : 0
+            text: qsTr("Connect as…")
+            onTriggered: if (hostContextMenu.h.id) backend.connectRdpPrompted(hostContextMenu.h.id)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "user"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuItem {
+            text: qsTr("Check")
+            height: 34
+            onTriggered: {
+                if (hostContextMenu.h.id) {
+                    backend.setSelectedId(hostContextMenu.h.id)
+                    backend.probeSelected()
+                }
+            }
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "activity"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuItem {
+            visible: !!(hostContextMenu.res && hostContextMenu.res.credentialId)
+            height: visible ? 34 : 0
+            text: qsTr("Open credential")
+            onTriggered: if (hostContextMenu.res && hostContextMenu.res.credentialId) backend.jumpToCredential(hostContextMenu.res.credentialId)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "key"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuSeparator {
+            padding: 0
+            topPadding: 4
+            bottomPadding: 4
+            contentItem: Rectangle { implicitHeight: 1; color: presentation.dividerColor }
+        }
+
+        MenuItem {
+            text: qsTr("Edit")
+            height: 34
+            onTriggered: if (hostContextMenu.h.id) hostsPane.editHostRequested(hostContextMenu.h)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "edit"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuItem {
+            text: qsTr("Move to folder…")
+            height: 34
+            onTriggered: if (hostContextMenu.h.id) hostsPane.moveHostRequested(hostContextMenu.h)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "folder-move"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuItem {
+            text: qsTr("Duplicate")
+            height: 34
+            onTriggered: if (hostContextMenu.h.id) backend.duplicateConnection(hostContextMenu.h.id)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "duplicate"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+            }
+        }
+
+        MenuSeparator {
+            padding: 0
+            topPadding: 4
+            bottomPadding: 4
+            contentItem: Rectangle { implicitHeight: 1; color: presentation.dividerColor }
+        }
+
+        MenuItem {
+            text: qsTr("Delete")
+            height: 34
+            onTriggered: if (hostContextMenu.h.id) hostsPane.deleteHostRequested(hostContextMenu.h)
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "trash"; size: 13; color: presentation.dangerColor }
+                Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: presentation.dangerColor }
+            }
+        }
+    }
 
     Connections {
         target: backend
@@ -203,15 +350,24 @@ Item {
 
                     HoverHandler { id: hostRowHover }
 
+                    readonly property bool showActions: hostRowHover.hovered || rowDelegate.selectedRow || (hostContextMenu.opened && hostsPane.menuHost && hostsPane.menuHost.id === rowDelegate.modelData.id)
+
                     MouseArea {
                         id: rowMouse
                         cursorShape: Qt.PointingHandCursor
                         anchors.fill: parent
                         anchors.leftMargin: presentation.ultraCompactCenter ? 16 : 22
-                        anchors.rightMargin: 28
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                         hoverEnabled: true
-                        onClicked: backend.setSelectedId(rowDelegate.modelData.id)
-                        onDoubleClicked: backend.connectById(rowDelegate.modelData.id)
+                        onClicked: function(mouse) {
+                            backend.setSelectedId(rowDelegate.modelData.id)
+                            if (mouse.button === Qt.RightButton)
+                                hostsPane.openHostMenu(rowDelegate.modelData, hostRowRect, mouse.x, mouse.y)
+                        }
+                        onDoubleClicked: function(mouse) {
+                            if (mouse.button === Qt.LeftButton)
+                                backend.connectById(rowDelegate.modelData.id)
+                        }
                     }
 
                     RowLayout {
@@ -328,14 +484,75 @@ Item {
 
                         Label {
                             Layout.alignment: Qt.AlignVCenter
-                            Layout.maximumWidth: 130
-                            visible: !presentation.compactCenter && (rowDelegate.modelData.group || "") !== "" && backend.groupFilter !== rowDelegate.modelData.group && backend.sortMode !== "group"
+                            Layout.maximumWidth: 140
+                            visible: !presentation.compactCenter && !hostRowRect.showActions && (rowDelegate.modelData.group || "") !== "" && backend.groupFilter !== rowDelegate.modelData.group && backend.sortMode !== "group"
                             text: rowDelegate.modelData.group || ""
                             font.pixelSize: theme.fontPx(10)
                             verticalAlignment: Text.AlignVCenter
                             horizontalAlignment: Text.AlignRight
                             color: Qt.rgba(presentation.mutedColor.r, presentation.mutedColor.g, presentation.mutedColor.b, 0.78)
                             elide: Text.ElideLeft
+                        }
+
+                        // Inline quick actions (appear on hover or selection, before fixed status/protocol columns).
+                        Row {
+                            id: inlineActionsRow
+                            Layout.alignment: Qt.AlignVCenter
+                            visible: hostRowRect.showActions && !presentation.compactCenter
+                            spacing: 2
+                            z: 3
+
+                            // Check reachability button.
+                            Rectangle {
+                                width: 24
+                                height: 24
+                                radius: Math.min(5, theme.radius)
+                                color: checkActMouse.containsMouse ? presentation.hoverBg : "transparent"
+                                IconGlyph {
+                                    anchors.centerIn: parent
+                                    name: "activity"
+                                    size: 12
+                                    color: checkActMouse.containsMouse ? theme.foreground : presentation.mutedColor
+                                }
+                                MouseArea {
+                                    id: checkActMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        backend.setSelectedId(rowDelegate.modelData.id)
+                                        backend.probeSelected()
+                                    }
+                                }
+                                ToolTip.visible: checkActMouse.containsMouse
+                                ToolTip.text: qsTr("Check")
+                            }
+
+                            // Edit button.
+                            Rectangle {
+                                width: 24
+                                height: 24
+                                radius: Math.min(5, theme.radius)
+                                color: editActMouse.containsMouse ? presentation.hoverBg : "transparent"
+                                IconGlyph {
+                                    anchors.centerIn: parent
+                                    name: "edit"
+                                    size: 12
+                                    color: editActMouse.containsMouse ? theme.foreground : presentation.mutedColor
+                                }
+                                MouseArea {
+                                    id: editActMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        backend.setSelectedId(rowDelegate.modelData.id)
+                                        hostsPane.editHostRequested(rowDelegate.modelData)
+                                    }
+                                }
+                                ToolTip.visible: editActMouse.containsMouse
+                                ToolTip.text: qsTr("Edit")
+                            }
                         }
 
                         // Status indicator slot: empty when unchecked; dot for online/checking, wifi-off for offline.
@@ -389,8 +606,8 @@ Item {
 
                         Item {
                             Layout.alignment: Qt.AlignVCenter
-                            Layout.preferredWidth: 20
-                            Layout.preferredHeight: 20
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
                             Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Toggle favorite")
                             IconGlyph {
@@ -405,6 +622,34 @@ Item {
                                 anchors.fill: parent
                                 onClicked: backend.toggleFavorite(rowDelegate.modelData.id)
                             }
+                        }
+
+                        // Fixed overflow menu button at the far right edge.
+                        Rectangle {
+                            id: moreActBtn
+                            objectName: rowDelegate.selectedRow ? "moreButton" : ("moreButton_" + (rowDelegate.modelData.id || ""))
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
+                            radius: Math.min(5, theme.radius)
+                            color: moreActMouse.containsMouse ? presentation.hoverBg : "transparent"
+                            z: 3
+                            IconGlyph {
+                                anchors.centerIn: parent
+                                name: "more"
+                                size: 13
+                                color: moreActMouse.containsMouse ? theme.foreground : presentation.mutedColor
+                                opacity: hostRowRect.showActions ? 0.9 : 0.28
+                            }
+                            MouseArea {
+                                id: moreActMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: hostsPane.openHostMenu(rowDelegate.modelData, moreActBtn, 0, moreActBtn.height + 4)
+                            }
+                            ToolTip.visible: moreActMouse.containsMouse
+                            ToolTip.text: qsTr("More actions")
                         }
                     }
                 }

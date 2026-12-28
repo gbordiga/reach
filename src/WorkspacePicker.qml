@@ -11,10 +11,13 @@ Popup {
     signal editRequested(var workspace)
     signal removeRequested(var workspace, bool linked)
     signal createRequested()
+    signal importRequested()
+    signal exportRequested()
     x: presentation.rightToLeft ? (presentation.width - width - 12) : 12
     y: 92
     width: Math.min(348, presentation.width - 24)
     modal: true
+    Overlay.modal: Rectangle { color: "transparent" }
     focus: true
     padding: 0
     onAboutToShow: {
@@ -35,6 +38,7 @@ Popup {
         property string labelText: ""
         property color labelColor: theme.foreground
         property bool boldLabel: false
+        property string shortcutHint: ""
         signal triggered()
 
         Layout.fillWidth: true
@@ -74,6 +78,16 @@ Popup {
                 color: actionRow.labelColor
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
+            }
+
+            Label {
+                visible: actionRow.shortcutHint !== ""
+                Layout.alignment: Qt.AlignVCenter
+                text: actionRow.shortcutHint
+                font.family: theme.monoFont
+                font.pixelSize: theme.fontPx(10)
+                color: presentation.mutedColor
+                opacity: 0.75
             }
         }
 
@@ -227,7 +241,7 @@ Popup {
                                             id: wsBadgeLabel
                                             anchors.centerIn: parent
                                             text: wsRow.isMissing ? qsTr("Missing") : qsTr("RO")
-                                            font.pixelSize: theme.fontPx(9)
+                                            font.pixelSize: theme.fontPx(10)
                                             font.bold: true
                                             color: wsRow.isMissing ? presentation.warnColor : presentation.mutedColor
                                         }
@@ -351,6 +365,28 @@ Popup {
             onTriggered: {
                 workspacePopup.close()
                 workspacePopup.editRequested(backend.activeWorkspace)
+            }
+        }
+
+        PopupActionRow {
+            iconName: "download"
+            iconColor: presentation.mutedColor
+            labelText: qsTr("Import…")
+            shortcutHint: "I"
+            onTriggered: {
+                workspacePopup.close()
+                workspacePopup.importRequested()
+            }
+        }
+
+        PopupActionRow {
+            iconName: "upload"
+            iconColor: presentation.mutedColor
+            labelText: qsTr("Export…")
+            shortcutHint: "Ctrl+Shift+E"
+            onTriggered: {
+                workspacePopup.close()
+                workspacePopup.exportRequested()
             }
         }
 
