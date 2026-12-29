@@ -6,6 +6,16 @@ A native remote access launcher for [Omarchy](https://omarchy.org), written in C
 
 Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, RDP, VNC, and Web consoles (such as Proxmox or ESXi) organized in one window instead of scattered across terminals, clients, and browser bookmarks.
 
+## Install
+
+On **Arch / Omarchy (`x86_64`)**, install the prebuilt package from the [latest GitHub Release](https://github.com/gbordiga/uplink/releases/latest):
+
+```bash
+sudo pacman -U https://github.com/gbordiga/uplink/releases/download/v0.9.18/uplink-0.9.18-1-x86_64.pkg.tar.zst
+```
+
+To build from source instead, see [Build, test, and install](#build-test-and-install). Try sample workspaces without touching your config using `uplink --demo`.
+
 ## Features
 
 - **Workspaces:** separate clients, sites, or environments into standalone, color-tagged workspaces under `~/.config/uplink/workspaces/<slug>.json`. The workspace picker groups your workspaces (showing `Local` or the shortened parent folder of each external file), active-workspace actions (`Properties…`, `Export…`, `Remove from list` / `Delete…`), and global actions (`New workspace…`, `Open workspace…`, `Import…`). Inside `New workspace` and `Workspace properties` you can choose **Local (Uplink)** or **External file…**, copy the file path, toggle read-only mode, or move a local workspace directly to an external JSON file (Git, Syncthing, Nextcloud, SMB/NFS) — with live reload, SHA-256 conflict detection, and personal state (`favorites`, `lastConnected`, column widths, and local keyring presence) kept strictly in `~/.config/uplink/state.json`.
@@ -17,7 +27,7 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
   - **VNC** via built-in Qt Quick viewer (`libvncserver` / `libvncclient`) with fit/1:1 scaling, view-only mode, clipboard sync, `Ctrl+Alt+Del`, and keyring password prompts
   - **Web** via `omarchy-launch-webapp` (fallback browser / `xdg-open`), with a single combined `URL` field (`https://host:port/path`) and an optional `--ignore-certificate-errors` isolated profile for self-signed consoles (Royal TS `RoyalVMwareConnection` imports as `web` `/ui/`)
 - **Omarchy bar plugin:** launch favorite hosts from any workspace straight from the top bar — see [Omarchy Bar Plugin](#omarchy-bar-plugin).
-- **On-demand TCP reachability checks:** parallel async probes with status dots, unreachable markers, and latency in tooltips and the inspector. No background polling.
+- **On-demand TCP reachability checks:** parallel async probes with status dots, unreachable markers, and latency in tooltips. No background polling.
 - **Clean import & export:** open, git-friendly JSON workspaces (`uplink.workspace/v2`), OpenSSH `~/.ssh/config` blocks, and optional unencrypted Royal TS `.rtsz` XML import that automatically strips embedded credentials, inline passwords, `AutoFillMapping` values, and secrets inside names.
 - **Keyboard control & headless CLI:** clean two-column layout with inline hover actions (`Check`, `Edit`, `Favorite`, `⋮` / right-click menu), instant search alongside `New host` / `New credential`, icon-based filter and sort pickers (with `Clear filters` at the top), unified two-column dialogs (`Settings`, `New host`, `New credential`), `V` to switch between Hosts and Credentials, multi-step `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, and a `--json` CLI for scripting.
 - **Live Omarchy integration:** follows your Omarchy theme (light or dark, with crisp dark modal scrims), Hyprland corner rounding, and desktop language (`en`, `it`, `da`, plus RTL mirroring) live, with a resizable sidebar that scales down cleanly to narrow splits.
