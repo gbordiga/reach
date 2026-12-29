@@ -116,6 +116,11 @@ jobs:
           cp "$work"/.SRCINFO dist/SRCINFO
           rm -f dist/uplink-debug-*.pkg.tar.zst
           for pkg in dist/uplink-"${ver}"-*.pkg.tar.zst; do
+            tar --zstd -tf "$pkg" | grep -qx 'usr/share/icons/hicolor/scalable/apps/uplink.svg'
+            if tar --zstd -tf "$pkg" | grep -q '^home/'; then
+              echo "Unexpected home/ path inside $pkg" >&2
+              exit 1
+            fi
             base="${pkg%.pkg.tar.zst}"
             arch="${base##*-}"
             cp "$pkg" "dist/uplink-latest-${arch}.pkg.tar.zst"

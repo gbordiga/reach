@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(uplink VERSION 0.9.20 LANGUAGES CXX)
+project(uplink VERSION 0.9.21 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,7 +52,7 @@ install(CODE "
   set(_uplink_icon \"\$ENV{DESTDIR}${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps/uplink.svg\")
   if(NOT IS_SYMLINK \"\${_uplink_icon}\" OR NOT EXISTS \"\${_uplink_icon}\")
     file(INSTALL \"${CMAKE_SOURCE_DIR}/share/uplink.svg\"
-         DESTINATION \"\$ENV{DESTDIR}${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps\")
+         DESTINATION \"${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps\")
   else()
     message(STATUS \"Preserving symlink: \${_uplink_icon}\")
   endif()
