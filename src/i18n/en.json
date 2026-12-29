@@ -470,5 +470,13 @@
   "Identity": "Identity",
   "SSH identity file": "SSH identity file",
   "Credential type, name, login account, and secret": "Credential type, name, login account, and secret",
-  "URL": "URL"
+  "URL": "URL",
+  "Check for updates": "Check for updates",
+  "Checking for updates…": "Checking for updates…",
+  "Dismiss update notice": "Dismiss update notice",
+  "Open release": "Open release",
+  "Up to date (v%1) — click to recheck": "Up to date (v%1) — click to recheck",
+  "Update available: v%1 — click to open release": "Update available: v%1 — click to open release",
+  "Update check failed — click to retry": "Update check failed — click to retry",
+  "v%1 available": "v%1 available"
 }

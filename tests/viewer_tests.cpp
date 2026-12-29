@@ -166,6 +166,7 @@ private slots:
             });
 
             OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+            UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
             QQmlApplicationEngine mainEngine;
             QStringList mainWarnings;
             QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
@@ -176,6 +177,7 @@ private slots:
             mainEngine.rootContext()->setContextProperty("theme", &theme);
             mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
             mainEngine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+            mainEngine.rootContext()->setContextProperty("updateChecker", &updateChecker);
             mainEngine.load(QUrl("qrc:/Main.qml"));
             QVERIFY(!mainEngine.rootObjects().isEmpty());
 
@@ -537,6 +539,7 @@ private slots:
             });
 
             OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+            UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
             QQmlApplicationEngine mainEngine;
             QStringList mainWarnings;
             QObject::connect(&mainEngine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
@@ -547,6 +550,7 @@ private slots:
             mainEngine.rootContext()->setContextProperty("theme", &theme);
             mainEngine.rootContext()->setContextProperty("backend", &liveBackend);
             mainEngine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+            mainEngine.rootContext()->setContextProperty("updateChecker", &updateChecker);
             mainEngine.load(QUrl("qrc:/Main.qml"));
             QVERIFY(!mainEngine.rootObjects().isEmpty());
 

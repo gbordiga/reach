@@ -19,6 +19,7 @@
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
+#include "update_checker.h"
 #include "rdpviewer.h"
 #include "vncviewer.h"
 
@@ -60,6 +61,7 @@ int main(int argc, char *argv[]) {
     PortalFilePicker picker;
     SecretToolKeyring keyring;
     OmarchyPluginManager omarchyPlugin;
+    UpdateChecker updateChecker;
     // Use an isolated path in --demo mode so preview launches never touch user config.
     Backend backend(demoMode ? QStringLiteral(":/demo-unused.json") : QString(), &picker, &keyring, &translator);
 
@@ -103,6 +105,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
     engine.rootContext()->setContextProperty(QStringLiteral("omarchyPlugin"), &omarchyPlugin);
+    engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);
 
     // When invoked with `--connect <id>` (e.g., from the Omarchy bar plugin), open only
     // the connection viewer window (or launch SSH/Web and exit) without showing Main.qml.
@@ -151,6 +154,8 @@ int main(int argc, char *argv[]) {
                 window->grabWindow().save(shot);
             QCoreApplication::quit();
         });
+    } else if (!demoMode) {
+        QTimer::singleShot(1500, &updateChecker, &UpdateChecker::checkNow);
     }
 
     return app.exec();

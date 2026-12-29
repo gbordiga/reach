@@ -472,13 +472,174 @@ ApplicationWindow {
 
                             Item { Layout.fillWidth: true }
 
-                            Label {
-                                objectName: "versionLabel"
-                                text: "v" + Qt.application.version
-                                font.family: theme.monoFont
-                                font.pixelSize: theme.fontPx(10)
-                                color: theme.textFaint
+                            Rectangle {
+                                id: versionBtn
+                                objectName: "versionCheckButton"
+                                readonly property string updState: updateChecker.state
+                                readonly property bool hovered: versionHover.hovered
+                                readonly property bool hasUpdate: updateChecker.updateAvailable
                                 Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: versionBtnRow.implicitWidth + 10
+                                implicitHeight: Math.max(theme.spacePx(20), versionBtnRow.implicitHeight + 4)
+                                radius: Math.min(4, theme.radius)
+                                color: hasUpdate
+                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, hovered ? 0.22 : 0.14)
+                                    : (hovered ? win.hoverBg : "transparent")
+                                border.width: hasUpdate ? 1 : 0
+                                border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.55)
+                                Accessible.role: Accessible.Button
+                                Accessible.name: versionBtn.tooltipText
+
+                                readonly property string tooltipText: {
+                                    const _lang = translator.language
+                                    if (updState === "checking")
+                                        return qsTr("Checking for updates…")
+                                    if (updState === "update_available")
+                                        return qsTr("Update available: v%1 — click to open release").arg(updateChecker.latestVersion)
+                                    if (updState === "up_to_date")
+                                        return qsTr("Up to date (v%1) — click to recheck").arg(updateChecker.currentVersion)
+                                    if (updState === "error")
+                                        return qsTr("Update check failed — click to retry")
+                                    return qsTr("Check for updates")
+                                }
+
+                                HoverHandler { id: versionHover }
+
+                                ToolTip.visible: versionHover.hovered
+                                ToolTip.delay: 350
+                                ToolTip.text: versionBtn.tooltipText
+
+                                RowLayout {
+                                    id: versionBtnRow
+                                    anchors.centerIn: parent
+                                    spacing: 4
+
+                                    Label {
+                                        objectName: "versionLabel"
+                                        text: "v" + Qt.application.version
+                                        font.family: theme.monoFont
+                                        font.pixelSize: theme.fontPx(10)
+                                        color: versionBtn.hasUpdate
+                                            ? theme.accent
+                                            : (versionBtn.hovered ? theme.foreground : theme.textFaint)
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    IconGlyph {
+                                        id: versionStatusIcon
+                                        visible: versionBtn.updState !== "idle"
+                                        size: 10
+                                        strokeWidth: 2.2
+                                        Layout.alignment: Qt.AlignVCenter
+                                        name: {
+                                            if (versionBtn.updState === "checking") return "refresh"
+                                            if (versionBtn.updState === "update_available") return "download"
+                                            if (versionBtn.updState === "up_to_date") return "check"
+                                            if (versionBtn.updState === "error") return "alert"
+                                            return ""
+                                        }
+                                        color: {
+                                            if (versionBtn.updState === "update_available") return theme.accent
+                                            if (versionBtn.updState === "up_to_date") return win.okColor
+                                            if (versionBtn.updState === "error") return win.warnColor
+                                            return win.mutedColor
+                                        }
+
+                                        RotationAnimation on rotation {
+                                            running: versionBtn.updState === "checking"
+                                            from: 0
+                                            to: 360
+                                            duration: 900
+                                            loops: Animation.Infinite
+                                            onRunningChanged: if (!running) versionStatusIcon.rotation = 0
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (updateChecker.updateAvailable)
+                                            updateChecker.openReleasePage()
+                                        else
+                                            updateChecker.checkNow()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact update notice shown only when a newer release exists.
+                        Rectangle {
+                            id: updateBanner
+                            objectName: "updateBanner"
+                            visible: updateChecker.updateAvailable && !updateChecker.dismissed
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.max(theme.spacePx(28), updateBannerRow.implicitHeight + 8)
+                            radius: Math.min(5, theme.radius)
+                            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, updateBannerHover.hovered ? 0.18 : 0.11)
+                            border.width: 1
+                            border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
+
+                            HoverHandler { id: updateBannerHover }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.rightMargin: 26
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: updateChecker.openReleasePage()
+                            }
+
+                            RowLayout {
+                                id: updateBannerRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 4
+                                spacing: 6
+
+                                IconGlyph {
+                                    name: "download"
+                                    size: 12
+                                    color: theme.accent
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("v%1 available").arg(updateChecker.latestVersion)
+                                    font.family: theme.monoFont
+                                    font.pixelSize: theme.fontPx(10)
+                                    font.bold: true
+                                    color: theme.foreground
+                                    elide: Text.ElideRight
+                                    ToolTip.visible: updateBannerHover.hovered
+                                    ToolTip.delay: 350
+                                    ToolTip.text: qsTr("Open release")
+                                }
+
+                                Button {
+                                    id: dismissUpdateBtn
+                                    objectName: "dismissUpdateButton"
+                                    flat: true
+                                    implicitWidth: 20
+                                    implicitHeight: 20
+                                    topInset: 0
+                                    bottomInset: 0
+                                    padding: 0
+                                    focusPolicy: Qt.NoFocus
+                                    Material.roundedScale: theme.radius
+                                    Accessible.name: qsTr("Dismiss update notice")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Dismiss update notice")
+                                    onClicked: updateChecker.dismiss()
+                                    contentItem: Item {
+                                        IconGlyph {
+                                            anchors.centerIn: parent
+                                            name: "x"
+                                            size: 11
+                                            color: dismissUpdateBtn.hovered ? theme.foreground : win.mutedColor
+                                        }
+                                    }
+                                }
                             }
                         }
 

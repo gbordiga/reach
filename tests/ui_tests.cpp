@@ -214,6 +214,7 @@ private slots:
         Theme theme;
         Translator translator;
         OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), config.directory.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -224,6 +225,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -453,6 +455,7 @@ private slots:
         });
 
         OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -463,6 +466,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -989,6 +993,80 @@ private slots:
         QVERIFY(!mgr.linked());
         QVERIFY(!QFileInfo(mgr.targetPath()).exists() && !QFileInfo(mgr.targetPath()).isSymLink());
         QVERIFY(mgr.error().isEmpty());
+    }
+
+    void updateCheckerParsesComparesAndFetchesLatestRelease() {
+        QCOMPARE(UpdateChecker::normalizeVersion(" v0.9.20 "), QString("0.9.20"));
+        QVERIFY(UpdateChecker::isNewerVersion("v0.9.20", "0.9.19"));
+        QVERIFY(UpdateChecker::isNewerVersion("1.0.0", "0.9.19"));
+        QVERIFY(!UpdateChecker::isNewerVersion("v0.9.19", "0.9.19"));
+        QVERIFY(!UpdateChecker::isNewerVersion("v0.9.18", "0.9.19"));
+        QVERIFY(!UpdateChecker::isNewerVersion("invalid", "0.9.19"));
+
+        QString ver, url, err;
+        QVERIFY(UpdateChecker::parseLatestRelease(
+            R"({"tag_name":"v0.10.0","html_url":"https://github.com/gbordiga/uplink/releases/tag/v0.10.0"})",
+            &ver, &url, &err));
+        QCOMPARE(ver, QString("0.10.0"));
+        QCOMPARE(url, QString("https://github.com/gbordiga/uplink/releases/tag/v0.10.0"));
+
+        // Non-HTTPS URLs fall back to the default GitHub releases URL.
+        QVERIFY(UpdateChecker::parseLatestRelease(
+            R"({"tag_name":"v0.10.1","html_url":"http://example.com/bad"})",
+            &ver, &url, &err));
+        QCOMPARE(url, UpdateChecker::defaultReleasesUrl());
+        QVERIFY(!UpdateChecker::parseLatestRelease("not-json", &ver, &url, &err));
+
+        // Local HTTP server test covering update_available, dismiss, up_to_date, and error.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QByteArray responseBody = R"({"tag_name":"v0.9.20","html_url":"https://github.com/gbordiga/uplink/releases/tag/v0.9.20"})";
+        QByteArray statusLine = "HTTP/1.1 200 OK\r\n";
+        connect(&server, &QTcpServer::newConnection, &server, [&]() {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &responseBody, &statusLine]() {
+                    sock->readAll();
+                    sock->write(statusLine + "Content-Type: application/json\r\nContent-Length: "
+                                + QByteArray::number(responseBody.size())
+                                + "\r\nConnection: close\r\n\r\n" + responseBody);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+
+        const QUrl apiUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest").arg(server.serverPort()));
+        UpdateChecker checker(QStringLiteral("0.9.19"), apiUrl);
+        QCOMPARE(checker.state(), QString("idle"));
+
+        checker.checkNow();
+        QTRY_COMPARE(checker.state(), QString("update_available"));
+        QVERIFY(checker.updateAvailable());
+        QCOMPARE(checker.latestVersion(), QString("0.9.20"));
+        QVERIFY(!checker.dismissed());
+
+        checker.dismiss();
+        QVERIFY(checker.dismissed());
+
+        // A newer release resets the dismissed flag.
+        responseBody = R"({"tag_name":"v0.9.21","html_url":"https://github.com/gbordiga/uplink/releases/tag/v0.9.21"})";
+        checker.checkNow();
+        QTRY_COMPARE(checker.latestVersion(), QString("0.9.21"));
+        QVERIFY(!checker.dismissed());
+
+        // Matching version reports up_to_date.
+        responseBody = R"({"tag_name":"v0.9.19","html_url":"https://github.com/gbordiga/uplink/releases/tag/v0.9.19"})";
+        checker.checkNow();
+        QTRY_COMPARE(checker.state(), QString("up_to_date"));
+        QVERIFY(!checker.updateAvailable());
+
+        // HTTP errors report error state without crashing.
+        statusLine = "HTTP/1.1 500 Internal Server Error\r\n";
+        responseBody = "{}";
+        checker.checkNow();
+        QTRY_COMPARE(checker.state(), QString("error"));
+        QVERIFY(!checker.errorMessage().isEmpty());
     }
 
 };

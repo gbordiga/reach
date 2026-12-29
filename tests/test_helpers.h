@@ -20,7 +20,9 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QCryptographicHash>
+#include <QHostAddress>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QKeyEvent>
 #include <QtTest>
@@ -36,6 +38,7 @@
 #include "rdpviewer.h"
 #include "theme.h"
 #include "translator.h"
+#include "update_checker.h"
 #include "vncviewer.h"
 
 #include <freerdp/freerdp.h>

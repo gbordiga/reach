@@ -470,5 +470,13 @@
   "Identity": "Identitet",
   "SSH identity file": "SSH-nøglefil",
   "Credential type, name, login account, and secret": "Type, navn, loginkonto og hemmelighed",
-  "URL": "URL"
+  "URL": "URL",
+  "Check for updates": "Søg efter opdateringer",
+  "Checking for updates…": "Søger efter opdateringer…",
+  "Dismiss update notice": "Skjul opdateringsmeddelelse",
+  "Open release": "Åbn udgivelse",
+  "Up to date (v%1) — click to recheck": "Opdateret (v%1) — klik for at tjekke igen",
+  "Update available: v%1 — click to open release": "Opdatering tilgængelig: v%1 — klik for at åbne udgivelsen",
+  "Update check failed — click to retry": "Opdateringstjek mislykkedes — klik for at prøve igen",
+  "v%1 available": "v%1 tilgængelig"
 }

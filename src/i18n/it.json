@@ -475,5 +475,13 @@
   "Identity": "Identità",
   "SSH identity file": "File chiave SSH",
   "Credential type, name, login account, and secret": "Tipo di credenziale, nome, account di accesso e segreto",
-  "URL": "URL"
+  "URL": "URL",
+  "Check for updates": "Controlla aggiornamenti",
+  "Checking for updates…": "Controllo aggiornamenti…",
+  "Dismiss update notice": "Nascondi avviso aggiornamento",
+  "Open release": "Apri release",
+  "Up to date (v%1) — click to recheck": "Aggiornato (v%1) — clicca per ricontrollare",
+  "Update available: v%1 — click to open release": "Aggiornamento disponibile: v%1 — clicca per aprire la release",
+  "Update check failed — click to retry": "Controllo aggiornamenti non riuscito — clicca per riprovare",
+  "v%1 available": "v%1 disponibile"
 }
