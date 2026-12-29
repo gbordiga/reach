@@ -11,7 +11,9 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 On **Arch / Omarchy (`x86_64`)**, install the prebuilt package from the [latest GitHub Release](https://github.com/gbordiga/uplink/releases/latest):
 
 ```bash
-sudo pacman -U https://github.com/gbordiga/uplink/releases/download/v0.9.18/uplink-0.9.18-1-x86_64.pkg.tar.zst
+curl -fL -o /tmp/uplink-latest-x86_64.pkg.tar.zst https://github.com/gbordiga/uplink/releases/latest/download/uplink-latest-x86_64.pkg.tar.zst
+sudo pacman -U /tmp/uplink-latest-x86_64.pkg.tar.zst
+rm -f /tmp/uplink-latest-x86_64.pkg.tar.zst
 ```
 
 To build from source instead, see [Build, test, and install](#build-test-and-install). Try sample workspaces without touching your config using `uplink --demo`.

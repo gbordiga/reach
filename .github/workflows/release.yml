@@ -110,6 +110,11 @@ jobs:
           mkdir -p dist
           cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/.SRCINFO dist/
           rm -f dist/uplink-debug-*.pkg.tar.zst
+          for pkg in dist/uplink-"${ver}"-*.pkg.tar.zst; do
+            base="${pkg%.pkg.tar.zst}"
+            arch="${base##*-}"
+            cp "$pkg" "dist/uplink-latest-${arch}.pkg.tar.zst"
+          done
 
       - name: Publish GitHub Release
         env:
