@@ -192,6 +192,7 @@ void VncSession::start() {
 }
 
 void VncSession::retryWithCredentials(const QString &username, const QString &password, bool saveToKeyring) {
+    stopWorker();
     const QString cleanUser = username.trimmed();
     if (!cleanUser.isEmpty())
         m_username = cleanUser;
@@ -939,6 +940,8 @@ void VncCanvasItem::releaseAllHeldKeys() {
     for (quint32 sym : std::as_const(m_pressedSyms))
         m_session->queueKeyEvent(sym, false);
     m_pressedSyms.clear();
-    if (m_lastButtonMask != 0)
+    if (m_lastButtonMask != 0) {
+        m_session->queuePointerEvent(0, 0, 0);
         m_lastButtonMask = 0;
+    }
 }

@@ -142,6 +142,8 @@ int main(int argc, char *argv[]) {
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
+                if (engine.rootObjects().isEmpty())
+                    return;
                 for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
                     if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
                         && shortcut->property("enabled").toBool()
@@ -154,6 +156,10 @@ int main(int argc, char *argv[]) {
         }
         const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
         QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
+            if (engine.rootObjects().isEmpty()) {
+                QCoreApplication::quit();
+                return;
+            }
             if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
                 window->grabWindow().save(shot);
             QCoreApplication::quit();

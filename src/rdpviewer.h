@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
+#include <QPointer>
 #include <QQuickPaintedItem>
 #include <QRectF>
 #include <QSize>
@@ -78,11 +79,11 @@ public:
     int remoteWidth() const { return m_remoteWidth; }
     int remoteHeight() const { return m_remoteHeight; }
     QString desktopName() const { return m_desktopName; }
-    QString certHost() const { return m_certHost; }
-    QString certSubject() const { return m_certSubject; }
-    QString certIssuer() const { return m_certIssuer; }
-    QString certFingerprint() const { return m_certFingerprint; }
-    QString certOldFingerprint() const { return m_certOldFingerprint; }
+    QString certHost() const { QMutexLocker l(&m_certMutex); return m_certHost; }
+    QString certSubject() const { QMutexLocker l(&m_certMutex); return m_certSubject; }
+    QString certIssuer() const { QMutexLocker l(&m_certMutex); return m_certIssuer; }
+    QString certFingerprint() const { QMutexLocker l(&m_certMutex); return m_certFingerprint; }
+    QString certOldFingerprint() const { QMutexLocker l(&m_certMutex); return m_certOldFingerprint; }
 
     Q_INVOKABLE void start(int initialWidth = 0, int initialHeight = 0, double devicePixelRatio = 1.0);
     Q_INVOKABLE void reconnect();
@@ -177,6 +178,7 @@ private:
     QString m_errorMessage;
     QString m_diagnosticLog;
     bool m_needsUsername = false;
+    mutable QMutex m_certMutex;
     QString m_certHost;
     QString m_certSubject;
     QString m_certIssuer;
@@ -276,7 +278,7 @@ private:
     qreal m_lastDpr = 1.0;
     QMetaObject::Connection m_dprConn;
 
-    RdpSession *m_session = nullptr;
+    QPointer<RdpSession> m_session;
     bool m_fitToWindow = true;
     bool m_viewOnly = false;
     QSize m_contentSize;

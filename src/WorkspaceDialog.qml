@@ -741,9 +741,10 @@ Dialog {
                         accentStyle: false
                         onTriggered: {
                             const nextRo = !dlg.configuredReadOnly
-                            backend.setWorkspaceReadOnly(dlg.editId, nextRo)
+                            if (!backend.setWorkspaceReadOnly(dlg.editId, nextRo))
+                                return
                             dlg.configuredReadOnly = nextRo
-                            dlg.isReadOnly = nextRo
+                            dlg.isReadOnly = !!backend.activeWorkspace.readOnly
                         }
                     }
                 }

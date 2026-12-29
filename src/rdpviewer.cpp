@@ -180,8 +180,10 @@ UINT sendMonitorLayout(UplinkRdpContext *ctx, int width, int height,
 struct RdpCallbacks {
     static BOOL onPointerNew(rdpContext *context, rdpPointer *pointer) {
         auto *rp = reinterpret_cast<UplinkRdpPointer *>(pointer);
+        if (!rp)
+            return TRUE;
         new (&rp->image) QImage();
-        if (!rp || pointer->width == 0 || pointer->height == 0
+        if (pointer->width == 0 || pointer->height == 0
             || pointer->width > 256 || pointer->height > 256) {
             return TRUE;
         }
@@ -851,6 +853,7 @@ void RdpSession::reconnect() {
 
 void RdpSession::retryWithCredentials(const QString &username, const QString &domain,
                                       const QString &password, bool savePassword) {
+    stopWorker();
     if (!username.isNull())
         m_username = username.trimmed();
     if (!domain.isNull())
@@ -1060,6 +1063,7 @@ void RdpSession::setSessionState(const QString &state, const QString &error,
 void RdpSession::setCertificateDetails(const QString &host, const QString &subject,
                                        const QString &issuer, const QString &fingerprint,
                                        const QString &oldFingerprint) {
+    QMutexLocker locker(&m_certMutex);
     m_certHost = host;
     m_certSubject = subject;
     m_certIssuer = issuer;
@@ -1392,6 +1396,9 @@ void RdpSession::runWorker(quint64 generation) {
     configureSettings();
 
     const bool connected = freerdp_connect(instance) == TRUE;
+    // Always consume one-time certificate trust flags so they cannot leak into later retries.
+    m_saveChangedCert.store(false);
+    m_acceptChangedCertOnce.store(false);
     if (connected && !m_stopRequested.load() && m_generation.load() == generation) {
         QMetaObject::invokeMethod(this, [this, generation]() {
             if (m_generation.load() == generation)
@@ -1600,6 +1607,15 @@ void RdpCanvasItem::setSession(RdpSession *session) {
     m_pressedScancodes.clear();
     m_lastButtons = Qt::NoButton;
     if (m_session) {
+        connect(m_session, &QObject::destroyed, this, [this]() {
+            m_session.clear();
+            m_pressedScancodes.clear();
+            m_lastButtons = Qt::NoButton;
+            updateContentSize();
+            refreshRemoteCursor();
+            update();
+            emit sessionChanged();
+        });
         connect(m_session, &RdpSession::frameUpdated, this, [this]() { update(); });
         connect(m_session, &RdpSession::desktopInfoChanged, this, [this]() {
             updateContentSize();
@@ -1890,11 +1906,9 @@ void RdpCanvasItem::wheelEvent(QWheelEvent *ev) {
         auto sendWheel = [&](int delta, quint16 axisFlag) {
             if (delta == 0)
                 return;
-            // RDP encodes wheel steps as 9-bit signed magnitude in WheelRotationMask.
-            const int steps = std::clamp(std::abs(delta), 1, 0x00FF);
-            quint16 flags = axisFlag | static_cast<quint16>(steps & WheelRotationMask);
-            if (delta < 0)
-                flags |= PTR_FLAGS_WHEEL_NEGATIVE;
+            // MS-RDPBCGR 2.2.8.1.1.3.1.1.3: 9-bit two's complement inside WheelRotationMask.
+            const int clamped = std::clamp(delta, -0x00FF, 0x00FF);
+            const quint16 flags = axisFlag | static_cast<quint16>(clamped & WheelRotationMask);
             m_session->queueMouseEvent(rx, ry, flags, false);
         };
         sendWheel(angle.y(), PTR_FLAGS_WHEEL);
@@ -1957,5 +1971,9 @@ void RdpCanvasItem::releaseAllHeldKeys() {
         m_session->queueMouseEvent(0, 0, PTR_FLAGS_BUTTON2, false);
     if (m_lastButtons & Qt::MiddleButton)
         m_session->queueMouseEvent(0, 0, PTR_FLAGS_BUTTON3, false);
+    if (m_lastButtons & Qt::BackButton)
+        m_session->queueMouseEvent(0, 0, PTR_XFLAGS_BUTTON1, true);
+    if (m_lastButtons & Qt::ForwardButton)
+        m_session->queueMouseEvent(0, 0, PTR_XFLAGS_BUTTON2, true);
     m_lastButtons = Qt::NoButton;
 }

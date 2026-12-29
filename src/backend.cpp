@@ -1021,11 +1021,11 @@ bool Backend::deleteWorkspace(const QString &id) {
         m_activeWorkspaceIndex = m_workspaces.size() - 1;
     if (m_keyring && !m_demoMode) {
         for (const Credential &c : removed.credentials) {
-            if (c.hasKeyringPassword)
+            if (c.hasKeyringPassword && !isKeyringIdInAnyWorkspace(c.id))
                 m_keyring->remove(c.id, [](bool, const QString &) {});
         }
         for (const Connection &h : removed.hosts) {
-            if (h.hasKeyringPassword)
+            if (h.hasKeyringPassword && !isKeyringIdInAnyWorkspace(h.id))
                 m_keyring->remove(h.id, [](bool, const QString &) {});
         }
     }
@@ -1085,6 +1085,14 @@ bool Backend::saveNewExternalWorkspace(WorkspaceData &destination, const Workspa
     const bool managed = !m_demoMode && !m_singleFileMode;
     if (managed) {
         const QString canon = canonicalWorkspacePath(path);
+        AppState existingState;
+        loadAppState(m_statePath, &existingState);
+        const bool existsAlready = std::any_of(existingState.linkedWorkspaces.cbegin(), existingState.linkedWorkspaces.cend(),
+            [&](const LinkedWorkspaceEntry &entry) { return canonicalWorkspacePath(entry.path) == canon; });
+        if (existsAlready) {
+            setRawError(tr("Destination file is already used by another workspace (%1).").arg(path));
+            return false;
+        }
         bool alreadyLinked = false;
         auto &baseline = m_workspaceStates[destination.meta.id];
         if (!updateWorkspaceState(m_statePath, destination, baseline, [&](AppState &state) {
@@ -1915,20 +1923,32 @@ QString Backend::addConnection(const QVariantMap &data, const QString &password)
 
     if (!password.isEmpty() && c.credentialMode == QStringLiteral("custom") && m_keyring && !m_demoMode) {
         const QString id = c.id;
-        m_keyring->store(id, c.name, password, [this, id](bool ok, const QString &err) {
+        const QString wsId = currentWorkspace().meta.id;
+        const QPointer<Backend> self(this);
+        m_keyring->store(id, c.name, password, [self, id, wsId](bool ok, const QString &err) {
+            if (!self)
+                return;
             if (!ok) {
-                setRawError(err);
+                self->setRawError(err);
                 return;
             }
-            const int idx = hostIndexById(id);
-            if (idx >= 0) {
-                currentWorkspace().hosts[idx].hasKeyringPassword = true;
-                if (currentWorkspace().linked)
-                    saveState();
+            const int wsIdx = self->workspaceIndexById(wsId);
+            if (wsIdx < 0)
+                return;
+            WorkspaceData &ws = self->m_workspaces[wsIdx];
+            auto it = std::find_if(ws.hosts.begin(), ws.hosts.end(),
+                                   [&](const Connection &h) { return h.id == id; });
+            if (it == ws.hosts.end())
+                return;
+            it->hasKeyringPassword = true;
+            const bool isActive = (wsIdx == self->m_activeWorkspaceIndex);
+            if (isActive) {
+                if (ws.linked)
+                    self->saveState();
                 else
-                    save();
-                rebuildView();
-                setStatus(StatusKind::KeyringSaved, false, {currentWorkspace().hosts[idx].name});
+                    self->save();
+                self->rebuildView();
+                self->setStatus(StatusKind::KeyringSaved, false, {it->name});
             }
         });
     }
@@ -1963,38 +1983,58 @@ bool Backend::updateConnection(const QString &id, const QVariantMap &data,
     setStatus(StatusKind::Updated, false, {updated.name});
 
     if (m_keyring && !m_demoMode) {
+        const QString wsId = currentWorkspace().meta.id;
+        const QPointer<Backend> self(this);
         if (removePassword) {
-            m_keyring->remove(id, [this, id](bool ok, const QString &err) {
+            m_keyring->remove(id, [self, id, wsId](bool ok, const QString &err) {
+                if (!self)
+                    return;
                 if (!ok) {
-                    setRawError(err);
+                    self->setRawError(err);
                     return;
                 }
-                const int i = hostIndexById(id);
-                if (i >= 0) {
-                    currentWorkspace().hosts[i].hasKeyringPassword = false;
-                    if (currentWorkspace().linked)
-                        saveState();
+                const int wsIdx = self->workspaceIndexById(wsId);
+                if (wsIdx < 0)
+                    return;
+                WorkspaceData &ws = self->m_workspaces[wsIdx];
+                auto it = std::find_if(ws.hosts.begin(), ws.hosts.end(),
+                                       [&](const Connection &h) { return h.id == id; });
+                if (it == ws.hosts.end())
+                    return;
+                it->hasKeyringPassword = false;
+                if (wsIdx == self->m_activeWorkspaceIndex) {
+                    if (ws.linked)
+                        self->saveState();
                     else
-                        save();
-                    rebuildView();
-                    setStatus(StatusKind::KeyringRemoved, false, {currentWorkspace().hosts[i].name});
+                        self->save();
+                    self->rebuildView();
+                    self->setStatus(StatusKind::KeyringRemoved, false, {it->name});
                 }
             });
         } else if (!password.isEmpty() && updated.credentialMode == QStringLiteral("custom")) {
-            m_keyring->store(id, updated.name, password, [this, id](bool ok, const QString &err) {
+            m_keyring->store(id, updated.name, password, [self, id, wsId](bool ok, const QString &err) {
+                if (!self)
+                    return;
                 if (!ok) {
-                    setRawError(err);
+                    self->setRawError(err);
                     return;
                 }
-                const int i = hostIndexById(id);
-                if (i >= 0) {
-                    currentWorkspace().hosts[i].hasKeyringPassword = true;
-                    if (currentWorkspace().linked)
-                        saveState();
+                const int wsIdx = self->workspaceIndexById(wsId);
+                if (wsIdx < 0)
+                    return;
+                WorkspaceData &ws = self->m_workspaces[wsIdx];
+                auto it = std::find_if(ws.hosts.begin(), ws.hosts.end(),
+                                       [&](const Connection &h) { return h.id == id; });
+                if (it == ws.hosts.end())
+                    return;
+                it->hasKeyringPassword = true;
+                if (wsIdx == self->m_activeWorkspaceIndex) {
+                    if (ws.linked)
+                        self->saveState();
                     else
-                        save();
-                    rebuildView();
-                    setStatus(StatusKind::KeyringSaved, false, {currentWorkspace().hosts[i].name});
+                        self->save();
+                    self->rebuildView();
+                    self->setStatus(StatusKind::KeyringSaved, false, {it->name});
                 }
             });
         }
@@ -2099,21 +2139,32 @@ QString Backend::addCredential(const QVariantMap &data, const QString &secret) {
 
     if (!secret.isEmpty() && m_keyring && !m_demoMode) {
         const QString id = c.id;
-        m_keyring->store(id, c.name, secret, [this, id](bool ok, const QString &err) {
+        const QString wsId = currentWorkspace().meta.id;
+        const QPointer<Backend> self(this);
+        m_keyring->store(id, c.name, secret, [self, id, wsId](bool ok, const QString &err) {
+            if (!self)
+                return;
             if (!ok) {
-                setRawError(err);
+                self->setRawError(err);
                 return;
             }
-            const int idx = credIndexById(id);
-            if (idx >= 0) {
-                currentWorkspace().credentials[idx].hasKeyringPassword = true;
-                if (currentWorkspace().linked)
-                    saveState();
+            const int wsIdx = self->workspaceIndexById(wsId);
+            if (wsIdx < 0)
+                return;
+            WorkspaceData &ws = self->m_workspaces[wsIdx];
+            auto it = std::find_if(ws.credentials.begin(), ws.credentials.end(),
+                                   [&](const Credential &cred) { return cred.id == id; });
+            if (it == ws.credentials.end())
+                return;
+            it->hasKeyringPassword = true;
+            if (wsIdx == self->m_activeWorkspaceIndex) {
+                if (ws.linked)
+                    self->saveState();
                 else
-                    save();
-                rebuildCredentialsView();
-                rebuildView();
-                setStatus(StatusKind::KeyringSaved, false, {currentWorkspace().credentials[idx].name});
+                    self->save();
+                self->rebuildCredentialsView();
+                self->rebuildView();
+                self->setStatus(StatusKind::KeyringSaved, false, {it->name});
             }
         });
     }
@@ -2138,40 +2189,60 @@ bool Backend::updateCredential(const QString &id, const QVariantMap &data,
     setStatus(StatusKind::CredUpdated, false, {updated.name});
 
     if (m_keyring && !m_demoMode) {
+        const QString wsId = currentWorkspace().meta.id;
+        const QPointer<Backend> self(this);
         if (removeSecret) {
-            m_keyring->remove(id, [this, id](bool ok, const QString &err) {
+            m_keyring->remove(id, [self, id, wsId](bool ok, const QString &err) {
+                if (!self)
+                    return;
                 if (!ok) {
-                    setRawError(err);
+                    self->setRawError(err);
                     return;
                 }
-                const int i = credIndexById(id);
-                if (i >= 0) {
-                    currentWorkspace().credentials[i].hasKeyringPassword = false;
-                    if (currentWorkspace().linked)
-                        saveState();
+                const int wsIdx = self->workspaceIndexById(wsId);
+                if (wsIdx < 0)
+                    return;
+                WorkspaceData &ws = self->m_workspaces[wsIdx];
+                auto it = std::find_if(ws.credentials.begin(), ws.credentials.end(),
+                                       [&](const Credential &cred) { return cred.id == id; });
+                if (it == ws.credentials.end())
+                    return;
+                it->hasKeyringPassword = false;
+                if (wsIdx == self->m_activeWorkspaceIndex) {
+                    if (ws.linked)
+                        self->saveState();
                     else
-                        save();
-                    rebuildCredentialsView();
-                    rebuildView();
-                    setStatus(StatusKind::KeyringRemoved, false, {currentWorkspace().credentials[i].name});
+                        self->save();
+                    self->rebuildCredentialsView();
+                    self->rebuildView();
+                    self->setStatus(StatusKind::KeyringRemoved, false, {it->name});
                 }
             });
         } else if (!secret.isEmpty()) {
-            m_keyring->store(id, updated.name, secret, [this, id](bool ok, const QString &err) {
+            m_keyring->store(id, updated.name, secret, [self, id, wsId](bool ok, const QString &err) {
+                if (!self)
+                    return;
                 if (!ok) {
-                    setRawError(err);
+                    self->setRawError(err);
                     return;
                 }
-                const int i = credIndexById(id);
-                if (i >= 0) {
-                    currentWorkspace().credentials[i].hasKeyringPassword = true;
-                    if (currentWorkspace().linked)
-                        saveState();
+                const int wsIdx = self->workspaceIndexById(wsId);
+                if (wsIdx < 0)
+                    return;
+                WorkspaceData &ws = self->m_workspaces[wsIdx];
+                auto it = std::find_if(ws.credentials.begin(), ws.credentials.end(),
+                                       [&](const Credential &cred) { return cred.id == id; });
+                if (it == ws.credentials.end())
+                    return;
+                it->hasKeyringPassword = true;
+                if (wsIdx == self->m_activeWorkspaceIndex) {
+                    if (ws.linked)
+                        self->saveState();
                     else
-                        save();
-                    rebuildCredentialsView();
-                    rebuildView();
-                    setStatus(StatusKind::KeyringSaved, false, {currentWorkspace().credentials[i].name});
+                        self->save();
+                    self->rebuildCredentialsView();
+                    self->rebuildView();
+                    self->setStatus(StatusKind::KeyringSaved, false, {it->name});
                 }
             });
         }
@@ -2420,14 +2491,20 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
 
     const QString host = conn.probeHost();
     const int port = conn.effectivePort();
+    const quint64 gen = m_launchGeneration;
+    const QPointer<Backend> self(this);
     m_probes.insert(id, {ProbeState::Checking, -1});
     m_launchProbe = startTcpProbe(this, host, port, m_probeTimeoutMs,
-        [this, conn, host, port, forcePrompt](const TcpProbeResult &result) {
-            m_launchProbe = nullptr;
-            m_probes.insert(conn.id, {result.online() ? ProbeState::Online : ProbeState::Offline, result.latencyMs});
-            rebuildView();
+        [self, gen, conn, host, port, forcePrompt](const TcpProbeResult &result) {
+            if (!self || self->m_launchGeneration != gen)
+                return;
+            self->m_launchProbe = nullptr;
+            self->m_probes.insert(conn.id, {result.online() ? ProbeState::Online : ProbeState::Offline, result.latencyMs});
+            self->rebuildView();
+            if (self->m_launchGeneration != gen)
+                return;
             if (result.online()) {
-                proceedAfterPrecheck(conn.id, forcePrompt);
+                self->proceedAfterPrecheck(conn.id, forcePrompt);
                 return;
             }
 
@@ -2444,11 +2521,11 @@ void Backend::startConnectFlow(const QString &id, bool force, bool forcePrompt) 
             case Outcome::SocketError:
                 break;
             }
-            cancelPendingLaunch();
+            self->cancelPendingLaunch();
             const QString display = conn.protocol == QStringLiteral("web")
                 ? conn.targetUrl() : QStringLiteral("%1:%2").arg(host).arg(port);
-            setRawError(tr("%1 is unreachable: %2").arg(conn.name, reason));
-            emit launchUnreachable(conn.id, conn.name, conn.protocol, display, reason);
+            self->setRawError(tr("%1 is unreachable: %2").arg(conn.name, reason));
+            emit self->launchUnreachable(conn.id, conn.name, conn.protocol, display, reason);
         });
     rebuildView();
     setStatus(StatusKind::Prechecking, false, {conn.name});
@@ -2521,22 +2598,25 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         && cleanDomain == resolved.domain) {
         const QString credId = resolved.credentialId;
         const QString credName = resolved.credentialName.isEmpty() ? conn.name : resolved.credentialName;
-        m_keyring->store(credId, credName, password, [this, credId, wsId](bool ok, const QString &err) {
+        const QPointer<Backend> self(this);
+        m_keyring->store(credId, credName, password, [self, credId, wsId](bool ok, const QString &err) {
+            if (!self)
+                return;
             if (!ok) {
-                setRawError(err);
+                self->setRawError(err);
                 return;
             }
-            if (currentWorkspace().meta.id != wsId)
+            if (self->currentWorkspace().meta.id != wsId)
                 return;
-            const int ci = credIndexById(credId);
+            const int ci = self->credIndexById(credId);
             if (ci >= 0) {
-                currentWorkspace().credentials[ci].hasKeyringPassword = true;
-                if (!m_singleFileMode)
-                    saveState();
+                self->currentWorkspace().credentials[ci].hasKeyringPassword = true;
+                if (!self->m_singleFileMode)
+                    self->saveState();
                 else
-                    save(false);
-                rebuildCredentialsView();
-                rebuildView();
+                    self->save(false);
+                self->rebuildCredentialsView();
+                self->rebuildView();
             }
         });
         return;
@@ -2561,21 +2641,24 @@ void Backend::storeSecretForHostOrCredential(const QString &hostId, const QStrin
         rebuildView();
     }
 
-    m_keyring->store(conn.id, conn.name, password, [this, hostId = conn.id, wsId](bool ok, const QString &err) {
+    const QPointer<Backend> self(this);
+    m_keyring->store(conn.id, conn.name, password, [self, hostId = conn.id, wsId](bool ok, const QString &err) {
+        if (!self)
+            return;
         if (!ok) {
-            setRawError(err);
+            self->setRawError(err);
             return;
         }
-        if (currentWorkspace().meta.id != wsId)
+        if (self->currentWorkspace().meta.id != wsId)
             return;
-        const int hi = hostIndexById(hostId);
+        const int hi = self->hostIndexById(hostId);
         if (hi >= 0) {
-            currentWorkspace().hosts[hi].hasKeyringPassword = true;
-            if (!m_singleFileMode)
-                saveState();
+            self->currentWorkspace().hosts[hi].hasKeyringPassword = true;
+            if (!self->m_singleFileMode)
+                self->saveState();
             else
-                save(false);
-            rebuildView();
+                self->save(false);
+            self->rebuildView();
         }
     });
 }
