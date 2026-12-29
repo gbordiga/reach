@@ -108,7 +108,9 @@ jobs:
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
           mkdir -p dist
-          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/.SRCINFO dist/
+          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD dist/
+          # GitHub Releases strips leading dots from asset names (.SRCINFO -> default.SRCINFO).
+          cp "$work"/.SRCINFO dist/SRCINFO
           rm -f dist/uplink-debug-*.pkg.tar.zst
           for pkg in dist/uplink-"${ver}"-*.pkg.tar.zst; do
             base="${pkg%.pkg.tar.zst}"
@@ -123,9 +125,9 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/.SRCINFO --clobber
+            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/SRCINFO --clobber
           else
-            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/.SRCINFO \
+            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/SRCINFO \
               --title "Uplink $RELEASE_TAG" \
               --generate-notes
           fi
