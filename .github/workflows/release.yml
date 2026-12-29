@@ -35,6 +35,7 @@ jobs:
             cmake \
             pkgconf \
             pacman-contrib \
+            github-cli \
             dbus \
             hicolor-icon-theme \
             qt6-base \
@@ -111,13 +112,14 @@ jobs:
           rm -f dist/uplink-debug-*.pkg.tar.zst
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            dist/uplink-*.pkg.tar.zst
-            dist/PKGBUILD
-            dist/.SRCINFO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/.SRCINFO --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/.SRCINFO \
+              --title "Uplink $RELEASE_TAG" \
+              --generate-notes
+          fi
