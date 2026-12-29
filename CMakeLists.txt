@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(uplink VERSION 0.9.18 LANGUAGES CXX)
+project(uplink VERSION 0.9.19 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,16 @@ endforeach()
 include(GNUInstallDirs)
 install(TARGETS uplink RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/uplink.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/uplink.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+# Don't clobber a symlink placed by Omarchy's icon theme during a local install.
+install(CODE "
+  set(_uplink_icon \"\$ENV{DESTDIR}${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps/uplink.svg\")
+  if(NOT IS_SYMLINK \"\${_uplink_icon}\")
+    file(INSTALL \"${CMAKE_SOURCE_DIR}/share/uplink.svg\"
+         DESTINATION \"\$ENV{DESTDIR}${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/scalable/apps\")
+  else()
+    message(STATUS \"Preserving symlink: \${_uplink_icon}\")
+  endif()
+")
 install(FILES share/icons/arcade/uplink.svg.tpl DESTINATION ${CMAKE_INSTALL_DATADIR}/omarchy/icons/arcade)
 install(FILES share/icons/papercraft/uplink.svg.tpl DESTINATION ${CMAKE_INSTALL_DATADIR}/omarchy/icons/papercraft)
 install(DIRECTORY share/omarchy-plugin/io.github.gbordiga.uplink-panel DESTINATION ${CMAKE_INSTALL_DATADIR}/uplink/omarchy-plugin)
