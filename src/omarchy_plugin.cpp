@@ -142,7 +142,7 @@ bool OmarchyPluginManager::ensureSymlink(QString *errorOut) {
         if (existingTarget == QDir::cleanPath(m_sourcePath))
             return true;
         // Replace stale or relocated uplink symlinks, but never touch unrelated user targets.
-        if (existingTarget.contains(QString::fromLatin1(kPluginRelPath)) || !QFileInfo::exists(m_targetPath)) {
+        if (existingTarget.contains(QString::fromLatin1(kPluginRelPath))) {
             QFile::remove(m_targetPath);
         } else {
             return true;
@@ -166,8 +166,7 @@ void OmarchyPluginManager::removeOwnedSymlink() {
         return;
     const QString existingTarget = QDir::cleanPath(targetInfo.symLinkTarget());
     if (existingTarget == QDir::cleanPath(m_sourcePath)
-        || existingTarget.contains(QString::fromLatin1(kPluginRelPath))
-        || !QFileInfo::exists(m_targetPath)) {
+        || existingTarget.contains(QString::fromLatin1(kPluginRelPath))) {
         QFile::remove(m_targetPath);
     }
 }
