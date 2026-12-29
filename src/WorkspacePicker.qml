@@ -46,6 +46,13 @@ Popup {
         Layout.rightMargin: 6
         implicitHeight: theme.spacePx(34)
         radius: Math.min(5, theme.radius)
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: actionRow.labelText
+        Keys.onReturnPressed: function(ev) { ev.accepted = true; actionRow.triggered() }
+        Keys.onSpacePressed: function(ev) { ev.accepted = true; actionRow.triggered() }
+        border.width: actionRow.activeFocus ? 1.5 : 0
+        border.color: theme.accent
         color: actMouse.pressed
             ? presentation.pressedBg
             : (actMouse.containsMouse ? presentation.hoverBg : "transparent")
@@ -166,11 +173,26 @@ Popup {
                         Layout.rightMargin: 6
                         implicitHeight: theme.spacePx(48)
                         radius: Math.min(6, theme.radius)
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: wsRow.modelData.name
+                        Keys.onReturnPressed: function(ev) {
+                            ev.accepted = true
+                            const id = wsRow.modelData.id
+                            workspacePopup.close()
+                            backend.switchWorkspace(id)
+                        }
+                        Keys.onSpacePressed: function(ev) {
+                            ev.accepted = true
+                            const id = wsRow.modelData.id
+                            workspacePopup.close()
+                            backend.switchWorkspace(id)
+                        }
                         color: active
                             ? presentation.selectionColor
                             : (wpMouse.pressed ? presentation.pressedBg : (wpMouse.containsMouse ? presentation.hoverBg : "transparent"))
-                        border.width: active ? 1 : 0
-                        border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.30)
+                        border.width: wsRow.activeFocus ? 1.5 : (active ? 1 : 0)
+                        border.color: wsRow.activeFocus ? theme.accent : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.30)
 
                         RowLayout {
                             anchors.fill: parent

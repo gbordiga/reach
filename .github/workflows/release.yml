@@ -72,7 +72,9 @@ jobs:
           arch=('x86_64' 'aarch64')
           url='https://github.com/gbordiga/uplink'
           license=('MIT')
+          install='uplink.install'
           depends=(
+            'hicolor-icon-theme'
             'qt6-base'
             'qt6-declarative'
             'qt6-svg'
@@ -105,10 +107,11 @@ jobs:
             DESTDIR="\$pkgdir" cmake --install "\$pkgname-\$pkgver/build"
           }
           EOF
+          cp share/uplink.install "$work/uplink.install"
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
           mkdir -p dist
-          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD dist/
+          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/uplink.install dist/
           # GitHub Releases strips leading dots from asset names (.SRCINFO -> default.SRCINFO).
           cp "$work"/.SRCINFO dist/SRCINFO
           rm -f dist/uplink-debug-*.pkg.tar.zst
@@ -125,9 +128,9 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/SRCINFO --clobber
+            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/uplink.install dist/SRCINFO --clobber
           else
-            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/SRCINFO \
+            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/uplink.install dist/SRCINFO \
               --title "Uplink $RELEASE_TAG" \
               --generate-notes
           fi

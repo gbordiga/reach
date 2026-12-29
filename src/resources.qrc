@@ -4,6 +4,7 @@
         <file alias="HostListPane.qml">HostListPane.qml</file>
         <file alias="WorkspacePicker.qml">WorkspacePicker.qml</file>
         <file alias="SessionHost.qml">SessionHost.qml</file>
+        <file alias="TabCycle.js">TabCycle.js</file>
         <file alias="IconGlyph.qml">IconGlyph.qml</file>
         <file alias="DeviceTypePicker.qml">DeviceTypePicker.qml</file>
         <file alias="ProtocolBadge.qml">ProtocolBadge.qml</file>

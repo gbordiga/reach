@@ -1069,6 +1069,81 @@ private slots:
         QVERIFY(!checker.errorMessage().isEmpty());
     }
 
+    void tabCyclesWithinDialogsAndPopups() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.filePath("connections.json"), nullptr, nullptr, &translator);
+        backend.loadDemoData();
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto isInside = [](QObject *ancestor, QQuickItem *node) {
+            for (QQuickItem *cur = node; cur; cur = cur->parentItem()) {
+                if (cur == ancestor)
+                    return true;
+            }
+            return false;
+        };
+
+        // Tab and Shift+Tab wrap inside GroupDialog without escaping to Main.qml.
+        auto *grpDlg = window->findChild<QObject *>("groupDialog");
+        QVERIFY(grpDlg);
+        QVERIFY(QMetaObject::invokeMethod(grpDlg, "openCreate", Q_ARG(QVariant, QVariant(QString())), Q_ARG(QVariant, QVariant(true))));
+        QTRY_VERIFY(grpDlg->property("opened").toBool());
+        auto *grpContent = grpDlg->property("contentItem").value<QObject *>();
+        auto *grpFooter = grpDlg->property("footer").value<QObject *>();
+        QVERIFY(grpContent && grpFooter);
+
+        QList<QQuickItem *> visited;
+        for (int i = 0; i < 12; ++i) {
+            QTest::keyClick(window, Qt::Key_Tab);
+            QQuickItem *cur = window->activeFocusItem();
+            QVERIFY(cur);
+            QVERIFY2(isInside(grpContent, cur) || isInside(grpFooter, cur),
+                     qPrintable(QStringLiteral("Focus escaped GroupDialog to %1").arg(cur->objectName())));
+            if (!visited.contains(cur))
+                visited.append(cur);
+        }
+        QVERIFY(visited.size() >= 4);
+
+        // Shift+Tab cycles backward and stays inside GroupDialog.
+        QTest::keyClick(window, Qt::Key_Backtab);
+        QQuickItem *back = window->activeFocusItem();
+        QVERIFY(back && (isInside(grpContent, back) || isInside(grpFooter, back)));
+        QMetaObject::invokeMethod(grpDlg, "close");
+        QTRY_VERIFY(!grpDlg->property("visible").toBool());
+
+        // ImportExportDialog choice cards are reachable with Tab and stay trapped.
+        auto *imp = window->findChild<QObject *>("importExportPopup");
+        QVERIFY(imp);
+        QMetaObject::invokeMethod(imp, "openImport");
+        QTRY_VERIFY(imp->property("opened").toBool());
+        auto *impContent = imp->property("contentItem").value<QObject *>();
+        QVERIFY(impContent);
+        QSet<QQuickItem *> impVisited;
+        for (int i = 0; i < 8; ++i) {
+            QTest::keyClick(window, Qt::Key_Tab);
+            QQuickItem *cur = window->activeFocusItem();
+            QVERIFY(cur && isInside(impContent, cur));
+            impVisited.insert(cur);
+        }
+        QVERIFY(impVisited.size() >= 3);
+        QMetaObject::invokeMethod(imp, "close");
+    }
+
 };
 
 QTEST_MAIN(UiTests)

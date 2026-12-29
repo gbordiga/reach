@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "qrc:/TabCycle.js" as TabCycle
 
 ApplicationWindow {
     id: win
@@ -56,6 +57,37 @@ ApplicationWindow {
         || workspacePopup.opened || hostsPane.menuOpen || groupContextMenu.opened
         || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
+    readonly property bool controlFocused: !!win.activeFocusItem
+        && win.activeFocusItem !== rootItem
+        && win.activeFocusItem !== searchField
+        && win.activeFocusItem !== credSearchField
+        && win.activeFocusItem.activeFocusOnTab === true
+
+    function topmostModal() {
+        if (deleteDialog.opened) return deleteDialog
+        if (groupCredDialog.opened) return groupCredDialog
+        if (groupIconDialog.opened) return groupIconDialog
+        if (folderPickerDialog.opened) return folderPickerDialog
+        if (groupDialog.opened) return groupDialog
+        if (rdpLoginDialog.opened) return rdpLoginDialog
+        if (unreachableDialog.opened) return unreachableDialog
+        if (connectionDialog.opened) return connectionDialog
+        if (credentialDialog.opened) return credentialDialog
+        if (workspaceDialog.opened) return workspaceDialog
+        if (settingsDialog.opened) return settingsDialog
+        if (importExportPopup.opened) return importExportPopup
+        if (workspacePopup.opened) return workspacePopup
+        if (help.opened) return help
+        return null
+    }
+
+    function cycleTab(forward) {
+        const modal = win.topmostModal()
+        if (modal)
+            TabCycle.cycleModal(modal, win.activeFocusItem, forward)
+        else
+            TabCycle.cycleRoots([rootItem], win.activeFocusItem, forward)
+    }
 
     readonly property var selected: backend.selectedConnection
     readonly property bool hasSelection: !!selected && !!selected.id
@@ -374,8 +406,10 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
     Shortcut { sequence: "K"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
     Shortcut { sequence: "J"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
-    Shortcut { sequence: "Return"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
-    Shortcut { sequence: "Space"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
+    Shortcut { sequence: "Return"; enabled: !win.typing && !win.controlFocused && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
+    Shortcut { sequence: "Space"; enabled: !win.typing && !win.controlFocused && !win.isCredView && win.hasSelection; onActivated: backend.connectSelected() }
+    Shortcut { sequence: "Tab"; context: Qt.WindowShortcut; enabled: !hostsPane.menuOpen && !groupContextMenu.opened; onActivated: win.cycleTab(true) }
+    Shortcut { sequences: ["Shift+Tab", "Backtab"]; context: Qt.WindowShortcut; enabled: !hostsPane.menuOpen && !groupContextMenu.opened; onActivated: win.cycleTab(false) }
     Shortcut { sequence: "P"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.probeSelected() }
     Shortcut { sequence: "Shift+P"; enabled: !win.typing && !win.isCredView && backend.filteredCount > 0; onActivated: backend.probeVisible() }
     Shortcut { sequence: "F"; enabled: !win.typing && !win.isCredView && win.hasSelection; onActivated: backend.toggleFavorite(win.selected.id) }
@@ -482,11 +516,26 @@ ApplicationWindow {
                                 implicitWidth: versionBtnRow.implicitWidth + 10
                                 implicitHeight: Math.max(theme.spacePx(20), versionBtnRow.implicitHeight + 4)
                                 radius: Math.min(4, theme.radius)
+                                activeFocusOnTab: true
+                                Keys.onReturnPressed: function(ev) {
+                                    ev.accepted = true
+                                    if (updateChecker.updateAvailable)
+                                        updateChecker.openReleasePage()
+                                    else
+                                        updateChecker.checkNow()
+                                }
+                                Keys.onSpacePressed: function(ev) {
+                                    ev.accepted = true
+                                    if (updateChecker.updateAvailable)
+                                        updateChecker.openReleasePage()
+                                    else
+                                        updateChecker.checkNow()
+                                }
                                 color: hasUpdate
                                     ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, hovered ? 0.22 : 0.14)
                                     : (hovered ? win.hoverBg : "transparent")
-                                border.width: hasUpdate ? 1 : 0
-                                border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.55)
+                                border.width: versionBtn.activeFocus ? 1.5 : (hasUpdate ? 1 : 0)
+                                border.color: versionBtn.activeFocus ? theme.accent : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.55)
                                 Accessible.role: Accessible.Button
                                 Accessible.name: versionBtn.tooltipText
 
@@ -1113,7 +1162,7 @@ ApplicationWindow {
                                     bottomInset: 0
                                     padding: 0
                                     Material.roundedScale: theme.radius
-                                    focusPolicy: Qt.NoFocus
+                                    focusPolicy: Qt.TabFocus
                                     Accessible.name: qsTr("Settings")
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Settings")
@@ -1122,6 +1171,8 @@ ApplicationWindow {
                                         implicitHeight: theme.spacePx(30)
                                         radius: Math.min(4, theme.radius)
                                         color: settingsBtn.down ? win.pressedBg : (settingsBtn.hovered ? win.hoverBg : "transparent")
+                                        border.width: settingsBtn.activeFocus ? 1.5 : 0
+                                        border.color: theme.accent
                                     }
                                     contentItem: Item {
                                         IconGlyph {
@@ -1145,7 +1196,7 @@ ApplicationWindow {
                                     bottomInset: 0
                                     padding: 0
                                     Material.roundedScale: theme.radius
-                                    focusPolicy: Qt.NoFocus
+                                    focusPolicy: Qt.TabFocus
                                     Accessible.name: qsTr("Keyboard shortcuts")
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Keyboard shortcuts")
@@ -1154,6 +1205,8 @@ ApplicationWindow {
                                         implicitHeight: theme.spacePx(30)
                                         radius: Math.min(4, theme.radius)
                                         color: shortcutsBtn.down ? win.pressedBg : (shortcutsBtn.hovered ? win.hoverBg : "transparent")
+                                        border.width: shortcutsBtn.activeFocus ? 1.5 : 0
+                                        border.color: theme.accent
                                     }
                                     contentItem: Item {
                                         IconGlyph {

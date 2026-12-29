@@ -8,6 +8,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSize>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -42,7 +43,10 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("uplink"));
     app.setApplicationVersion(QStringLiteral(UPLINK_VERSION));
     app.setDesktopFileName(QStringLiteral("uplink"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("uplink"), QIcon(QStringLiteral(":/uplink.svg"))));
+    QIcon appIcon = QIcon::fromTheme(QStringLiteral("uplink"));
+    if (appIcon.isNull() || appIcon.pixmap(QSize(64, 64)).isNull())
+        appIcon = QIcon(QStringLiteral(":/uplink.svg"));
+    app.setWindowIcon(appIcon);
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
