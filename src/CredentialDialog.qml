@@ -29,6 +29,7 @@ Dialog {
     property bool clearSecretChecked: false
     property bool showPassword: false
     property string currentKind: "password"
+    onCurrentKindChanged: if (currentKind !== "password") clearSecretChecked = false
     property string saveError: ""
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
@@ -431,7 +432,7 @@ Dialog {
             notes: notesField.text
         }
         const saved = editing
-            ? backend.updateCredential(editId, payload, secretField.text, clearSecretChecked)
+            ? backend.updateCredential(editId, payload, secretField.text, currentKind === "password" && clearSecretChecked)
             : backend.addCredential(payload, secretField.text) !== ""
         if (!saved) {
             saveError = backend.statusMessage

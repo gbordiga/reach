@@ -462,6 +462,7 @@ Dialog {
     }
 
     function syncCredBox() {
+        credModeBox.currentIndex = Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(selectedCredMode))
         let idx = 0
         for (let i = 0; i < backend.allCredentials.length; ++i) {
             if (backend.allCredentials[i].id === selectedCredId) {
@@ -638,7 +639,7 @@ Dialog {
             username: (effMode === "custom" && currentProtocol !== "vnc") ? userField.text.trim() : "",
             domain: (effMode === "custom" && currentProtocol === "rdp") ? domainField.text.trim() : "",
             keyFile: (effMode === "custom" && currentProtocol === "ssh") ? keyField.text.trim() : "",
-            extraArgs: extraArgsField.text.trim(),
+            extraArgs: currentProtocol === "ssh" ? extraArgsField.text.trim() : "",
             useTls: effectiveTls,
             ignoreCert: ignoreCertCheck.checked,
             dynamicRes: dynamicResCheck.checked,
@@ -1116,7 +1117,7 @@ Dialog {
                                 Material.roundedScale: theme.radius
                                 textRole: "text"
                                 valueRole: "value"
-                                currentIndex: Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(dlg.selectedCredMode))
+                                Component.onCompleted: currentIndex = Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(dlg.selectedCredMode))
                                 model: [
                                     { text: qsTr("Inherit (group / workspace)"), value: "inherit" },
                                     { text: qsTr("Linked credential"), value: "linked" },

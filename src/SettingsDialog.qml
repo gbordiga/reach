@@ -351,6 +351,7 @@ Dialog {
     }
 
     component CredModeCombo: ComboBox {
+        property string selectedMode: "inherit"
         Layout.preferredWidth: 256
         Layout.preferredHeight: 34
         font.pixelSize: theme.fontPx(12)
@@ -358,6 +359,11 @@ Dialog {
         textRole: "text"
         valueRole: "value"
         model: dlg.credModeModel
+        function syncMode() {
+            currentIndex = Math.max(0, ["inherit", "custom", "none"].indexOf(selectedMode))
+        }
+        onSelectedModeChanged: syncMode()
+        Component.onCompleted: syncMode()
     }
 
     function syncFromDefaults() {
@@ -1025,7 +1031,7 @@ Dialog {
                         title: qsTr("Credential mode")
 
                         CredModeCombo {
-                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.rdpCredMode))
+                            selectedMode: dlg.rdpCredMode
                             onActivated: dlg.rdpCredMode = currentValue
                         }
                     }
@@ -1103,7 +1109,7 @@ Dialog {
                         title: qsTr("Credential mode")
 
                         CredModeCombo {
-                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.sshCredMode))
+                            selectedMode: dlg.sshCredMode
                             onActivated: dlg.sshCredMode = currentValue
                         }
                     }
@@ -1146,7 +1152,7 @@ Dialog {
                         title: qsTr("Credential mode")
 
                         CredModeCombo {
-                            currentIndex: Math.max(0, ["inherit", "custom", "none"].indexOf(dlg.vncCredMode))
+                            selectedMode: dlg.vncCredMode
                             onActivated: dlg.vncCredMode = currentValue
                         }
                     }
