@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "qrc:/TabCycle.js" as TabCycle
 import Uplink 1.0
 
 ApplicationWindow {
@@ -83,6 +84,24 @@ ApplicationWindow {
     Shortcut {
         sequence: "F11"
         onActivated: vncWin.toggleFullscreen()
+    }
+    Shortcut {
+        sequence: "Tab"
+        context: Qt.WindowShortcut
+        enabled: session !== null && (session.state === "auth_required" || session.state === "error" || session.state === "disconnected")
+        onActivated: {
+            const overlay = session.state === "auth_required" ? vncAuthOverlay : vncErrorOverlay
+            TabCycle.cycleRoots([overlay], vncWin.activeFocusItem, true)
+        }
+    }
+    Shortcut {
+        sequences: ["Shift+Tab", "Backtab"]
+        context: Qt.WindowShortcut
+        enabled: session !== null && (session.state === "auth_required" || session.state === "error" || session.state === "disconnected")
+        onActivated: {
+            const overlay = session.state === "auth_required" ? vncAuthOverlay : vncErrorOverlay
+            TabCycle.cycleRoots([overlay], vncWin.activeFocusItem, false)
+        }
     }
 
     Shortcut {
@@ -202,6 +221,7 @@ ApplicationWindow {
 
                 // In-window VNC authentication card.
                 Rectangle {
+                    id: vncAuthOverlay
                     objectName: "vncAuthOverlay"
                     visible: session !== null && session.state === "auth_required"
                     anchors.centerIn: parent
@@ -366,6 +386,7 @@ ApplicationWindow {
 
                 // Error / disconnected banner overlay.
                 Rectangle {
+                    id: vncErrorOverlay
                     objectName: "vncErrorOverlay"
                     visible: session !== null && (session.state === "error" || session.state === "disconnected")
                     anchors.centerIn: parent

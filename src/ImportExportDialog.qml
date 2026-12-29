@@ -106,15 +106,28 @@ Popup {
         Repeater {
             model: popup.choices
             delegate: Rectangle {
+                id: choiceCard
                 required property var modelData
                 Layout.fillWidth: true
                 implicitHeight: row.implicitHeight + 20
                 radius: Math.min(6, theme.radius)
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData.title
+                function activate() {
+                    popup.close()
+                    if (popup.isExport)
+                        backend.openExportPicker(modelData.fmt)
+                    else
+                        backend.openImportPicker(modelData.fmt)
+                }
+                Keys.onReturnPressed: function(ev) { ev.accepted = true; choiceCard.activate() }
+                Keys.onSpacePressed: function(ev) { ev.accepted = true; choiceCard.activate() }
                 color: choiceMouse.containsMouse
                     ? (theme.colors.selection || theme.background)
                     : (theme.colors.lighter_background || theme.background)
-                border.width: 1
-                border.color: choiceMouse.containsMouse
+                border.width: choiceCard.activeFocus ? 1.5 : 1
+                border.color: (choiceMouse.containsMouse || choiceCard.activeFocus)
                     ? theme.accent
                     : (theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16))
 

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "qrc:/TabCycle.js" as TabCycle
 import QtQuick.Window
 import Uplink 1.0
 
@@ -191,6 +192,24 @@ ApplicationWindow {
         sequence: "F11"
         onActivated: rdpWin.toggleFullscreen()
     }
+    Shortcut {
+        sequence: "Tab"
+        context: Qt.WindowShortcut
+        enabled: rdpWin.needsAuth || rdpWin.needsCertTrust || rdpWin.isEnded
+        onActivated: {
+            const overlay = rdpWin.needsAuth ? rdpAuthOverlay : (rdpWin.needsCertTrust ? rdpCertOverlay : rdpErrorOverlay)
+            TabCycle.cycleRoots([overlay], rdpWin.activeFocusItem, true)
+        }
+    }
+    Shortcut {
+        sequences: ["Shift+Tab", "Backtab"]
+        context: Qt.WindowShortcut
+        enabled: rdpWin.needsAuth || rdpWin.needsCertTrust || rdpWin.isEnded
+        onActivated: {
+            const overlay = rdpWin.needsAuth ? rdpAuthOverlay : (rdpWin.needsCertTrust ? rdpCertOverlay : rdpErrorOverlay)
+            TabCycle.cycleRoots([overlay], rdpWin.activeFocusItem, false)
+        }
+    }
 
     Shortcut {
         sequence: "Ctrl+Shift+W"
@@ -334,6 +353,7 @@ ApplicationWindow {
 
                 // In-window RDP authentication card.
                 Rectangle {
+                    id: rdpAuthOverlay
                     objectName: "rdpAuthOverlay"
                     visible: rdpWin.needsAuth
                     anchors.centerIn: parent
@@ -510,6 +530,7 @@ ApplicationWindow {
 
                 // Certificate verification / changed fingerprint overlay.
                 Rectangle {
+                    id: rdpCertOverlay
                     objectName: "rdpCertOverlay"
                     visible: rdpWin.needsCertTrust
                     anchors.centerIn: parent
@@ -680,6 +701,7 @@ ApplicationWindow {
 
                 // Error / disconnected banner overlay.
                 Rectangle {
+                    id: rdpErrorOverlay
                     objectName: "rdpErrorOverlay"
                     visible: rdpWin.isEnded
                     anchors.centerIn: parent
