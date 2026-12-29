@@ -2059,6 +2059,69 @@ Host app-internal
         QCOMPARE(reopened.favoriteCount(), 0);
     }
 
+    void securityAndIpv6AuditRegressions() {
+        // Bracketed IPv6 literals strip brackets and optional port.
+        Connection ipv6;
+        ipv6.protocol = QStringLiteral("ssh");
+        ipv6.host = QStringLiteral("[::1]:2222");
+        QCOMPARE(ipv6.probeHost(), QStringLiteral("::1"));
+        ipv6.host = QStringLiteral("[2001:db8::1]");
+        QCOMPARE(ipv6.probeHost(), QStringLiteral("2001:db8::1"));
+
+        // SSH extraArgs blocklist catches bundled short options, tab delimiters, and "--".
+        auto fakeFinder = [](const QString &name) {
+            return (name == QStringLiteral("ssh") || name == QStringLiteral("omarchy-launch-tui"))
+                ? QStringLiteral("/bin/true")
+                : QString();
+        };
+        const QStringList blockedArgs{
+            QStringLiteral("-4oProxyCommand=id"),
+            QStringLiteral("-vF /tmp/evil.cfg"),
+            QStringLiteral("-to ProxyCommand=id"),
+            QStringLiteral("-o \"ProxyCommand\tid\""),
+            QStringLiteral("--"),
+        };
+        for (const QString &bad : blockedArgs) {
+            Connection c;
+            c.protocol = QStringLiteral("ssh");
+            c.host = QStringLiteral("example.com");
+            c.extraArgs = bad;
+            const LaunchCommand cmd = buildLaunchCommand(c, {}, false, fakeFinder);
+            QVERIFY2(!cmd.error.isEmpty(), qPrintable(QStringLiteral("Expected block for: %1").arg(bad)));
+        }
+        // Safe extraArgs still pass cleanly.
+        {
+            Connection c;
+            c.protocol = QStringLiteral("ssh");
+            c.host = QStringLiteral("example.com");
+            c.extraArgs = QStringLiteral("-4 -J bastion -o StrictHostKeyChecking=accept-new");
+            const LaunchCommand cmd = buildLaunchCommand(c, {}, false, fakeFinder);
+            QVERIFY2(cmd.error.isEmpty(), qPrintable(cmd.error));
+        }
+
+        // exportSshConfigFile strips CR/LF to prevent directive injection.
+        QTemporaryDir dir;
+        WorkspaceData ws;
+        ws.meta.name = QStringLiteral("Team\nProxyCommand id");
+        Connection h;
+        h.id = QStringLiteral("h1");
+        h.name = QStringLiteral("box");
+        h.protocol = QStringLiteral("ssh");
+        h.host = QStringLiteral("10.0.0.1\nLocalCommand evil");
+        h.credentialMode = QStringLiteral("custom");
+        h.username = QStringLiteral("alice\nMatch all");
+        ws.hosts.append(h);
+        const QString outPath = dir.filePath(QStringLiteral("ssh_config"));
+        QString err;
+        QVERIFY2(exportSshConfigFile(outPath, ws, &err), qPrintable(err));
+        QFile f(outPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString content = QString::fromUtf8(f.readAll());
+        QVERIFY(!content.contains(QStringLiteral("\nProxyCommand")));
+        QVERIFY(!content.contains(QStringLiteral("\nLocalCommand")));
+        QVERIFY(!content.contains(QStringLiteral("\nMatch ")));
+    }
+
 };
 
 QTEST_MAIN(WorkspaceCliTests)
