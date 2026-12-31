@@ -20,6 +20,7 @@
 
 #include "filepicker.h"
 #include "keyring.h"
+#include "platform/platform.h"
 #include "translator.h"
 #include "workspace_storage.h"
 #include "tcp_probe.h"
@@ -659,9 +660,7 @@ QVariantMap Backend::availableTools() const {
     const bool hasFreeRdp = true; // Built-in libfreerdp3 viewer is compiled directly into uplink.
     const bool hasSsh = !m_toolFinder(QStringLiteral("ssh")).isEmpty();
     const bool hasVnc = true; // Built-in libvncclient viewer is compiled directly into uplink.
-    const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
-        || !m_toolFinder(QStringLiteral("omarchy-launch-browser")).isEmpty()
-        || !m_toolFinder(QStringLiteral("xdg-open")).isEmpty();
+    const bool hasWeb = platform::canLaunchWeb(m_toolFinder);
     const bool hasKeyring = m_keyring && m_keyring->isAvailable();
     return {
         {QStringLiteral("ssh"), hasSsh},
@@ -1083,28 +1082,71 @@ bool Backend::deleteWorkspace(const QString &id) {
     return true;
 }
 
+namespace {
+FileFilter jsonFileFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "Uplink Workspace JSON"), {QStringLiteral("*.json")}};
+}
+
+FileFilter sshConfigFileFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "OpenSSH Config"),
+            {QStringLiteral("config"), QStringLiteral("*.conf"), QStringLiteral("*")}};
+}
+
+FileFilter rtszFileFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "Royal TS XML"), {QStringLiteral("*.rtsz")}};
+}
+
+FileFilter allFilesFilter() {
+    return {QCoreApplication::translate("PortalFilePicker", "All files"), {QStringLiteral("*")}};
+}
+
+QString defaultDocumentsFolder() {
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return QDir(docs).exists() ? docs : QDir::homePath();
+}
+} // namespace
+
 void Backend::openLinkWorkspacePicker() {
-    if (m_picker)
-        m_picker->openImport(QStringLiteral("link-workspace"));
+    if (!m_picker)
+        return;
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Open,
+        QCoreApplication::translate("PortalFilePicker", "Open Workspace"),
+        QCoreApplication::translate("PortalFilePicker", "Open"),
+        defaultDocumentsFolder(),
+        {},
+        QStringLiteral("link-workspace"),
+        {jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 void Backend::openCreateSharedWorkspacePicker() {
     if (!m_picker)
         return;
-    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
-    const QString suggested = QDir(baseDir).filePath(QStringLiteral("shared-workspace.uplink.json"));
-    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("create-shared"));
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Save,
+        QCoreApplication::translate("PortalFilePicker", "Create Workspace File"),
+        QCoreApplication::translate("PortalFilePicker", "Create"),
+        defaultDocumentsFolder(),
+        QStringLiteral("shared-workspace.uplink.json"),
+        QStringLiteral("create-shared"),
+        {jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 void Backend::openPickNewWorkspaceFile(const QString &suggestedName) {
     if (!m_picker)
         return;
-    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
     const QString slug = WorkspaceMeta::sanitizeSlug(suggestedName.isEmpty() ? QStringLiteral("workspace") : suggestedName);
-    const QString suggested = QDir(baseDir).filePath(slug + QStringLiteral(".uplink.json"));
-    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("pick-new-shared"));
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Save,
+        QCoreApplication::translate("PortalFilePicker", "Choose Workspace File"),
+        QCoreApplication::translate("PortalFilePicker", "Select"),
+        defaultDocumentsFolder(),
+        slug + QStringLiteral(".uplink.json"),
+        QStringLiteral("pick-new-shared"),
+        {jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 void Backend::openMoveWorkspaceToSharedPicker() {
@@ -1113,12 +1155,17 @@ void Backend::openMoveWorkspaceToSharedPicker() {
     const WorkspaceData &ws = currentWorkspace();
     if (ws.linked || ws.missing || m_singleFileMode)
         return;
-    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    const QString baseDir = QDir(docs).exists() ? docs : QDir::homePath();
     const QString slug = WorkspaceMeta::sanitizeSlug(ws.meta.name);
-    const QString suggested = QDir(baseDir).filePath(slug + QStringLiteral(".uplink.json"));
     m_moveWorkspaceId = ws.meta.id;
-    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("move-shared"));
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Save,
+        QCoreApplication::translate("PortalFilePicker", "Move Workspace to File"),
+        QCoreApplication::translate("PortalFilePicker", "Move"),
+        defaultDocumentsFolder(),
+        slug + QStringLiteral(".uplink.json"),
+        QStringLiteral("move-shared"),
+        {jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 void Backend::copyFilePath(const QString &path) {
@@ -1454,9 +1501,15 @@ void Backend::openSaveCopyPicker() {
     if (!m_picker)
         return;
     const QString slug = WorkspaceMeta::sanitizeSlug(currentWorkspace().meta.name);
-    const QString suggested = QDir(m_workspacesDir.isEmpty() ? defaultWorkspacesDir() : m_workspacesDir)
-                                  .filePath(slug + QStringLiteral("-copy.json"));
-    m_picker->saveExport(QUrl::fromLocalFile(suggested), QStringLiteral("copy"));
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Save,
+        QCoreApplication::translate("PortalFilePicker", "Save Workspace Copy"),
+        QCoreApplication::translate("PortalFilePicker", "Save copy"),
+        m_workspacesDir.isEmpty() ? defaultWorkspacesDir() : m_workspacesDir,
+        slug + QStringLiteral("-copy.json"),
+        QStringLiteral("copy"),
+        {jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 bool Backend::saveWorkspaceCopy(const QString &destPath) {
@@ -3098,7 +3151,30 @@ void Backend::openImportPicker(const QString &formatHint) {
         setRawError(tr("File picker is not available."));
         return;
     }
-    m_picker->openImport(formatHint);
+    QString folder = defaultDocumentsFolder();
+    if (formatHint == QStringLiteral("ssh")) {
+        const QString sshDir = QDir::home().filePath(QStringLiteral(".ssh"));
+        if (QDir(sshDir).exists())
+            folder = sshDir;
+    }
+    QString title = QCoreApplication::translate("PortalFilePicker", "Import Workspace");
+    QList<FileFilter> filters{jsonFileFilter(), rtszFileFilter(), sshConfigFileFilter(), allFilesFilter()};
+    if (formatHint == QStringLiteral("rtsz")) {
+        title = QCoreApplication::translate("PortalFilePicker", "Import Royal TS XML");
+        filters = {rtszFileFilter(), allFilesFilter()};
+    } else if (formatHint == QStringLiteral("ssh")) {
+        title = QCoreApplication::translate("PortalFilePicker", "Import OpenSSH Config");
+        filters = {sshConfigFileFilter(), allFilesFilter()};
+    }
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Open,
+        title,
+        QCoreApplication::translate("PortalFilePicker", "Import"),
+        folder,
+        {},
+        formatHint,
+        filters,
+    });
 }
 
 void Backend::openExportPicker(const QString &format) {
@@ -3107,10 +3183,20 @@ void Backend::openExportPicker(const QString &format) {
         return;
     }
     const QString slug = WorkspaceMeta::sanitizeSlug(currentWorkspace().meta.name);
-    const QString fileName = (format == QStringLiteral("ssh"))
+    const bool isSsh = (format == QStringLiteral("ssh"));
+    const QString fileName = isSsh
         ? QStringLiteral("%1-ssh-config").arg(slug)
         : QStringLiteral("%1.uplink.json").arg(slug);
-    m_picker->saveExport(QUrl::fromLocalFile(QDir::home().filePath(fileName)), format);
+    m_picker->showDialog({
+        FileDialogRequest::Mode::Save,
+        isSsh ? QCoreApplication::translate("PortalFilePicker", "Export OpenSSH Config")
+              : QCoreApplication::translate("PortalFilePicker", "Export Workspace"),
+        QCoreApplication::translate("PortalFilePicker", "Export"),
+        QDir::homePath(),
+        fileName,
+        format,
+        {isSsh ? sshConfigFileFilter() : jsonFileFilter(), allFilesFilter()},
+    });
 }
 
 bool Backend::importFromPath(const QString &path, const QString &formatHint) {

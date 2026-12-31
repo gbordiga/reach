@@ -1,5 +1,6 @@
 #include "update_checker.h"
 #include "fs_helpers.h"
+#include "platform/platform.h"
 
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -242,12 +243,7 @@ bool UpdateChecker::canInstallUpdate() const {
         return false;
     if (!isSafePackageUrl(QUrl(m_packageAsset.downloadUrl), requiresGitHubHost()))
         return false;
-    if (!m_toolFinder || m_toolFinder(QStringLiteral("pacman")).isEmpty())
-        return false;
-    const bool hasTerminal = !m_toolFinder(QStringLiteral("omarchy-launch-tui")).isEmpty()
-        || !m_toolFinder(QStringLiteral("xdg-terminal-exec")).isEmpty()
-        || !m_toolFinder(QStringLiteral("foot")).isEmpty();
-    return hasTerminal;
+    return platform::canInstallPackageUpdate(m_toolFinder);
 }
 
 void UpdateChecker::checkNow() {
@@ -483,56 +479,8 @@ void UpdateChecker::cleanupActiveDownload() {
 }
 
 bool UpdateChecker::launchPackageInstaller(const QString &pkgPath, const QString &tempDirPath, QString *errorOut) const {
-    if (!m_toolFinder || !m_launcher) {
-        if (errorOut)
-            *errorOut = tr("Could not start terminal updater.");
-        return false;
-    }
-    if (m_toolFinder(QStringLiteral("pacman")).isEmpty()) {
-        if (errorOut)
-            *errorOut = tr("pacman is not installed.");
-        return false;
-    }
-
-    const QString appId = QStringLiteral("org.omarchy.uplink.update");
-    const QString title = tr("Update Uplink to v%1").arg(m_latestVersion);
-    const QStringList scriptArgs{
-        QStringLiteral("sh"),
-        QStringLiteral("-c"),
-        QStringLiteral(
-            "pkg=\"$1\"; dir=\"$2\"; "
-            "cleanup() { rm -rf -- \"$dir\"; }; trap cleanup EXIT; "
-            "echo \"[uplink] Installing $pkg with pacman...\"; "
-            "sudo pacman -U -- \"$pkg\"; status=$?; "
-            "if [ \"$status\" -eq 0 ]; then "
-            "printf '\\n[uplink] Update installed. Restart Uplink to use the new version — press Enter to close '; "
-            "else "
-            "printf '\\n[uplink] Update failed (status %s) — press Enter to close ' \"$status\"; "
-            "fi; "
-            "IFS= read -r _ || true; exit \"$status\""),
-        QStringLiteral("_"),
-        pkgPath,
-        tempDirPath,
-    };
-
-    if (const QString tui = m_toolFinder(QStringLiteral("omarchy-launch-tui")); !tui.isEmpty()) {
-        QStringList args{QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("--title=%1").arg(title)};
-        args.append(scriptArgs);
-        return m_launcher(tui, args, errorOut);
-    }
-    if (const QString term = m_toolFinder(QStringLiteral("xdg-terminal-exec")); !term.isEmpty()) {
-        QStringList args{QStringLiteral("-e")};
-        args.append(scriptArgs);
-        return m_launcher(term, args, errorOut);
-    }
-    if (const QString foot = m_toolFinder(QStringLiteral("foot")); !foot.isEmpty()) {
-        QStringList args{QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("-T"), title};
-        args.append(scriptArgs);
-        return m_launcher(foot, args, errorOut);
-    }
-    if (errorOut)
-        *errorOut = tr("No terminal launcher found (install foot or xdg-terminal-exec).");
-    return false;
+    return platform::launchPackageInstaller(pkgPath, tempDirPath, m_latestVersion,
+                                            m_toolFinder, m_launcher, errorOut);
 }
 
 void UpdateChecker::openReleasePage() const {

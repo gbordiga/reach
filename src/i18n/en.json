@@ -512,5 +512,11 @@
   "Release notes": "Release notes",
   "Update available": "Update available",
   "Update available: v%1 — click to show": "Update available: v%1 — click to show",
-  "Update failed": "Update failed"
+  "Update failed": "Update failed",
+  "Automatic updates are not available on this platform.": "Automatic updates are not available on this platform.",
+  "Could not open the Windows file dialog.": "Could not open the Windows file dialog.",
+  "The Windows file dialog failed.": "The Windows file dialog failed.",
+  "All files": "All files",
+  "Royal TS XML": "Royal TS XML",
+  "Uplink Workspace JSON": "Uplink Workspace JSON"
 }

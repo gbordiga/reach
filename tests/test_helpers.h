@@ -258,10 +258,24 @@ inline QMap<QString, bool> translatables(const QString &folder, QStringList *pro
                     ++i;
                 const QString word = code.mid(start, i - start);
                 skipSpace();
-                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                if ((word != "qsTr" && word != "tr" && word != "translate") || i >= code.size() || code[i] != '(')
                     continue;
                 ++i;
                 skipSpace();
+                if (word == "translate") {
+                    // QCoreApplication::translate("context", "source", ...)
+                    if (i >= code.size() || code[i] != '"')
+                        continue;
+                    QString context;
+                    literal(&context);
+                    skipSpace();
+                    if (i >= code.size() || code[i] != ',')
+                        continue;
+                    ++i;
+                    skipSpace();
+                    if (i >= code.size() || code[i] != '"')
+                        continue;
+                }
                 if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
                     *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
                     continue;

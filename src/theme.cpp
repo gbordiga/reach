@@ -6,10 +6,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <algorithm>
 #include <cmath>
 
@@ -98,6 +100,18 @@ void parseShellTomlFile(const QString &path, Theme::ShellMetrics *metrics) {
     }
 }
 
+QString preferredMonoFont() {
+#ifdef Q_OS_WIN
+    const QStringList families = QFontDatabase::families();
+    for (const QString &candidate : {QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")}) {
+        if (families.contains(candidate, Qt::CaseInsensitive))
+            return candidate;
+    }
+#endif
+    const QString fixedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    return fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
@@ -106,8 +120,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
       m_userShellPath(directory.isEmpty() ? QDir::homePath() + "/.config/omarchy/shell.toml"
                                           : m_directory + "/shell.toml"),
       m_watchFontconfig(directory.isEmpty()) {
-    const QString fixedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
-    m_monoFont = fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
+    m_monoFont = preferredMonoFont();
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(150);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -268,6 +281,23 @@ int Theme::spacePx(int baseline) const {
 QColor Theme::color(const QString &key) const {
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
+#ifdef Q_OS_WIN
+    if (m_light) {
+        static const QHash<QString, QColor> lightFallback{
+            {"accent", QColor("#0067c0")},     {"background", QColor("#f5f5f7")},
+            {"foreground", QColor("#1b1b1f")}, {"selection", QColor("#dde6f2")},
+            {"muted", QColor("#6e6e78")},      {"red", QColor("#c42b1c")},
+            {"green", QColor("#0f7b0f")},      {"yellow", QColor("#9d5d00")},
+            {"orange", QColor("#ca5010")},     {"blue", QColor("#0067c0")},
+            {"magenta", QColor("#881798")},    {"cyan", QColor("#0078a0")},
+            {"lighter_background", QColor("#ffffff")},
+            {"dark_background", QColor("#e9e9ee")},
+            {"bright_foreground", QColor("#000000")},
+        };
+        if (const auto lit = lightFallback.constFind(key); lit != lightFallback.constEnd())
+            return *lit;
+    }
+#endif
     return fallbackColors().value(key, fallbackColors().value("foreground"));
 }
 
@@ -326,10 +356,13 @@ void Theme::reload() {
             m_watcher.addPath(path);
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
+    bool light = palette.colors.isEmpty() ? false : palette.light;
+#ifdef Q_OS_WIN
+    if (palette.colors.isEmpty() && QGuiApplication::styleHints())
+        light = (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
+#endif
     const ShellMetrics shell = readShellMetrics(m_directory + "/theme/shell.toml", m_userShellPath);
-    const QString fixedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
-    const QString nextMono = fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
+    const QString nextMono = preferredMonoFont();
     if (palette.colors != m_colors || light != m_light || shell.baseSize != m_textSize
         || !qFuzzyCompare(shell.spacingScale, m_spacingScale) || shell.scaleWithFont != m_scaleWithFont
         || nextMono != m_monoFont) {

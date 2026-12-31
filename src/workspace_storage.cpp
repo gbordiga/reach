@@ -11,6 +11,7 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 #include <algorithm>
 #include <utility>
 
@@ -69,6 +70,32 @@ QString canonicalWorkspacePath(const QString &path) {
     return canon.isEmpty() ? fi.absoluteFilePath() : canon;
 }
 
+QString canonicalPathKey(const QString &path) {
+    const QString normalized = QDir::fromNativeSeparators(canonicalWorkspacePath(path));
+#ifdef Q_OS_WIN
+    return normalized.toLower();
+#else
+    return normalized;
+#endif
+}
+
+namespace {
+template <typename Fn>
+bool retryFileOp(Fn &&fn) {
+    if (fn())
+        return true;
+#ifdef Q_OS_WIN
+    // Retry briefly for transient sharing violations caused by sync clients or AV scanners.
+    for (int delayMs : {25, 75, 150}) {
+        QThread::msleep(delayMs);
+        if (fn())
+            return true;
+    }
+#endif
+    return false;
+}
+} // namespace
+
 bool loadAppState(const QString &statePath, AppState *out) {
     if (out)
         *out = {};
@@ -92,7 +119,7 @@ bool loadAppState(const QString &statePath, AppState *out) {
         const QString rawPath = lo.value(QStringLiteral("path")).toString().trimmed();
         if (rawPath.isEmpty())
             continue;
-        const QString normPath = canonicalWorkspacePath(rawPath);
+        const QString normPath = canonicalPathKey(rawPath);
         if (seenPaths.contains(normPath))
             continue;
         seenPaths.insert(normPath);
@@ -334,16 +361,17 @@ QList<DiscoveredWorkspace> loadAllWorkspaces(
             captureLocalWorkspaceState(ws, migrated);
             migratedOut->insert(ws.meta.id, migrated);
         }
-        seenPaths.insert(canonicalWorkspacePath(fi.filePath()));
+        seenPaths.insert(canonicalPathKey(fi.filePath()));
         seenIds.insert(ws.meta.id);
         loaded.append(DiscoveredWorkspace{fi.completeBaseName(), ws});
     }
 
     for (const LinkedWorkspaceEntry &le : state.linkedWorkspaces) {
         const QString canon = canonicalWorkspacePath(le.path);
-        if (seenPaths.contains(canon))
+        const QString key = canonicalPathKey(le.path);
+        if (seenPaths.contains(key))
             continue;
-        seenPaths.insert(canon);
+        seenPaths.insert(key);
         const QFileInfo fi(le.path);
         WorkspaceData ws;
         ws.linked = true;
@@ -501,7 +529,7 @@ WorkspaceWriteResult commitWorkspaceBytes(const QString &path, const QByteArray 
     // Recheck immediately before replacement for writers that do not use Uplink's lock.
     if (expected && workspaceFileChanged(*expected, targetPath))
         return {WorkspaceWriteStatus::Changed, {}};
-    if (!file.commit())
+    if (!retryFileOp([&file]() { return file.commit(); }))
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not save %1.", path)};
     return {WorkspaceWriteStatus::Committed, {}};
 }
@@ -576,8 +604,9 @@ WorkspaceWriteResult removeWorkspaceFile(const WorkspaceData &ws, const QString 
         return {WorkspaceWriteStatus::FileError, error};
     if (workspaceFileChanged(ws, path))
         return {WorkspaceWriteStatus::Changed, {}};
-    return QFile::remove(path) ? WorkspaceWriteResult{WorkspaceWriteStatus::Committed, {}}
-                               : WorkspaceWriteResult{WorkspaceWriteStatus::FileError, error};
+    return retryFileOp([&path]() { return QFile::remove(path); })
+        ? WorkspaceWriteResult{WorkspaceWriteStatus::Committed, {}}
+        : WorkspaceWriteResult{WorkspaceWriteStatus::FileError, error};
 }
 
 bool loadConnectionsJson(const QString &path, QList<Connection> *out, QString *error) {

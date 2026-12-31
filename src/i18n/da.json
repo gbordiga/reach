@@ -512,5 +512,11 @@
   "Release notes": "Udgivelsesnoter",
   "Update available": "Opdatering tilgængelig",
   "Update available: v%1 — click to show": "Opdatering tilgængelig: v%1 — klik for at vise",
-  "Update failed": "Opdatering mislykkedes"
+  "Update failed": "Opdatering mislykkedes",
+  "Automatic updates are not available on this platform.": "Automatiske opdateringer er ikke tilgængelige på denne platform.",
+  "Could not open the Windows file dialog.": "Kunne ikke åbne Windows-fildialogen.",
+  "The Windows file dialog failed.": "Windows-fildialogen mislykkedes.",
+  "All files": "Alle filer",
+  "Royal TS XML": "Royal TS XML",
+  "Uplink Workspace JSON": "Uplink-arbejdsområde JSON"
 }

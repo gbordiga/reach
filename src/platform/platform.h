@@ -1,15 +1,22 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
+#include <functional>
 #include <memory>
 
 class FilePicker;
 class Keyring;
 class QKeyEvent;
 class QObject;
+struct Connection;
+struct LaunchCommand;
 
 namespace platform {
+
+using ToolFinder = std::function<QString(const QString &)>;
+using CommandLauncher = std::function<bool(const QString &program, const QStringList &args, QString *errorOut)>;
 
 std::unique_ptr<FilePicker> createFilePicker(QObject *parent = nullptr);
 std::unique_ptr<Keyring> createKeyring(QObject *parent = nullptr);
@@ -25,5 +32,27 @@ quint32 nativeKeyEventToRdpScancode(const QKeyEvent *ev);
 
 // Maps a platform-native virtual key to an X11 keysym, or 0 when unavailable/unsupported.
 quint32 nativeVirtualKeyToX11KeySym(const QKeyEvent *ev);
+
+// Platform-specific launch command assembly (validation stays in the core).
+bool canLaunchWeb(const ToolFinder &findTool);
+LaunchCommand buildWebLaunchCommand(const Connection &connection,
+                                    const QString &url,
+                                    const ToolFinder &findTool);
+LaunchCommand buildSshLaunchCommand(const Connection &connection,
+                                    const QStringList &sshArgs,
+                                    const QString &targetHost,
+                                    const ToolFinder &findTool);
+
+// Platform-specific SSH command quoting for clipboard copy text.
+QString quoteShellArg(const QString &arg);
+
+// Platform-specific package auto-update support.
+bool canInstallPackageUpdate(const ToolFinder &findTool);
+bool launchPackageInstaller(const QString &pkgPath,
+                            const QString &tempDirPath,
+                            const QString &latestVersion,
+                            const ToolFinder &findTool,
+                            const CommandLauncher &launcher,
+                            QString *errorOut);
 
 } // namespace platform

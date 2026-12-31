@@ -11,6 +11,7 @@ QString workspaceSlugPath(const QString &workspacesDir, const QString &nameOrSlu
 QString fileContentHash(const QString &path);
 bool isPathReadOnly(const QString &path);
 QString canonicalWorkspacePath(const QString &path);
+QString canonicalPathKey(const QString &path);
 
 bool loadAppState(const QString &statePath, AppState *out);
 bool updateAppState(const QString &statePath, const std::function<void(AppState &)> &update);

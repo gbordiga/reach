@@ -10,12 +10,17 @@
 
 namespace cli {
 
-void clearKeyringSecretBestEffort(const QString &id) {
+void clearKeyringSecretBestEffort(const QString &id, Keyring *keyring) {
     if (id.isEmpty())
         return;
-    auto keyring = platform::createKeyring();
-    if (keyring && keyring->isAvailable())
-        keyring->removeSync(id);
+    if (keyring) {
+        if (keyring->isAvailable())
+            keyring->removeSync(id);
+        return;
+    }
+    auto owned = platform::createKeyring();
+    if (owned && owned->isAvailable())
+        owned->removeSync(id);
 }
 
 namespace {
@@ -178,7 +183,7 @@ int runCredentials(const Arguments &args, const Context &context) {
         removeCredentialReferences(ws, removed.id);
         auto clearSecret = [&] {
             if (removed.hasKeyringPassword)
-                clearKeyringSecretBestEffort(removed.id);
+                clearKeyringSecretBestEffort(removed.id, context.keyring);
         };
         if (!saveCliWorkspace(ws, args, context, err, clearSecret)) {
             writeErr(err);
@@ -301,7 +306,7 @@ int runRemove(const Arguments &args, const Context &context) {
     const Connection removed = ws.hosts.takeAt(match);
     auto clearSecret = [&] {
         if (removed.hasKeyringPassword)
-            clearKeyringSecretBestEffort(removed.id);
+            clearKeyringSecretBestEffort(removed.id, context.keyring);
     };
     if (!saveCliWorkspace(ws, args, context, err, clearSecret)) {
         writeErr(err);

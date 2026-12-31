@@ -328,11 +328,11 @@ int removeWorkspace(const Arguments &args, const Context &context) {
     }
     for (const Credential &c : doomed.credentials) {
         if (c.hasKeyringPassword)
-            clearKeyringSecretBestEffort(c.id);
+            clearKeyringSecretBestEffort(c.id, context.keyring);
     }
     for (const Connection &h : doomed.hosts) {
         if (h.hasKeyringPassword)
-            clearKeyringSecretBestEffort(h.id);
+            clearKeyringSecretBestEffort(h.id, context.keyring);
     }
     if (!updateAppState(context.statePath, [&](AppState &state) {
         state.workspaceStates.remove(doomed.meta.id);

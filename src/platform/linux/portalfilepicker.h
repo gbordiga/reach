@@ -14,6 +14,7 @@ public:
     explicit PortalFilePicker(QObject *parent = nullptr);
     ~PortalFilePicker() override;
 
+    void showDialog(const FileDialogRequest &request) override;
     void openImport(const QString &formatHint = QStringLiteral("auto")) override;
     void saveExport(const QUrl &suggestedUrl, const QString &format = QStringLiteral("json")) override;
 

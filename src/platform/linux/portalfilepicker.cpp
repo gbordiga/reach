@@ -114,6 +114,39 @@ PortalFilePicker::~PortalFilePicker() {
     closePendingRequest();
 }
 
+void PortalFilePicker::showDialog(const FileDialogRequest &request) {
+    QVariantMap options;
+    if (!request.acceptLabel.isEmpty())
+        options.insert(QStringLiteral("accept_label"), request.acceptLabel);
+    options.insert(QStringLiteral("modal"), true);
+    if (request.mode == FileDialogRequest::Mode::Open)
+        options.insert(QStringLiteral("multiple"), false);
+    if (!request.initialFolder.isEmpty())
+        options.insert(QStringLiteral("current_folder"), portalPathBytes(request.initialFolder));
+    if (request.mode == FileDialogRequest::Mode::Save && !request.suggestedName.isEmpty())
+        options.insert(QStringLiteral("current_name"), request.suggestedName);
+
+    PortalFileFilters portalFilters;
+    for (const FileFilter &f : request.filters) {
+        PortalFilterRules rules;
+        for (const QString &pattern : f.patterns)
+            rules.append({0, pattern});
+        portalFilters.append({f.name, rules});
+    }
+    if (!portalFilters.isEmpty()) {
+        options.insert(QStringLiteral("filters"), QVariant::fromValue(portalFilters));
+        options.insert(QStringLiteral("current_filter"), QVariant::fromValue(portalFilters.first()));
+    }
+
+    const QString method = (request.mode == FileDialogRequest::Mode::Open)
+        ? QStringLiteral("OpenFile")
+        : QStringLiteral("SaveFile");
+    const Action action = (request.mode == FileDialogRequest::Mode::Open)
+        ? Action::Import
+        : Action::Export;
+    requestFile(method, request.title, options, action, request.format);
+}
+
 void PortalFilePicker::openImport(const QString &formatHint) {
     if (formatHint == QStringLiteral("link-workspace")) {
         QVariantMap options;

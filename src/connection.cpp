@@ -1,5 +1,6 @@
 #include "connection.h"
 #include "fs_helpers.h"
+#include "platform/platform.h"
 #include "workspace_storage.h"
 
 #include <QCoreApplication>
@@ -76,26 +77,7 @@ QString formatHostPort(const QString &host, int port) {
 }
 
 QString shellQuoteArg(const QString &arg) {
-    if (arg.isEmpty())
-        return QStringLiteral("''");
-    bool needsQuote = false;
-    for (const QChar ch : arg) {
-        if (ch.isSpace() || ch == QLatin1Char('\'') || ch == QLatin1Char('"')
-            || ch == QLatin1Char('\\') || ch == QLatin1Char('$') || ch == QLatin1Char('`')
-            || ch == QLatin1Char(';') || ch == QLatin1Char('&') || ch == QLatin1Char('|')
-            || ch == QLatin1Char('<') || ch == QLatin1Char('>') || ch == QLatin1Char('(')
-            || ch == QLatin1Char(')') || ch == QLatin1Char('*') || ch == QLatin1Char('?')
-            || ch == QLatin1Char('[') || ch == QLatin1Char(']') || ch == QLatin1Char('!')
-            || ch == QLatin1Char('#')) {
-            needsQuote = true;
-            break;
-        }
-    }
-    if (!needsQuote)
-        return arg;
-    QString quoted = arg;
-    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
-    return QLatin1Char('\'') + quoted + QLatin1Char('\'');
+    return platform::quoteShellArg(arg);
 }
 
 const QString &sshArgFlags() {
@@ -1946,73 +1928,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.error = trConn("Invalid web URL.");
             return cmd;
         }
-        auto appendInsecureChromiumArgs = [](QStringList &args, QString *errorOut) -> bool {
-            const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-            if (cacheRoot.isEmpty()) {
-                if (errorOut)
-                    *errorOut = trConn("Could not determine cache directory for isolated browser profile.");
-                return false;
-            }
-            const QString uplinkDir = QDir(cacheRoot).filePath(QStringLiteral("uplink"));
-            const QString profileDir = QDir(uplinkDir).filePath(QStringLiteral("webapp-insecure"));
-            if (QFileInfo(uplinkDir).isSymLink() || QFileInfo(profileDir).isSymLink()) {
-                if (errorOut)
-                    *errorOut = trConn("Refusing to use symlinked browser profile directory.");
-                return false;
-            }
-            if (!QDir().mkpath(profileDir)) {
-                if (errorOut)
-                    *errorOut = trConn("Could not create isolated browser profile directory.");
-                return false;
-            }
-            if (!restrictDirectoryPermissions(profileDir)) {
-                if (errorOut)
-                    *errorOut = trConn("Could not secure isolated browser profile directory.");
-                return false;
-            }
-            // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
-            // even while the main browser is already running, without weakening normal browsing.
-            args << QStringLiteral("--ignore-certificate-errors")
-                 << QStringLiteral("--user-data-dir=%1").arg(profileDir)
-                 << QStringLiteral("--no-first-run")
-                 << QStringLiteral("--no-default-browser-check")
-                 << QStringLiteral("--test-type");
-            return true;
-        };
-        if (const QString webapp = findTool(QStringLiteral("omarchy-launch-webapp")); !webapp.isEmpty()) {
-            cmd.program = webapp;
-            cmd.args = {url};
-            if (connection.ignoreCert && !appendInsecureChromiumArgs(cmd.args, &cmd.error)) {
-                cmd.program.clear();
-                return cmd;
-            }
-            return cmd;
-        }
-        if (connection.ignoreCert) {
-            for (const QString &candidate : {QStringLiteral("chromium"), QStringLiteral("google-chrome"), QStringLiteral("brave")}) {
-                if (const QString bin = findTool(candidate); !bin.isEmpty()) {
-                    cmd.program = bin;
-                    cmd.args = {QStringLiteral("--app=%1").arg(url)};
-                    if (!appendInsecureChromiumArgs(cmd.args, &cmd.error)) {
-                        cmd.program.clear();
-                        return cmd;
-                    }
-                    return cmd;
-                }
-            }
-        }
-        if (const QString browser = findTool(QStringLiteral("omarchy-launch-browser")); !browser.isEmpty()) {
-            cmd.program = browser;
-            cmd.args = {url};
-            return cmd;
-        }
-        if (const QString xdg = findTool(QStringLiteral("xdg-open")); !xdg.isEmpty()) {
-            cmd.program = xdg;
-            cmd.args = {url};
-            return cmd;
-        }
-        cmd.error = trConn("No browser launcher found (install Chromium or xdg-utils).");
-        return cmd;
+        return platform::buildWebLaunchCommand(connection, url, findTool);
     }
 
     if (proto == QStringLiteral("ssh")) {
@@ -2113,39 +2029,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                 << (resolved.username.isEmpty()
                         ? targetHost
                         : QStringLiteral("%1@%2").arg(resolved.username, targetHost));
-
-        const QString appId = QStringLiteral("org.omarchy.uplink.ssh");
-        const QString title = connection.name.isEmpty() ? targetHost : connection.name;
-        // Keep the terminal open when ssh exits non-zero so auth/network errors stay readable.
-        const QStringList keepOpenArgs{
-            QStringLiteral("sh"),
-            QStringLiteral("-c"),
-            QStringLiteral("status=0; \"$@\" || status=$?; if [ \"$status\" -ne 0 ]; then printf '\\n[uplink] ssh exited with status %s — press Enter to close ' \"$status\"; IFS= read -r _ || true; fi; exit \"$status\""),
-            QStringLiteral("_"),
-        };
-        QStringList wrappedArgs = keepOpenArgs;
-        wrappedArgs.append(sshArgs);
-
-        if (const QString tui = findTool(QStringLiteral("omarchy-launch-tui")); !tui.isEmpty()) {
-            cmd.program = tui;
-            cmd.args = {QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("--title=%1").arg(title)};
-            cmd.args.append(wrappedArgs);
-            return cmd;
-        }
-        if (const QString term = findTool(QStringLiteral("xdg-terminal-exec")); !term.isEmpty()) {
-            cmd.program = term;
-            cmd.args = {QStringLiteral("-e")};
-            cmd.args.append(wrappedArgs);
-            return cmd;
-        }
-        if (const QString foot = findTool(QStringLiteral("foot")); !foot.isEmpty()) {
-            cmd.program = foot;
-            cmd.args = {QStringLiteral("--app-id=%1").arg(appId), QStringLiteral("-T"), title};
-            cmd.args.append(wrappedArgs);
-            return cmd;
-        }
-        cmd.error = trConn("No terminal launcher found (install foot or xdg-terminal-exec).");
-        return cmd;
+        return platform::buildSshLaunchCommand(connection, sshArgs, targetHost, findTool);
     }
 
     if (proto == QStringLiteral("rdp")) {

@@ -5,6 +5,8 @@
 
 #include "workspace_storage.h"
 
+class Keyring;
+
 namespace cli {
 
 struct Arguments {
@@ -19,11 +21,12 @@ struct Arguments {
 struct Context {
     QString statePath;
     AppState appState;
+    Keyring *keyring = nullptr;
 };
 
 void writeOut(const QString &text);
 void writeErr(const QString &text);
-void clearKeyringSecretBestEffort(const QString &id);
+void clearKeyringSecretBestEffort(const QString &id, Keyring *keyring = nullptr);
 
 QList<DiscoveredWorkspace> loadAllCliWorkspaces(const QString &wsDir, const AppState &state);
 bool loadCliWorkspace(const Arguments &args, const Context &context, WorkspaceData &workspace, QString &error,

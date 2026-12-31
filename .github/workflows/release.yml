@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   package-arch:
-    name: Build Arch package and release
+    name: Build Arch package
     runs-on: ubuntu-latest
     container: archlinux:latest
     defaults:
@@ -35,7 +35,6 @@ jobs:
             cmake \
             pkgconf \
             pacman-contrib \
-            github-cli \
             dbus \
             hicolor-icon-theme \
             qt6-base \
@@ -111,12 +110,12 @@ jobs:
             | tar -xzO "uplink-${ver}/share/uplink.install" > "$work/uplink.install"
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
-          mkdir -p dist
-          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/uplink.install dist/
+          mkdir -p dist-arch
+          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/uplink.install dist-arch/
           # GitHub Releases strips leading dots from asset names (.SRCINFO -> default.SRCINFO).
-          cp "$work"/.SRCINFO dist/SRCINFO
-          rm -f dist/uplink-debug-*.pkg.tar.zst
-          for pkg in dist/uplink-"${ver}"-*.pkg.tar.zst; do
+          cp "$work"/.SRCINFO dist-arch/SRCINFO
+          rm -f dist-arch/uplink-debug-*.pkg.tar.zst
+          for pkg in dist-arch/uplink-"${ver}"-*.pkg.tar.zst; do
             tar --zstd -tf "$pkg" | grep -qx 'usr/share/icons/hicolor/scalable/apps/uplink.svg'
             if tar --zstd -tf "$pkg" | grep -q '^home/'; then
               echo "Unexpected home/ path inside $pkg" >&2
@@ -124,19 +123,85 @@ jobs:
             fi
             base="${pkg%.pkg.tar.zst}"
             arch="${base##*-}"
-            cp "$pkg" "dist/uplink-latest-${arch}.pkg.tar.zst"
+            cp "$pkg" "dist-arch/uplink-latest-${arch}.pkg.tar.zst"
           done
 
-      - name: Publish GitHub Release
+      - name: Upload Arch release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-arch
+          path: dist-arch/*
+
+  package-windows:
+    name: Build Windows installer (MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and -not (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-freerdp
+            mingw-w64-ucrt-x86_64-libvncserver
+            mingw-w64-ucrt-x86_64-imagemagick
+            mingw-w64-ucrt-x86_64-librsvg
+
+      - name: Build portable zip and Inno Setup installer
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ver="${RELEASE_TAG#v}"
+          bash packaging/windows/build-installer.sh "$ver" build-win staging-win dist-windows
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist-windows/*
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [package-arch, package-windows]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish artifacts to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          ls -lh dist
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/uplink.install dist/SRCINFO --clobber
+            gh release upload "$RELEASE_TAG" dist/* --clobber
           else
-            gh release create "$RELEASE_TAG" dist/uplink-*.pkg.tar.zst dist/PKGBUILD dist/uplink.install dist/SRCINFO \
+            gh release create "$RELEASE_TAG" dist/* \
               --title "Uplink $RELEASE_TAG" \
               --generate-notes
           fi

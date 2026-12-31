@@ -1,5 +1,7 @@
 #include "cli.h"
 #include "cli_commands.h"
+#include "keyring.h"
+#include "platform/platform.h"
 
 #include <QTextStream>
 
@@ -178,7 +180,8 @@ int runCli(const QStringList &rawArgs) {
         return 1;
     }
 
-    cli::Context context{defaultStatePath(), {}};
+    auto keyring = platform::createKeyring();
+    cli::Context context{defaultStatePath(), {}, keyring.get()};
     if (!args.has(QStringLiteral("--config")))
         loadAppState(context.statePath, &context.appState);
     return command->run(args, context);
