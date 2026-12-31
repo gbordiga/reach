@@ -348,10 +348,13 @@ private:
                                    const QString &errorMessage = {}) const;
     bool isKeyringIdReferenced(const QString &id) const;
     bool isKeyringIdInAnyWorkspace(const QString &id) const;
-    void flushPendingKeyringRemovals(bool forceAll = false);
+    void flushPendingKeyringRemovals(bool forceAll = false, bool sync = false);
+    bool persistWorkspaceAfterKeyring(WorkspaceData &ws, bool isActive);
+    bool isDestinationOverwritingLoadedWorkspace(const QString &destPath) const;
     void storeSecretForHostOrCredential(const QString &hostId, const QString &username,
                                         const QString &domain, const QString &password,
-                                        bool saveToKeyring);
+                                        bool saveToKeyring,
+                                        const QString &targetWorkspaceId = {});
     void openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
                         const QString &password);
     void openVncSession(const Connection &conn, const ResolvedCredential &resolved,

@@ -113,7 +113,7 @@ QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &w
     std::sort(filtered.begin(), filtered.end(), [this](const Connection *left, const Connection *right) {
         const Connection &a = *left;
         const Connection &b = *right;
-        if (m_sortMode == QStringLiteral("recent") || m_groupFilter == QStringLiteral("__recent__")) {
+        if (m_sortMode == QStringLiteral("recent")) {
             if (a.lastConnected != b.lastConnected)
                 return a.lastConnected > b.lastConnected;
         } else if (m_sortMode == QStringLiteral("protocol")) {
@@ -122,6 +122,8 @@ QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &w
             const qsizetype ib = order.indexOf(b.protocol);
             if (ia != ib)
                 return ia < ib;
+            if (m_groupFilter == QStringLiteral("__recent__") && a.lastConnected != b.lastConnected)
+                return a.lastConnected > b.lastConnected;
         } else if (m_sortMode == QStringLiteral("group")) {
             if (a.group.isEmpty() != b.group.isEmpty())
                 return !a.group.isEmpty();
@@ -139,6 +141,11 @@ QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &w
                 if (pa.size() != pb.size())
                     return pa.size() < pb.size();
             }
+            if (m_groupFilter == QStringLiteral("__recent__") && a.lastConnected != b.lastConnected)
+                return a.lastConnected > b.lastConnected;
+        } else if (m_groupFilter == QStringLiteral("__recent__")) {
+            if (a.lastConnected != b.lastConnected)
+                return a.lastConnected > b.lastConnected;
         }
         if (a.favorite != b.favorite && (m_sortMode == QStringLiteral("name") || m_sortMode == QStringLiteral("group") || m_sortMode == QStringLiteral("protocol")))
             return a.favorite && !b.favorite;

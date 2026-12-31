@@ -97,10 +97,14 @@ int main(int argc, char *argv[]) {
             if (importArg.isEmpty())
                 importArg = arg;
         }
+        if (!openWorkspaceArg.isEmpty() && openConnectId.isEmpty()) {
+            if (!backend.selectWorkspaceTarget(openWorkspaceArg) && !importArg.isEmpty()) {
+                fprintf(stderr, "Workspace not found: %s\n", openWorkspaceArg.toUtf8().constData());
+                return 1;
+            }
+        }
         if (!importArg.isEmpty() && openConnectId.isEmpty())
             backend.importFromPath(importArg);
-        else if (!openWorkspaceArg.isEmpty() && openConnectId.isEmpty())
-            backend.selectWorkspaceTarget(openWorkspaceArg);
     }
 
     QQmlApplicationEngine engine;
