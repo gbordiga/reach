@@ -15,12 +15,16 @@ QtObject {
             const comp = Qt.createComponent("qrc:/RdpViewerWindow.qml")
             if (comp.status !== Component.Ready) {
                 console.warn("RdpViewerWindow load error:", comp.errorString())
+                if (session)
+                    session.notifyWindowClosed()
                 Qt.exit(1)
                 return
             }
             const viewer = comp.createObject(null, { session: session }) as Window
             if (!viewer) {
                 console.warn("RdpViewerWindow createObject returned null")
+                if (session)
+                    session.notifyWindowClosed()
                 Qt.exit(1)
                 return
             }
@@ -40,12 +44,16 @@ QtObject {
             const comp = Qt.createComponent("qrc:/VncViewerWindow.qml")
             if (comp.status !== Component.Ready) {
                 console.warn("VncViewerWindow load error:", comp.errorString())
+                if (session)
+                    session.notifyWindowClosed()
                 Qt.exit(1)
                 return
             }
             const viewer = comp.createObject(null, { session: session }) as Window
             if (!viewer) {
                 console.warn("VncViewerWindow createObject returned null")
+                if (session)
+                    session.notifyWindowClosed()
                 Qt.exit(1)
                 return
             }

@@ -15,7 +15,7 @@ function plainText(value, limit) {
 }
 
 function safeId(value) {
-  return /^[A-Za-z0-9._:-]{1,128}$/.test(String(value || ""))
+  return /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/.test(String(value || ""))
 }
 
 function workspaceRef(item) {

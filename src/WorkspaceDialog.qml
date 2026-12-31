@@ -744,7 +744,14 @@ Dialog {
                             if (!backend.setWorkspaceReadOnly(dlg.editId, nextRo))
                                 return
                             dlg.configuredReadOnly = nextRo
-                            dlg.isReadOnly = !!backend.activeWorkspace.readOnly
+                            let updatedRo = nextRo
+                            for (let i = 0; i < backend.workspaces.length; ++i) {
+                                if (backend.workspaces[i].id === dlg.editId) {
+                                    updatedRo = !!backend.workspaces[i].readOnly
+                                    break
+                                }
+                            }
+                            dlg.isReadOnly = updatedRo
                         }
                     }
                 }

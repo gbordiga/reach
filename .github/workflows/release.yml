@@ -107,7 +107,8 @@ jobs:
             DESTDIR="\$pkgdir" cmake --install "\$pkgname-\$pkgver/build"
           }
           EOF
-          cp share/uplink.install "$work/uplink.install"
+          curl -fsSL "https://github.com/gbordiga/uplink/archive/refs/tags/v${ver}.tar.gz" \
+            | tar -xzO "uplink-${ver}/share/uplink.install" > "$work/uplink.install"
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
           mkdir -p dist

@@ -435,6 +435,7 @@ Dialog {
             portField.text = String(d.sshPort || 22)
             selectedCredMode = d.sshCredentialMode || "inherit"
             extraArgsField.text = d.sshExtraArgs || ""
+            ignoreCertCheck.checked = false
         } else if (proto === "vnc") {
             portField.text = String(d.vncPort || 5900)
             selectedCredMode = d.vncCredentialMode || "inherit"
@@ -451,6 +452,10 @@ Dialog {
             return
         const prevDefault = String(backend.defaultPortFor(currentProtocol, useTlsCheck.checked))
         currentProtocol = nextProto
+        if (nextProto !== "rdp" && nextProto !== "vnc")
+            passwordField.text = ""
+        if (nextProto === "ssh")
+            ignoreCertCheck.checked = false
         if (!editing) {
             applyProtocolDefaults(nextProto)
             syncCredBox()
@@ -463,16 +468,18 @@ Dialog {
 
     function syncCredBox() {
         credModeBox.currentIndex = Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(selectedCredMode))
-        let idx = 0
+        let idx = -1
         for (let i = 0; i < backend.allCredentials.length; ++i) {
             if (backend.allCredentials[i].id === selectedCredId) {
                 idx = i
                 break
             }
         }
-        linkedCredBox.currentIndex = backend.allCredentials.length > 0 ? idx : -1
-        if (selectedCredId === "" && backend.allCredentials.length > 0)
+        if (selectedCredId === "" && backend.allCredentials.length > 0) {
+            idx = 0
             selectedCredId = backend.allCredentials[0].id
+        }
+        linkedCredBox.currentIndex = idx
     }
 
     function syncGroupBox() {
@@ -641,17 +648,19 @@ Dialog {
             keyFile: (effMode === "custom" && currentProtocol === "ssh") ? keyField.text.trim() : "",
             extraArgs: currentProtocol === "ssh" ? extraArgsField.text.trim() : "",
             useTls: effectiveTls,
-            ignoreCert: ignoreCertCheck.checked,
+            ignoreCert: currentProtocol === "ssh" ? false : ignoreCertCheck.checked,
             dynamicRes: dynamicResCheck.checked,
             audio: audioCheck.checked,
             fullscreen: fullscreenCheck.checked,
             favorite: favoriteChecked,
             notes: notesField.text
         }
-        const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && effMode !== "custom")
+        const supportsPassword = (currentProtocol === "rdp" || currentProtocol === "vnc") && effMode === "custom"
+        const submittedPassword = supportsPassword ? passwordField.text : ""
+        const removePwd = clearPasswordChecked || (editing && hadKeyringPassword && !supportsPassword)
         const saved = editing
-            ? backend.updateConnection(editId, payload, webProto ? "" : passwordField.text, removePwd)
-            : backend.addConnection(payload, webProto ? "" : passwordField.text) !== ""
+            ? backend.updateConnection(editId, payload, submittedPassword, removePwd)
+            : backend.addConnection(payload, submittedPassword) !== ""
         if (!saved) {
             saveError = backend.statusMessage
             return
@@ -1124,8 +1133,11 @@ Dialog {
                                     { text: qsTr("Custom override"), value: "custom" },
                                     { text: qsTr("Prompt on connect"), value: "none" }
                                 ]
+                                onModelChanged: currentIndex = Math.max(0, ["inherit", "linked", "custom", "none"].indexOf(dlg.selectedCredMode))
                                 onActivated: {
                                     dlg.selectedCredMode = currentValue
+                                    if (currentValue !== "custom")
+                                        passwordField.text = ""
                                     dlg.syncCredBox()
                                 }
                             }
@@ -1168,6 +1180,7 @@ Dialog {
                                     }
                                     return items
                                 }
+                                onModelChanged: dlg.syncCredBox()
                                 onActivated: dlg.selectedCredId = currentValue
                             }
                         }
@@ -1343,8 +1356,11 @@ Dialog {
                                 id: useTlsCheck
                                 accessibleLabel: qsTr("Use HTTPS")
                                 onToggled: {
+                                    const prevDefault = String(backend.defaultPortFor(dlg.currentProtocol, checked))
                                     checked = !checked
-                                    if (!dlg.editing)
+                                    const trimmedPort = portField.text.trim()
+                                    const hasScheme = /^https?:\/\//i.test(hostField.text.trim())
+                                    if (!dlg.editing || (!hasScheme && (trimmedPort === "" || trimmedPort === prevDefault)))
                                         portField.text = String(backend.defaultPortFor(dlg.currentProtocol, checked))
                                 }
                             }

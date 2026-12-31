@@ -15,6 +15,7 @@ Item {
   property string pendingCheckKey: ""
   property var pendingItem: null
   property string lastError: ""
+  property bool _pollTimedOut: false
   property string _output: ""
   property string _stderr: ""
   property string _checkOutput: ""
@@ -32,6 +33,7 @@ Item {
     if (listProcess.running) return
     _output = ""
     _stderr = ""
+    _pollTimedOut = false
     refreshing = true
     pollWatchdog.restart()
     listProcess.command = ["uplink", "list", "--all-workspaces", "--favorites", "--json"]
@@ -113,10 +115,11 @@ Item {
     pendingCheckKey = Model.probeKey(item)
     _singleOutput = ""
     var args = ["uplink", "check"].concat(Model.workspaceArgs(item))
-    args.push(String(item.id))
     args.push("--timeout")
     args.push("1500")
     args.push("--json")
+    args.push("--")
+    args.push(String(item.id))
     singleWatchdog.restart()
     singleCheckProcess.command = args
     singleCheckProcess.running = true
@@ -141,6 +144,7 @@ Item {
     repeat: false
     onTriggered: {
       if (!listProcess.running) return
+      root._pollTimedOut = true
       listProcess.running = false
       root.refreshing = false
       root.ready = true
@@ -182,6 +186,10 @@ Item {
     stderr: StdioCollector { id: listStderr; waitForEnd: true; onStreamFinished: root._stderr = text }
     onExited: function(exitCode) {
       pollWatchdog.stop()
+      if (root._pollTimedOut) {
+        root._pollTimedOut = false
+        return
+      }
       root.refreshing = false
       root.ready = true
       if (exitCode !== 0) {

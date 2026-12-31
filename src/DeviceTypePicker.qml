@@ -99,6 +99,7 @@ ComboBox {
     }
 
     onSelectedTypeChanged: syncIndex()
+    onModelChanged: Qt.callLater(syncIndex)
     Component.onCompleted: syncIndex()
 
     onActivated: {

@@ -9,12 +9,17 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+include(CTest)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VNC_CLIENT REQUIRED IMPORTED_TARGET libvncclient)
-pkg_check_modules(VNC_SERVER REQUIRED IMPORTED_TARGET libvncserver)
 pkg_check_modules(FREERDP3 REQUIRED IMPORTED_TARGET freerdp3 freerdp-client3 winpr3)
-pkg_check_modules(FREERDP_SERVER3 REQUIRED IMPORTED_TARGET freerdp-server3)
+if(BUILD_TESTING)
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  pkg_check_modules(VNC_SERVER REQUIRED IMPORTED_TARGET libvncserver)
+  pkg_check_modules(FREERDP_SERVER3 REQUIRED IMPORTED_TARGET freerdp-server3)
+endif()
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -33,13 +38,14 @@ add_executable(uplink src/main.cpp src/resources.qrc)
 target_link_libraries(uplink PRIVATE uplink_core)
 
 # The tests load the real Main.qml, so they carry the resources too.
-enable_testing()
-foreach(suite workspace_cli ui viewer)
-  add_executable(uplink_${suite}_tests tests/${suite}_tests.cpp tests/test_helpers.h src/resources.qrc)
-  target_link_libraries(uplink_${suite}_tests PRIVATE uplink_core Qt6::Test PkgConfig::VNC_SERVER PkgConfig::FREERDP_SERVER3)
-  add_test(NAME ${suite}_tests COMMAND uplink_${suite}_tests)
-  set_tests_properties(${suite}_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
-endforeach()
+if(BUILD_TESTING)
+  foreach(suite workspace_cli ui viewer)
+    add_executable(uplink_${suite}_tests tests/${suite}_tests.cpp tests/test_helpers.h src/resources.qrc)
+    target_link_libraries(uplink_${suite}_tests PRIVATE uplink_core Qt6::Test PkgConfig::VNC_SERVER PkgConfig::FREERDP_SERVER3)
+    add_test(NAME ${suite}_tests COMMAND uplink_${suite}_tests)
+    set_tests_properties(${suite}_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+  endforeach()
+endif()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
