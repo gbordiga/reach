@@ -18,6 +18,7 @@ public:
                        const QString &secret, ResultCallback callback) = 0;
     virtual void lookup(const QString &connectionId, LookupCallback callback) = 0;
     virtual void remove(const QString &connectionId, ResultCallback callback) = 0;
+    virtual void removeSync(const QString &connectionId) { remove(connectionId, {}); }
 };
 
 class SecretToolKeyring : public Keyring {
@@ -30,6 +31,7 @@ public:
                const QString &secret, ResultCallback callback) override;
     void lookup(const QString &connectionId, LookupCallback callback) override;
     void remove(const QString &connectionId, ResultCallback callback) override;
+    void removeSync(const QString &connectionId) override;
 
 private:
     QString findSecretTool() const;

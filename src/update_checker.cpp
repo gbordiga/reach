@@ -10,9 +10,35 @@
 namespace {
 
 constexpr int kRequestTimeoutMs = 10000;
+constexpr qint64 kMaxReplyBytes = 1024 * 1024;
 
-bool isSafeReleaseUrl(const QUrl &url) {
-    return url.isValid() && url.scheme() == QStringLiteral("https") && !url.host().isEmpty();
+bool isSafeReleaseUrl(const QUrl &url, bool requireGitHubHost = false) {
+    if (!url.isValid() || url.scheme() != QStringLiteral("https") || url.host().isEmpty())
+        return false;
+    if (requireGitHubHost)
+        return url.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) == 0;
+    return true;
+}
+
+int compareSemVerSuffix(const QString &candSuffix, const QString &currSuffix) {
+    if (candSuffix.isEmpty() && currSuffix.isEmpty())
+        return 0;
+    if (candSuffix.isEmpty())
+        return 1; // Final release is newer than pre-release of the same version.
+    if (currSuffix.isEmpty())
+        return -1;
+    // Strip leading '-' / '+' separators and ignore build metadata after '+'.
+    auto stripMeta = [](QString s) {
+        if (s.startsWith(QLatin1Char('-')))
+            s.remove(0, 1);
+        const qsizetype plus = s.indexOf(QLatin1Char('+'));
+        if (plus >= 0)
+            s = s.left(plus);
+        return s;
+    };
+    const QString a = stripMeta(candSuffix);
+    const QString b = stripMeta(currSuffix);
+    return QString::compare(a, b, Qt::CaseInsensitive);
 }
 
 } // namespace
@@ -33,17 +59,32 @@ QString UpdateChecker::normalizeVersion(const QString &raw) {
 }
 
 bool UpdateChecker::isNewerVersion(const QString &candidate, const QString &current) {
-    const QVersionNumber candVer = QVersionNumber::fromString(normalizeVersion(candidate));
-    const QVersionNumber currVer = QVersionNumber::fromString(normalizeVersion(current));
+    const QString candNorm = normalizeVersion(candidate);
+    const QString currNorm = normalizeVersion(current);
+    qsizetype candSuffixIdx = -1;
+    qsizetype currSuffixIdx = -1;
+    const QVersionNumber candVer = QVersionNumber::fromString(candNorm, &candSuffixIdx);
+    const QVersionNumber currVer = QVersionNumber::fromString(currNorm, &currSuffixIdx);
     if (candVer.isNull() || currVer.isNull())
         return false;
-    return QVersionNumber::compare(candVer.normalized(), currVer.normalized()) > 0;
+    const int cmp = QVersionNumber::compare(candVer.normalized(), currVer.normalized());
+    if (cmp != 0)
+        return cmp > 0;
+    const QString candSuffix = candSuffixIdx >= 0 ? candNorm.mid(candSuffixIdx) : QString();
+    const QString currSuffix = currSuffixIdx >= 0 ? currNorm.mid(currSuffixIdx) : QString();
+    return compareSemVerSuffix(candSuffix, currSuffix) > 0;
 }
 
 bool UpdateChecker::parseLatestRelease(const QByteArray &payload,
                                        QString *versionOut,
                                        QString *urlOut,
-                                       QString *errorOut) {
+                                       QString *errorOut,
+                                       bool requireGitHubHost) {
+    if (payload.size() > kMaxReplyBytes) {
+        if (errorOut)
+            *errorOut = QStringLiteral("Release metadata is too large.");
+        return false;
+    }
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(payload, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -61,7 +102,7 @@ bool UpdateChecker::parseLatestRelease(const QByteArray &payload,
     }
 
     const QUrl htmlUrl(obj.value(QStringLiteral("html_url")).toString().trimmed());
-    const QString resolvedUrl = isSafeReleaseUrl(htmlUrl) ? htmlUrl.toString() : defaultReleasesUrl();
+    const QString resolvedUrl = isSafeReleaseUrl(htmlUrl, requireGitHubHost) ? htmlUrl.toString() : defaultReleasesUrl();
 
     if (versionOut)
         *versionOut = version;
@@ -80,6 +121,7 @@ UpdateChecker::UpdateChecker(const QString &currentVersion,
 
 UpdateChecker::~UpdateChecker() {
     if (m_reply) {
+        m_reply->disconnect(this);
         m_reply->abort();
         m_reply->deleteLater();
     }
@@ -126,7 +168,9 @@ void UpdateChecker::handleReply(QNetworkReply *reply) {
     QString latest;
     QString url;
     QString parseError;
-    if (!parseLatestRelease(reply->readAll(), &latest, &url, &parseError)) {
+    const bool requireGitHub = m_apiUrl.host().compare(QStringLiteral("api.github.com"), Qt::CaseInsensitive) == 0;
+    const QByteArray payload = reply->read(kMaxReplyBytes + 1);
+    if (!parseLatestRelease(payload, &latest, &url, &parseError, requireGitHub)) {
         setState(QStringLiteral("error"), m_latestVersion, m_releaseUrl, parseError);
         return;
     }

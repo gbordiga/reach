@@ -79,13 +79,13 @@ void parseShellTomlFile(const QString &path, Theme::ShellMetrics *metrics) {
         if (section == QLatin1String("font") && key == QLatin1String("base-size")) {
             bool ok = false;
             const double val = raw.toDouble(&ok);
-            if (ok && val > 0.0)
+            if (ok && std::isfinite(val) && val > 0.0)
                 metrics->baseSize = std::clamp(static_cast<int>(std::lround(val)), 8, 28);
         } else if (section == QLatin1String("spacing")) {
             if (key == QLatin1String("scale")) {
                 bool ok = false;
                 const double val = raw.toDouble(&ok);
-                if (ok && val > 0.0)
+                if (ok && std::isfinite(val) && val > 0.0)
                     metrics->spacingScale = std::clamp(val, 0.5, 2.5);
             } else if (key == QLatin1String("scale-with-font")) {
                 if (raw == QLatin1String("true"))
@@ -139,10 +139,11 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     // Hyprland announces a reload on its event socket once the new values are
     // in effect (a theme switch, the user's own config), so ask again then
     // rather than polling.
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
     const QString events = !hyprlandEvents.isEmpty() ? hyprlandEvents
-                         : hyprland ? qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/"
-                                          + qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/.socket2.sock"
-                                    : QString();
+                         : (hyprland && !runtimeDir.isEmpty())
+                               ? runtimeDir + "/hypr/" + qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/.socket2.sock"
+                               : QString();
     connect(&m_events, &QLocalSocket::readyRead, this, [this] {
         while (m_events.canReadLine())
             if (m_events.readLine().startsWith("configreloaded>>"))

@@ -143,7 +143,11 @@ bool OmarchyPluginManager::ensureSymlink(QString *errorOut) {
             return true;
         // Replace stale or relocated uplink symlinks, but never touch unrelated user targets.
         if (existingTarget.contains(QString::fromLatin1(kPluginRelPath))) {
-            QFile::remove(m_targetPath);
+            if (!QFile::remove(m_targetPath)) {
+                if (errorOut)
+                    *errorOut = tr("Could not replace stale plugin symlink in Omarchy plugins directory.");
+                return false;
+            }
         } else {
             return true;
         }
@@ -157,6 +161,7 @@ bool OmarchyPluginManager::ensureSymlink(QString *errorOut) {
             *errorOut = tr("Could not link plugin into Omarchy plugins directory.");
         return false;
     }
+    m_createdSymlinkForEnable = true;
     return true;
 }
 
@@ -213,6 +218,7 @@ void OmarchyPluginManager::setEnabled(bool enable, const QString &section) {
             setError(tr("Plugin files were not found."));
             return;
         }
+        m_createdSymlinkForEnable = false;
         QString linkError;
         if (!ensureSymlink(&linkError)) {
             setError(linkError);
@@ -285,6 +291,11 @@ void OmarchyPluginManager::startProcess(Op op, const QStringList &args, const QS
                     });
                     return;
                 }
+                if (failedOp == Op::Enable && m_createdSymlinkForEnable) {
+                    m_createdSymlinkForEnable = false;
+                    removeOwnedSymlink();
+                    updateLocalState();
+                }
                 m_refreshAfterOp = false;
                 setBusy(false);
                 if (failedOp != Op::Refresh)
@@ -327,6 +338,11 @@ void OmarchyPluginManager::handleProcessFinished(int exitCode, QProcess::ExitSta
     }
 
     if (!ok) {
+        if (completedOp == Op::Enable && m_createdSymlinkForEnable) {
+            m_createdSymlinkForEnable = false;
+            removeOwnedSymlink();
+            updateLocalState();
+        }
         const QString fallback = completedOp == Op::Enable
             ? tr("Could not enable the Omarchy bar widget.")
             : (completedOp == Op::Disable
@@ -341,6 +357,8 @@ void OmarchyPluginManager::handleProcessFinished(int exitCode, QProcess::ExitSta
         return;
     }
 
+    if (completedOp == Op::Enable)
+        m_createdSymlinkForEnable = false;
     if (completedOp == Op::Disable)
         removeOwnedSymlink();
     updateLocalState();

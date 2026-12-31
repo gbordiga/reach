@@ -1,9 +1,16 @@
 #include "keyring.h"
 
 #include <QEventLoopLocker>
+#include <QPointer>
 #include <QProcess>
 #include <QStandardPaths>
 #include <memory>
+
+namespace {
+bool isValidKeyringId(const QString &connectionId) {
+    return !connectionId.isEmpty() && !connectionId.startsWith(QLatin1Char('-'));
+}
+} // namespace
 
 SecretToolKeyring::SecretToolKeyring(QObject *parent) : Keyring(parent) {}
 
@@ -13,6 +20,11 @@ QString SecretToolKeyring::findSecretTool() const {
 
 void SecretToolKeyring::store(const QString &connectionId, const QString &label,
                               const QString &secret, ResultCallback callback) {
+    if (!isValidKeyringId(connectionId)) {
+        if (callback)
+            callback(false, tr("Invalid keyring entry ID."));
+        return;
+    }
     const QString tool = findSecretTool();
     if (tool.isEmpty()) {
         if (callback)
@@ -50,17 +62,35 @@ void SecretToolKeyring::store(const QString &connectionId, const QString &label,
             });
 
     // secret-tool reads the secret from stdin, never from argv.
+    QPointer<QProcess> procGuard(proc);
     proc->start(tool, {QStringLiteral("store"),
                        QStringLiteral("--label=%1").arg(itemLabel),
                        QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
+    // FailedToStart can fire synchronously and destroy the callback owner (and proc).
+    if (!procGuard || *done)
+        return;
     QByteArray payload = secret.toUtf8();
-    proc->write(payload);
+    const qint64 written = procGuard->write(payload);
+    const qint64 expected = payload.size();
     payload.fill('\0');
-    proc->closeWriteChannel();
+    if (written != expected) {
+        *done = true;
+        procGuard->kill();
+        procGuard->deleteLater();
+        if (callback)
+            callback(false, tr("Could not store password in keyring."));
+        return;
+    }
+    procGuard->closeWriteChannel();
 }
 
 void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callback) {
+    if (!isValidKeyringId(connectionId)) {
+        if (callback)
+            callback(false, {}, tr("Invalid keyring entry ID."));
+        return;
+    }
     const QString tool = findSecretTool();
     if (tool.isEmpty()) {
         if (callback)
@@ -76,7 +106,10 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
                     return;
                 *done = true;
                 QByteArray out = proc->readAllStandardOutput();
-                while (out.endsWith('\n') || out.endsWith('\r'))
+                // Strip only the single trailing newline emitted by `secret-tool lookup`.
+                if (out.endsWith('\n'))
+                    out.chop(1);
+                if (out.endsWith('\r'))
                     out.chop(1);
                 const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
                 proc->deleteLater();
@@ -107,6 +140,11 @@ void SecretToolKeyring::lookup(const QString &connectionId, LookupCallback callb
 }
 
 void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callback) {
+    if (!isValidKeyringId(connectionId)) {
+        if (callback)
+            callback(false, tr("Invalid keyring entry ID."));
+        return;
+    }
     const QString tool = findSecretTool();
     if (tool.isEmpty()) {
         if (callback)
@@ -144,4 +182,18 @@ void SecretToolKeyring::remove(const QString &connectionId, ResultCallback callb
     proc->start(tool, {QStringLiteral("clear"),
                        QStringLiteral("app"), QStringLiteral("uplink"),
                        QStringLiteral("id"), connectionId});
+}
+
+void SecretToolKeyring::removeSync(const QString &connectionId) {
+    if (!isValidKeyringId(connectionId))
+        return;
+    const QString tool = findSecretTool();
+    if (tool.isEmpty())
+        return;
+    QProcess proc;
+    proc.start(tool, {QStringLiteral("clear"),
+                      QStringLiteral("app"), QStringLiteral("uplink"),
+                      QStringLiteral("id"), connectionId});
+    if (proc.waitForStarted(1000))
+        proc.waitForFinished(3000);
 }

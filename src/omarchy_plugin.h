@@ -80,6 +80,7 @@ private:
     bool m_enabled = false;
     bool m_busy = false;
     bool m_refreshAfterOp = false;
+    bool m_createdSymlinkForEnable = false;
     QString m_error;
     Op m_currentOp = Op::None;
     QProcess *m_process = nullptr;
