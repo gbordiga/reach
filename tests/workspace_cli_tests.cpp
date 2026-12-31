@@ -2137,7 +2137,7 @@ Host app-internal
             dstCred.id = QStringLiteral("c-dst");
             dstCred.name = QStringLiteral("Dst");
             dst.credentials.append(dstCred);
-            dst.groups.append({QStringLiteral("Lab"), dstCred.id, {}});
+            dst.groups.append(GroupConfig{QStringLiteral("Lab"), dstCred.id, {}});
 
             WorkspaceData imp;
             imp.meta.id = QStringLiteral("ws-imp");
@@ -2145,7 +2145,7 @@ Host app-internal
             impCred.id = QStringLiteral("c-imp");
             impCred.name = QStringLiteral("Imp");
             imp.credentials.append(impCred);
-            imp.groups.append({QStringLiteral("Lab"), impCred.id, {}});
+            imp.groups.append(GroupConfig{QStringLiteral("Lab"), impCred.id, {}});
             Connection ih;
             ih.id = QStringLiteral("h-imp");
             ih.name = QStringLiteral("node");
