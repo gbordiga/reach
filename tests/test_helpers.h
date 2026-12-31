@@ -347,25 +347,23 @@ inline ToolFinder fakeTools(const QStringList &present) {
 
 struct IsolatedConfig {
     QTemporaryDir directory;
-#ifdef Q_OS_WIN
-    const QByteArray previous = qgetenv("LOCALAPPDATA");
-    IsolatedConfig() { qputenv("LOCALAPPDATA", directory.path().toUtf8()); }
-    ~IsolatedConfig() {
-        if (previous.isNull())
-            qunsetenv("LOCALAPPDATA");
-        else
-            qputenv("LOCALAPPDATA", previous);
+    const QByteArray previousOverride = qgetenv("UPLINK_CONFIG_DIR");
+    const QByteArray previousXdg = qgetenv("XDG_CONFIG_HOME");
+
+    IsolatedConfig() {
+        qputenv("UPLINK_CONFIG_DIR", directory.filePath(QStringLiteral("uplink")).toUtf8());
+        qputenv("XDG_CONFIG_HOME", directory.path().toUtf8());
     }
-#else
-    const QByteArray previous = qgetenv("XDG_CONFIG_HOME");
-    IsolatedConfig() { qputenv("XDG_CONFIG_HOME", directory.path().toUtf8()); }
     ~IsolatedConfig() {
-        if (previous.isNull())
+        if (previousOverride.isNull())
+            qunsetenv("UPLINK_CONFIG_DIR");
+        else
+            qputenv("UPLINK_CONFIG_DIR", previousOverride);
+        if (previousXdg.isNull())
             qunsetenv("XDG_CONFIG_HOME");
         else
-            qputenv("XDG_CONFIG_HOME", previous);
+            qputenv("XDG_CONFIG_HOME", previousXdg);
     }
-#endif
 };
 
 struct CliResult {
@@ -374,14 +372,17 @@ struct CliResult {
     QByteArray error;
 };
 
+inline QString uplinkCliBinary() {
+#ifdef Q_OS_WIN
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/uplink-cli.exe");
+#else
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/uplink");
+#endif
+}
+
 inline CliResult runUplink(const QStringList &arguments) {
     QProcess process;
-#ifdef Q_OS_WIN
-    const QString bin = QCoreApplication::applicationDirPath() + QStringLiteral("/uplink-cli.exe");
-#else
-    const QString bin = QCoreApplication::applicationDirPath() + QStringLiteral("/uplink");
-#endif
-    process.start(bin, arguments);
+    process.start(uplinkCliBinary(), arguments);
     if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit)
         return {-1, process.readAllStandardOutput(), process.readAllStandardError()};
     return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};

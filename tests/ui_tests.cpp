@@ -64,6 +64,9 @@ private slots:
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
+#ifdef Q_OS_WIN
+        QSKIP("Hyprland shell script mock is Linux-only.");
+#endif
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
@@ -916,6 +919,9 @@ private slots:
     }
 
     void omarchyPluginManagerLinksEnablesMovesAndDisables() {
+#ifdef Q_OS_WIN
+        QSKIP("Omarchy bar plugin CLI mock is Linux-only.");
+#endif
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString bundleDir = dir.filePath("bundle/io.github.gbordiga.uplink-panel");
@@ -1132,6 +1138,9 @@ private slots:
 
             updater.checkNow();
             QTRY_COMPARE(updater.state(), QString("update_available"));
+#ifdef Q_OS_WIN
+            QVERIFY(!updater.canInstallUpdate());
+#else
             QVERIFY(updater.canInstallUpdate());
             QCOMPARE(updater.packageName(), QString("uplink-0.9.25-1-x86_64.pkg.tar.zst"));
 
@@ -1156,6 +1165,7 @@ private slots:
             const QString tempDirToRemove = launchedArgs.last();
             QVERIFY(QFileInfo::exists(launchedArgs.at(launchedArgs.size() - 2)));
             QDir(tempDirToRemove).removeRecursively();
+#endif
         }
     }
 

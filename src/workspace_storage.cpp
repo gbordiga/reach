@@ -27,6 +27,8 @@ QString trConnArg(const char *text, const QString &arg) {
 } // namespace
 
 QString defaultConfigDir() {
+    if (const QString overrideDir = qEnvironmentVariable("UPLINK_CONFIG_DIR"); !overrideDir.isEmpty())
+        return overrideDir;
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
     return QDir(dir).filePath(QStringLiteral("uplink"));
 }

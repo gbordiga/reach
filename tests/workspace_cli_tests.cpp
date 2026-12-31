@@ -68,9 +68,12 @@ private slots:
         QCOMPARE(sshRes.value("keyFile").toString(), QString("~/.ssh/id_ws"));
 
         // Verify v2 schema and zero secrets written to JSON.
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QByteArray raw = file.readAll();
+        QByteArray raw;
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            raw = file.readAll();
+        }
         QVERIFY(!raw.contains("GroupSecret!"));
         const QJsonObject root = QJsonDocument::fromJson(raw).object();
         QCOMPARE(root.value("schema").toString(), QString("uplink.workspace/v2"));
@@ -320,6 +323,11 @@ Host app-internal
         web.protocol = "web";
         web.host = "10.0.0.201/ui/";
         web.useTls = true;
+#ifdef Q_OS_WIN
+        const LaunchCommand winWeb = buildLaunchCommand(web, {}, false, fakeTools({"rundll32"}));
+        QVERIFY(winWeb.isValid());
+        QCOMPARE(winWeb.args, (QStringList{"url.dll,FileProtocolHandler", "https://10.0.0.201/ui/"}));
+#else
         QCOMPARE(buildLaunchCommand(web, {}, false, fakeTools({"omarchy-launch-webapp"})).args,
                  QStringList{"https://10.0.0.201/ui/"});
 
@@ -329,6 +337,7 @@ Host app-internal
         QVERIFY(insecureWeb.args.contains("--test-type"));
         QVERIFY(std::any_of(insecureWeb.args.cbegin(), insecureWeb.args.cend(),
                             [](const QString &a) { return a.startsWith("--user-data-dir="); }));
+#endif
     }
 
     void tcpProbeDetectsLocalServer() {
@@ -594,7 +603,7 @@ Host app-internal
     void cliWorkflowWorksHeadless() {
         QTemporaryDir dir;
         const QString cfg = dir.filePath("cli.json");
-        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        const QString bin = uplinkCliBinary();
         QVERIFY(QFile::exists(bin));
 
         auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
@@ -672,6 +681,7 @@ Host app-internal
         QProcess favProc;
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("XDG_CONFIG_HOME"), xdgDir.path());
+        env.insert(QStringLiteral("UPLINK_CONFIG_DIR"), xdgDir.filePath("uplink"));
         favProc.setProcessEnvironment(env);
         favProc.start(bin, {"list", "--all-workspaces", "--favorites", "--json"});
         QVERIFY(favProc.waitForFinished(5000));
@@ -712,6 +722,7 @@ Host app-internal
         QProcess chkProc;
         QProcessEnvironment chkEnv = QProcessEnvironment::systemEnvironment();
         chkEnv.insert(QStringLiteral("XDG_CONFIG_HOME"), chkXdg.path());
+        chkEnv.insert(QStringLiteral("UPLINK_CONFIG_DIR"), chkXdg.filePath("uplink"));
         chkProc.setProcessEnvironment(chkEnv);
         chkProc.start(bin, {"check", "--all-workspaces", "--favorites", "--timeout", "1000", "--json"});
         QVERIFY(chkProc.waitForFinished(5000));
@@ -728,12 +739,18 @@ Host app-internal
         QTemporaryDir xdgDir;
         QVERIFY(xdgDir.isValid());
         const QByteArray prevXdg = qgetenv("XDG_CONFIG_HOME");
+        const QByteArray prevOverride = qgetenv("UPLINK_CONFIG_DIR");
         qputenv("XDG_CONFIG_HOME", xdgDir.path().toUtf8());
+        qputenv("UPLINK_CONFIG_DIR", xdgDir.filePath("uplink").toUtf8());
         auto restoreXdg = qScopeGuard([&]() {
             if (prevXdg.isEmpty())
                 qunsetenv("XDG_CONFIG_HOME");
             else
                 qputenv("XDG_CONFIG_HOME", prevXdg);
+            if (prevOverride.isEmpty())
+                qunsetenv("UPLINK_CONFIG_DIR");
+            else
+                qputenv("UPLINK_CONFIG_DIR", prevOverride);
         });
 
         {
@@ -783,13 +800,14 @@ Host app-internal
     void cliFixesAndDataIntegrity() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        const QString bin = uplinkCliBinary();
         QVERIFY(QFile::exists(bin));
 
         auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
             QProcess proc;
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             env.insert(QStringLiteral("XDG_CONFIG_HOME"), dir.path());
+            env.insert(QStringLiteral("UPLINK_CONFIG_DIR"), dir.filePath("uplink"));
             proc.setProcessEnvironment(env);
             proc.start(bin, args);
             proc.waitForFinished(5000);
@@ -921,12 +939,18 @@ Host app-internal
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        const QByteArray oldOverride = qgetenv("UPLINK_CONFIG_DIR");
         qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        qputenv("UPLINK_CONFIG_DIR", dir.filePath("uplink").toUtf8());
         const auto restoreXdg = qScopeGuard([&] {
             if (oldXdg.isEmpty())
                 qunsetenv("XDG_CONFIG_HOME");
             else
                 qputenv("XDG_CONFIG_HOME", oldXdg);
+            if (oldOverride.isEmpty())
+                qunsetenv("UPLINK_CONFIG_DIR");
+            else
+                qputenv("UPLINK_CONFIG_DIR", oldOverride);
         });
 
         FakeKeyring keyring;
@@ -1089,11 +1113,12 @@ Host app-internal
 
         // CLI supports --type on add and list, and rejects invalid values on add.
         QTemporaryDir dir;
-        const QString bin = QCoreApplication::applicationDirPath() + "/uplink";
+        const QString bin = uplinkCliBinary();
         auto run = [&](const QStringList &args) -> QPair<int, QByteArray> {
             QProcess proc;
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             env.insert(QStringLiteral("XDG_CONFIG_HOME"), dir.path());
+            env.insert(QStringLiteral("UPLINK_CONFIG_DIR"), dir.filePath("uplink"));
             proc.setProcessEnvironment(env);
             proc.start(bin, args);
             proc.waitForFinished(5000);
@@ -1116,12 +1141,18 @@ Host app-internal
 
         // Backend deviceTypeFilter combines with protocolFilter, group defaults apply to hosts, and clearFilters() resets.
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        const QByteArray oldOverride = qgetenv("UPLINK_CONFIG_DIR");
         qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        qputenv("UPLINK_CONFIG_DIR", dir.filePath("uplink").toUtf8());
         const auto restoreXdg = qScopeGuard([&] {
             if (oldXdg.isEmpty())
                 qunsetenv("XDG_CONFIG_HOME");
             else
                 qputenv("XDG_CONFIG_HOME", oldXdg);
+            if (oldOverride.isEmpty())
+                qunsetenv("UPLINK_CONFIG_DIR");
+            else
+                qputenv("UPLINK_CONFIG_DIR", oldOverride);
         });
         Backend backend;
         QCOMPARE(backend.totalCount(), 2);

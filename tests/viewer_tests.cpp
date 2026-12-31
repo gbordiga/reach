@@ -298,9 +298,9 @@ private slots:
             std::atomic<int> mouseEvents{0};
             std::atomic<bool> stop{false};
         } srvState;
-        srvState.certPath = certPath.toUtf8();
-        srvState.keyPath = keyPath.toUtf8();
-        srvState.samPath = samPath.toUtf8();
+        srvState.certPath = QDir::toNativeSeparators(certPath).toUtf8();
+        srvState.keyPath = QDir::toNativeSeparators(keyPath).toUtf8();
+        srvState.samPath = QDir::toNativeSeparators(samPath).toUtf8();
 
         QTcpServer probePort;
         QVERIFY(probePort.listen(QHostAddress::LocalHost, 0));
@@ -477,7 +477,11 @@ private slots:
         }
 
         session.retryWithCredentials(QStringLiteral("alice"), QString(), QStringLiteral("secret123"), false);
-        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QStringLiteral("connected"), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(session.state() != QStringLiteral("connecting")
+                                 && session.state() != QStringLiteral("idle"), 20000);
+        QTRY_VERIFY2_WITH_TIMEOUT(session.state() == QStringLiteral("connected"),
+                                  qPrintable(session.state() + " / " + session.errorMessage() + "\n" + session.diagnosticLog()),
+                                  20000);
         QTRY_VERIFY_WITH_TIMEOUT(session.remoteWidth() > 0 && session.remoteHeight() > 0, 5000);
         QVERIFY2(srvState.negotiatedW.load() >= 640 && (srvState.negotiatedW.load() % 2) == 0,
                  qPrintable(QString("Expected settled width >= 640 even, got %1").arg(srvState.negotiatedW.load())));
