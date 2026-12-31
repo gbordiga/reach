@@ -1069,6 +1069,94 @@ private slots:
         checker.checkNow();
         QTRY_COMPARE(checker.state(), QString("error"));
         QVERIFY(!checker.errorMessage().isEmpty());
+
+        // Package asset parsing & in-app one-click download/checksum/launch flow.
+        {
+            const QByteArray pkgBytes("fake-zst-package-bytes");
+            const QString pkgHex = QString::fromLatin1(
+                QCryptographicHash::hash(pkgBytes, QCryptographicHash::Sha256).toHex());
+
+            QTcpServer updateServer;
+            QVERIFY(updateServer.listen(QHostAddress::LocalHost, 0));
+            const QString dlUrl = QStringLiteral("http://127.0.0.1:%1/uplink-0.9.25-1-x86_64.pkg.tar.zst")
+                                      .arg(updateServer.serverPort());
+            QByteArray digestField = QByteArray("sha256:") + pkgHex.toLatin1();
+            connect(&updateServer, &QTcpServer::newConnection, &updateServer, [&]() {
+                while (QTcpSocket *sock = updateServer.nextPendingConnection()) {
+                    connect(sock, &QTcpSocket::readyRead, sock, [sock, &dlUrl, &digestField, &pkgBytes]() {
+                        const QByteArray req = sock->readAll();
+                        const bool isMeta = req.startsWith("GET /releases/latest");
+                        const QByteArray body = isMeta
+                            ? QStringLiteral(
+                                  "{\"tag_name\":\"v0.9.25\",\"html_url\":\"https://github.com/gbordiga/uplink/releases/tag/v0.9.25\","
+                                  "\"assets\":[{\"name\":\"uplink-0.9.25-1-x86_64.pkg.tar.zst\",\"browser_download_url\":\"%1\",\"digest\":\"%2\"}]}")
+                                  .arg(dlUrl, QString::fromLatin1(digestField))
+                                  .toUtf8()
+                            : pkgBytes;
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: "
+                                    + QByteArray::number(body.size())
+                                    + "\r\nConnection: close\r\n\r\n" + body);
+                        sock->flush();
+                        sock->disconnectFromHost();
+                    });
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                }
+            });
+
+            // Reject insecure non-HTTPS asset URLs when requireGitHubHost is true.
+            UpdateChecker::PackageAsset parsedAsset;
+            const QByteArray insecureJson(
+                "{\"tag_name\":\"v0.9.25\",\"assets\":[{\"name\":\"uplink-0.9.25-1-x86_64.pkg.tar.zst\","
+                "\"browser_download_url\":\"http://github.com/gbordiga/uplink/releases/download/v0.9.25/uplink-0.9.25-1-x86_64.pkg.tar.zst\"}]}");
+            QVERIFY(UpdateChecker::parseLatestRelease(
+                insecureJson, &ver, &url, &err, true, &parsedAsset, QStringLiteral("x86_64")));
+            QVERIFY(parsedAsset.downloadUrl.isEmpty());
+
+            // Valid asset + checksum launches terminal installer with positional args and keeps temp dir for cleanup trap.
+            UpdateChecker updater(QStringLiteral("0.9.22"),
+                                  QUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest").arg(updateServer.serverPort())));
+            QString launchedProgram;
+            QStringList launchedArgs;
+            updater.setInstallHooksForTesting(
+                [](const QString &name) {
+                    if (name == QStringLiteral("pacman") || name == QStringLiteral("omarchy-launch-tui"))
+                        return QStringLiteral("/usr/bin/") + name;
+                    return QString();
+                },
+                [&](const QString &program, const QStringList &args, QString *) {
+                    launchedProgram = program;
+                    launchedArgs = args;
+                    return true;
+                },
+                QStringLiteral("x86_64"));
+
+            updater.checkNow();
+            QTRY_COMPARE(updater.state(), QString("update_available"));
+            QVERIFY(updater.canInstallUpdate());
+            QCOMPARE(updater.packageName(), QString("uplink-0.9.25-1-x86_64.pkg.tar.zst"));
+
+            // Bad checksum must fail, keep update_available, never launch installer, and remove temp dir.
+            digestField = QByteArray("sha256:") + QByteArray(64, '0');
+            updater.checkNow();
+            QTRY_COMPARE(updater.state(), QString("update_available"));
+            updater.installUpdate();
+            QTRY_COMPARE(updater.state(), QString("update_available"));
+            QVERIFY(launchedProgram.isEmpty());
+            QVERIFY(!updater.errorMessage().isEmpty());
+
+            // Good checksum downloads and launches updater.
+            digestField = QByteArray("sha256:") + pkgHex.toLatin1();
+            updater.checkNow();
+            QTRY_COMPARE(updater.state(), QString("update_available"));
+            updater.installUpdate();
+            QTRY_COMPARE(updater.state(), QString("installing"));
+            QCOMPARE(launchedProgram, QString("/usr/bin/omarchy-launch-tui"));
+            QVERIFY(launchedArgs.contains(QStringLiteral("pacman") ) || launchedArgs.join(QLatin1Char(' ')).contains(QStringLiteral("pacman -U")));
+            QVERIFY(launchedArgs.size() >= 2);
+            const QString tempDirToRemove = launchedArgs.last();
+            QVERIFY(QFileInfo::exists(launchedArgs.at(launchedArgs.size() - 2)));
+            QDir(tempDirToRemove).removeRecursively();
+        }
     }
 
     void tabCyclesWithinDialogsAndPopups() {

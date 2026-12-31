@@ -531,17 +531,29 @@ ApplicationWindow {
                                 activeFocusOnTab: true
                                 Keys.onReturnPressed: function(ev) {
                                     ev.accepted = true
-                                    if (updateChecker.updateAvailable)
-                                        updateChecker.openReleasePage()
-                                    else
+                                    if (updateChecker.updateAvailable) {
+                                        if (updateChecker.dismissed)
+                                            updateChecker.resetDismissed()
+                                        else if (updateChecker.canInstallUpdate)
+                                            updateChecker.installUpdate()
+                                        else
+                                            updateChecker.openReleasePage()
+                                    } else {
                                         updateChecker.checkNow()
+                                    }
                                 }
                                 Keys.onSpacePressed: function(ev) {
                                     ev.accepted = true
-                                    if (updateChecker.updateAvailable)
-                                        updateChecker.openReleasePage()
-                                    else
+                                    if (updateChecker.updateAvailable) {
+                                        if (updateChecker.dismissed)
+                                            updateChecker.resetDismissed()
+                                        else if (updateChecker.canInstallUpdate)
+                                            updateChecker.installUpdate()
+                                        else
+                                            updateChecker.openReleasePage()
+                                    } else {
                                         updateChecker.checkNow()
+                                    }
                                 }
                                 color: hasUpdate
                                     ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, hovered ? 0.22 : 0.14)
@@ -555,8 +567,22 @@ ApplicationWindow {
                                     const _lang = translator.language
                                     if (updState === "checking")
                                         return qsTr("Checking for updates…")
-                                    if (updState === "update_available")
+                                    if (updState === "downloading") {
+                                        return updateChecker.downloadProgress >= 0
+                                            ? qsTr("Downloading v%1… (%2%)").arg(updateChecker.latestVersion).arg(updateChecker.downloadProgress)
+                                            : qsTr("Downloading v%1…").arg(updateChecker.latestVersion)
+                                    }
+                                    if (updState === "installing")
+                                        return qsTr("Installing v%1 in terminal — restart Uplink when done").arg(updateChecker.latestVersion)
+                                    if (updState === "update_available") {
+                                        if (updateChecker.errorMessage !== "")
+                                            return qsTr("Update failed: %1").arg(updateChecker.errorMessage)
+                                        if (updateChecker.dismissed)
+                                            return qsTr("Update available: v%1 — click to show").arg(updateChecker.latestVersion)
+                                        if (updateChecker.canInstallUpdate)
+                                            return qsTr("Update available: v%1 — click to install").arg(updateChecker.latestVersion)
                                         return qsTr("Update available: v%1 — click to open release").arg(updateChecker.latestVersion)
+                                    }
                                     if (updState === "up_to_date")
                                         return qsTr("Up to date (v%1) — click to recheck").arg(updateChecker.currentVersion)
                                     if (updState === "error")
@@ -593,21 +619,26 @@ ApplicationWindow {
                                         strokeWidth: 2.2
                                         Layout.alignment: Qt.AlignVCenter
                                         name: {
-                                            if (versionBtn.updState === "checking") return "refresh"
-                                            if (versionBtn.updState === "update_available") return "download"
+                                            if (versionBtn.updState === "checking" || versionBtn.updState === "downloading") return "refresh"
+                                            if (versionBtn.updState === "installing") return "check"
+                                            if (versionBtn.updState === "update_available")
+                                                return updateChecker.errorMessage !== "" ? "alert" : "download"
                                             if (versionBtn.updState === "up_to_date") return "check"
                                             if (versionBtn.updState === "error") return "alert"
                                             return ""
                                         }
                                         color: {
-                                            if (versionBtn.updState === "update_available") return theme.accent
+                                            if (versionBtn.updState === "downloading") return theme.accent
+                                            if (versionBtn.updState === "installing") return win.okColor
+                                            if (versionBtn.updState === "update_available")
+                                                return updateChecker.errorMessage !== "" ? win.warnColor : theme.accent
                                             if (versionBtn.updState === "up_to_date") return win.okColor
                                             if (versionBtn.updState === "error") return win.warnColor
                                             return win.mutedColor
                                         }
 
                                         RotationAnimation on rotation {
-                                            running: versionBtn.updState === "checking"
+                                            running: versionBtn.updState === "checking" || versionBtn.updState === "downloading"
                                             from: 0
                                             to: 360
                                             duration: 900
@@ -621,83 +652,333 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (updateChecker.updateAvailable)
-                                            updateChecker.openReleasePage()
-                                        else
+                                        if (updateChecker.updateAvailable) {
+                                            if (updateChecker.dismissed)
+                                                updateChecker.resetDismissed()
+                                            else if (updateChecker.canInstallUpdate)
+                                                updateChecker.installUpdate()
+                                            else
+                                                updateChecker.openReleasePage()
+                                        } else {
                                             updateChecker.checkNow()
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Compact update notice shown only when a newer release exists.
+                        // Compact release notification card shown when a newer version is available.
                         Rectangle {
                             id: updateBanner
                             objectName: "updateBanner"
+                            readonly property bool isDownloading: updateChecker.state === "downloading"
+                            readonly property bool isInstalling: updateChecker.state === "installing"
+                            readonly property bool hasError: updateChecker.errorMessage !== "" && !isDownloading && !isInstalling
+                            readonly property color statusColor: isInstalling
+                                ? win.okColor
+                                : (hasError ? win.warnColor : theme.accent)
+                            readonly property bool canRunPrimary: !isDownloading && !isInstalling
+
                             visible: updateChecker.updateAvailable && !updateChecker.dismissed
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.max(theme.spacePx(28), updateBannerRow.implicitHeight + 8)
-                            radius: Math.min(5, theme.radius)
-                            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, updateBannerHover.hovered ? 0.18 : 0.11)
+                            implicitHeight: updateBannerCol.implicitHeight + 18
+                            radius: Math.min(8, Math.max(4, theme.radius))
+                            clip: true
+                            color: Qt.rgba(statusColor.r, statusColor.g, statusColor.b, theme.light ? 0.08 : 0.11)
                             border.width: 1
-                            border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.45)
+                            border.color: Qt.rgba(statusColor.r, statusColor.g, statusColor.b, theme.light ? 0.32 : 0.38)
 
-                            HoverHandler { id: updateBannerHover }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                anchors.rightMargin: 26
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: updateChecker.openReleasePage()
+                            // Left status accent stripe.
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                width: 3
+                                color: updateBanner.statusColor
                             }
 
-                            RowLayout {
-                                id: updateBannerRow
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 4
-                                spacing: 6
+                            ColumnLayout {
+                                id: updateBannerCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 8
+                                anchors.topMargin: 9
+                                spacing: 8
 
-                                IconGlyph {
-                                    name: "download"
-                                    size: 12
-                                    color: theme.accent
-                                }
-
-                                Label {
+                                // Header: icon badge, title, version pill, close button.
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: qsTr("v%1 available").arg(updateChecker.latestVersion)
-                                    font.family: theme.monoFont
-                                    font.pixelSize: theme.fontPx(10)
-                                    font.bold: true
-                                    color: theme.foreground
-                                    elide: Text.ElideRight
-                                    ToolTip.visible: updateBannerHover.hovered
-                                    ToolTip.delay: 350
-                                    ToolTip.text: qsTr("Open release")
+                                    spacing: 7
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 22
+                                        Layout.preferredHeight: 22
+                                        radius: Math.min(6, Math.max(3, theme.radius))
+                                        color: Qt.rgba(updateBanner.statusColor.r, updateBanner.statusColor.g, updateBanner.statusColor.b, 0.18)
+                                        Layout.alignment: Qt.AlignVCenter
+
+                                        IconGlyph {
+                                            id: updateBannerIcon
+                                            anchors.centerIn: parent
+                                            size: 12
+                                            strokeWidth: 2.1
+                                            color: updateBanner.statusColor
+                                            name: {
+                                                if (updateBanner.isDownloading) return "refresh"
+                                                if (updateBanner.isInstalling) return "check"
+                                                if (updateBanner.hasError) return "alert"
+                                                return "download"
+                                            }
+
+                                            RotationAnimation on rotation {
+                                                running: updateBanner.isDownloading
+                                                from: 0
+                                                to: 360
+                                                duration: 900
+                                                loops: Animation.Infinite
+                                                onRunningChanged: if (!running) updateBannerIcon.rotation = 0
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 5
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: {
+                                                    if (updateBanner.isDownloading)
+                                                        return qsTr("Downloading…")
+                                                    if (updateBanner.isInstalling)
+                                                        return qsTr("Installing update")
+                                                    if (updateBanner.hasError)
+                                                        return qsTr("Update failed")
+                                                    return qsTr("Update available")
+                                                }
+                                                font.pixelSize: theme.fontPx(11)
+                                                font.bold: true
+                                                color: theme.foreground
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Rectangle {
+                                                visible: !updateBanner.isDownloading
+                                                radius: Math.min(4, Math.max(2, theme.radius))
+                                                color: Qt.rgba(updateBanner.statusColor.r, updateBanner.statusColor.g, updateBanner.statusColor.b, 0.16)
+                                                implicitWidth: verPillLbl.implicitWidth + 8
+                                                implicitHeight: verPillLbl.implicitHeight + 3
+
+                                                Label {
+                                                    id: verPillLbl
+                                                    anchors.centerIn: parent
+                                                    text: "v" + updateChecker.latestVersion
+                                                    font.family: theme.monoFont
+                                                    font.pixelSize: theme.fontPx(9)
+                                                    font.bold: true
+                                                    color: updateBanner.statusColor
+                                                }
+                                            }
+
+                                            Label {
+                                                visible: updateBanner.isDownloading && updateChecker.downloadProgress >= 0
+                                                text: updateChecker.downloadProgress + "%"
+                                                font.family: theme.monoFont
+                                                font.pixelSize: theme.fontPx(10)
+                                                font.bold: true
+                                                color: updateBanner.statusColor
+                                            }
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: !updateBanner.hasError && !updateBanner.isDownloading && !updateBanner.isInstalling
+                                            text: "v" + updateChecker.currentVersion + " → v" + updateChecker.latestVersion
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(9.5)
+                                            color: win.mutedColor
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    Button {
+                                        id: dismissUpdateBtn
+                                        objectName: "dismissUpdateButton"
+                                        Layout.alignment: Qt.AlignTop
+                                        flat: true
+                                        implicitWidth: 20
+                                        implicitHeight: 20
+                                        topInset: 0
+                                        bottomInset: 0
+                                        padding: 0
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        Accessible.name: qsTr("Dismiss update notice")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("Dismiss update notice")
+                                        onClicked: updateChecker.dismiss()
+                                        background: Rectangle {
+                                            radius: Math.min(4, theme.radius)
+                                            color: dismissUpdateBtn.hovered ? win.hoverBg : "transparent"
+                                        }
+                                        contentItem: Item {
+                                            IconGlyph {
+                                                anchors.centerIn: parent
+                                                name: "x"
+                                                size: 11
+                                                color: dismissUpdateBtn.hovered ? theme.foreground : win.mutedColor
+                                            }
+                                        }
+                                    }
                                 }
 
-                                Button {
-                                    id: dismissUpdateBtn
-                                    objectName: "dismissUpdateButton"
-                                    flat: true
-                                    implicitWidth: 20
-                                    implicitHeight: 20
-                                    topInset: 0
-                                    bottomInset: 0
-                                    padding: 0
-                                    focusPolicy: Qt.NoFocus
-                                    Material.roundedScale: theme.radius
-                                    Accessible.name: qsTr("Dismiss update notice")
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("Dismiss update notice")
-                                    onClicked: updateChecker.dismiss()
-                                    contentItem: Item {
-                                        IconGlyph {
-                                            anchors.centerIn: parent
-                                            name: "x"
-                                            size: 11
-                                            color: dismissUpdateBtn.hovered ? theme.foreground : win.mutedColor
+                                // Determinate / indeterminate progress bar while downloading.
+                                Rectangle {
+                                    id: updateProgressTrack
+                                    visible: updateBanner.isDownloading
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 4
+                                    radius: 2
+                                    clip: true
+                                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.12 : 0.14)
+
+                                    Rectangle {
+                                        id: updateProgressFill
+                                        height: parent.height
+                                        radius: 2
+                                        color: updateBanner.statusColor
+                                        property real indeterminatePos: -0.35
+                                        width: updateChecker.downloadProgress >= 0
+                                            ? parent.width * Math.max(0.03, Math.min(1, updateChecker.downloadProgress / 100.0))
+                                            : parent.width * 0.35
+                                        x: updateChecker.downloadProgress >= 0
+                                            ? 0
+                                            : parent.width * indeterminatePos
+
+                                        Behavior on width {
+                                            enabled: updateChecker.downloadProgress >= 0
+                                            NumberAnimation { duration: 120 }
+                                        }
+                                        SequentialAnimation on indeterminatePos {
+                                            running: updateBanner.isDownloading && updateChecker.downloadProgress < 0
+                                            loops: Animation.Infinite
+                                            NumberAnimation { from: -0.35; to: 1.0; duration: 1100; easing.type: Easing.InOutQuad }
+                                        }
+                                    }
+                                }
+
+                                // Terminal installation hint.
+                                Label {
+                                    visible: updateBanner.isInstalling
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    font.pixelSize: theme.fontPx(10)
+                                    color: win.mutedColor
+                                    text: qsTr("Installing in terminal — restart Uplink when done.")
+                                }
+
+                                // Error detail line when download/checksum/launcher failed.
+                                Label {
+                                    visible: updateBanner.hasError
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    font.pixelSize: theme.fontPx(10)
+                                    color: win.warnColor
+                                    text: updateChecker.errorMessage
+                                }
+
+                                // Primary + secondary action row.
+                                RowLayout {
+                                    visible: updateBanner.canRunPrimary
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Button {
+                                        id: updatePrimaryBtn
+                                        objectName: "updatePrimaryButton"
+                                        Layout.fillWidth: true
+                                        implicitHeight: 26
+                                        topInset: 0
+                                        bottomInset: 0
+                                        leftPadding: 10
+                                        rightPadding: 10
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        text: updateChecker.canInstallUpdate
+                                            ? (updateBanner.hasError ? qsTr("Retry") : qsTr("Install"))
+                                            : qsTr("Open release")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 350
+                                        ToolTip.text: updateChecker.canInstallUpdate
+                                            ? qsTr("Click to download and install v%1").arg(updateChecker.latestVersion)
+                                            : qsTr("Open release")
+                                        onClicked: {
+                                            if (updateChecker.canInstallUpdate)
+                                                updateChecker.installUpdate()
+                                            else
+                                                updateChecker.openReleasePage()
+                                        }
+                                        background: Rectangle {
+                                            radius: Math.min(5, Math.max(3, theme.radius))
+                                            color: updateBanner.hasError ? win.warnColor : theme.accent
+                                            opacity: updatePrimaryBtn.down ? 0.82 : (updatePrimaryBtn.hovered ? 0.92 : 1.0)
+                                        }
+                                        contentItem: RowLayout {
+                                            spacing: 5
+                                            Item { Layout.fillWidth: true }
+                                            IconGlyph {
+                                                name: updateChecker.canInstallUpdate ? (updateBanner.hasError ? "refresh" : "download") : "link"
+                                                size: 11
+                                                strokeWidth: 2.2
+                                                color: theme.accentForeground
+                                            }
+                                            Label {
+                                                text: updatePrimaryBtn.text
+                                                font.pixelSize: theme.fontPx(10.5)
+                                                font.bold: true
+                                                color: theme.accentForeground
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
+                                    }
+
+                                    Button {
+                                        id: openReleaseBtn
+                                        objectName: "openReleaseButton"
+                                        visible: updateChecker.canInstallUpdate
+                                        implicitHeight: 26
+                                        implicitWidth: 28
+                                        topInset: 0
+                                        bottomInset: 0
+                                        padding: 0
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        Accessible.name: qsTr("Open release")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 250
+                                        ToolTip.text: qsTr("Release notes")
+                                        onClicked: updateChecker.openReleasePage()
+                                        background: Rectangle {
+                                            radius: Math.min(5, Math.max(3, theme.radius))
+                                            color: openReleaseBtn.hovered ? win.hoverBg : "transparent"
+                                            border.width: 1
+                                            border.color: win.borderColor
+                                        }
+                                        contentItem: Item {
+                                            IconGlyph {
+                                                anchors.centerIn: parent
+                                                name: "link"
+                                                size: 11
+                                                color: openReleaseBtn.hovered ? theme.foreground : win.mutedColor
+                                            }
                                         }
                                     }
                                 }
