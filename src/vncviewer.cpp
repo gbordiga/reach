@@ -25,9 +25,15 @@
 #include <cstring>
 #include <mutex>
 
+#ifdef Q_OS_UNIX
+#include <sys/socket.h>
+#endif
+
 namespace {
 
 int kSessionTag = 0;
+int kGenerationTag = 0;
+constexpr size_t kMaxVncOutgoingQueue = 2048;
 
 thread_local QString t_lastVncError;
 thread_local QStringList t_vncLogLines;
@@ -78,8 +84,10 @@ struct VncClientBridge {
         if (!self)
             return FALSE;
         const QString desktop = client->desktopName ? QString::fromUtf8(client->desktopName) : QString();
+        const auto *genPtr = static_cast<const quint64 *>(rfbClientGetClientData(client, &kGenerationTag));
+        const quint64 gen = genPtr ? *genPtr : 0;
         uint8_t *buf = nullptr;
-        if (!self->allocateFrameBuffer(client->width, client->height, desktop, &buf))
+        if (!self->allocateFrameBuffer(client->width, client->height, desktop, &buf, gen))
             return FALSE;
         client->frameBuffer = buf;
         return TRUE;
@@ -149,7 +157,7 @@ VncSession::VncSession(QString hostId, QString title, QString host, int port,
     , m_hostId(std::move(hostId))
     , m_title(std::move(title))
     , m_host(std::move(host))
-    , m_port(port > 0 ? port : 5900)
+    , m_port((port >= 1 && port <= 65535) ? port : 5900)
     , m_username(std::move(username))
     , m_password(std::move(password))
     , m_ignoreCert(ignoreCert)
@@ -276,12 +284,30 @@ void VncSession::enqueueEvent(OutgoingEvent ev) {
         m_outgoing.back() = ev;
         return;
     }
+    while (m_outgoing.size() >= kMaxVncOutgoingQueue) {
+        // Prefer preserving key-release and pointer-release events to avoid stuck inputs.
+        auto it = std::find_if(m_outgoing.begin(), m_outgoing.end(), [](const OutgoingEvent &item) {
+            return !(item.type == OutgoingEvent::Key && !item.down)
+                && !(item.type == OutgoingEvent::Pointer && item.buttonMask == 0);
+        });
+        if (it == m_outgoing.end())
+            m_outgoing.pop_front();
+        else
+            m_outgoing.erase(it);
+    }
     m_outgoing.push_back(std::move(ev));
 }
 
 void VncSession::stopWorker() {
     m_stopRequested.store(true);
     ++m_generation;
+#ifdef Q_OS_UNIX
+    {
+        QMutexLocker locker(&m_clientMutex);
+        if (m_activeClient && m_activeClient->sock >= 0)
+            ::shutdown(m_activeClient->sock, SHUT_RDWR);
+    }
+#endif
     if (m_worker.joinable())
         m_worker.join();
     QMutexLocker locker(&m_queueMutex);
@@ -300,7 +326,7 @@ void VncSession::setSessionState(const QString &state, const QString &error,
     emit stateChanged();
 }
 
-bool VncSession::allocateFrameBuffer(int width, int height, const QString &desktopName, uint8_t **outBuffer) {
+bool VncSession::allocateFrameBuffer(int width, int height, const QString &desktopName, uint8_t **outBuffer, quint64 generation) {
     if (width <= 0 || height <= 0 || !outBuffer)
         return false;
 
@@ -311,7 +337,9 @@ bool VncSession::allocateFrameBuffer(int width, int height, const QString &deskt
     m_backBuffer.fill(Qt::black);
     *outBuffer = m_backBuffer.bits();
 
-    QMetaObject::invokeMethod(this, [this, width, height, desktopName]() {
+    QMetaObject::invokeMethod(this, [this, width, height, desktopName, generation]() {
+        if (generation != 0 && m_generation.load() != generation)
+            return;
         m_remoteWidth = width;
         m_remoteHeight = height;
         if (!desktopName.isEmpty())
@@ -358,8 +386,12 @@ void VncSession::onGotXCutText(rfbClient *client, const char *text, int textlen)
     auto *self = static_cast<VncSession *>(rfbClientGetClientData(client, &kSessionTag));
     if (!self || !text || textlen <= 0)
         return;
+    const auto *genPtr = static_cast<const quint64 *>(rfbClientGetClientData(client, &kGenerationTag));
+    const quint64 gen = genPtr ? *genPtr : 0;
     const QString clip = QString::fromLatin1(text, textlen);
-    QMetaObject::invokeMethod(self, [self, clip]() {
+    QMetaObject::invokeMethod(self, [self, gen, clip]() {
+        if (gen != 0 && self->m_generation.load() != gen)
+            return;
         if (QClipboard *cb = QGuiApplication::clipboard()) {
             if (cb->text() != clip)
                 cb->setText(clip);
@@ -372,8 +404,12 @@ void VncSession::onGotXCutTextUtf8(rfbClient *client, const char *buffer, int bu
     auto *self = static_cast<VncSession *>(rfbClientGetClientData(client, &kSessionTag));
     if (!self || !buffer || bufferLen <= 0)
         return;
+    const auto *genPtr = static_cast<const quint64 *>(rfbClientGetClientData(client, &kGenerationTag));
+    const quint64 gen = genPtr ? *genPtr : 0;
     const QString clip = QString::fromUtf8(buffer, bufferLen);
-    QMetaObject::invokeMethod(self, [self, clip]() {
+    QMetaObject::invokeMethod(self, [self, gen, clip]() {
+        if (gen != 0 && self->m_generation.load() != gen)
+            return;
         if (QClipboard *cb = QGuiApplication::clipboard()) {
             if (cb->text() != clip)
                 cb->setText(clip);
@@ -545,6 +581,16 @@ void VncSession::runWorker(quint64 generation) {
 
     rfbClient *client = nullptr;
     bool connectedOk = false;
+    // Keep CredentialCtx and generation alive past rfbInitClient() through runEventLoop() and cleanup.
+    quint64 workerGen = generation;
+    CredentialCtx credCtx{
+        this,
+        m_username,
+        m_password,
+        m_ignoreCert,
+        &m_authPromptTriggered,
+        &m_authUsernameRequired,
+    };
 
     for (int attempt = 0; attempt < 2 && !m_stopRequested.load(); ++attempt) {
         if (attempt > 0)
@@ -564,15 +610,12 @@ void VncSession::runWorker(quint64 generation) {
             return;
         }
 
-        CredentialCtx credCtx{
-            this,
-            m_username,
-            m_password,
-            m_ignoreCert,
-            &m_authPromptTriggered,
-            &m_authUsernameRequired,
-        };
         configureClient(client, &credCtx);
+        rfbClientSetClientData(client, &kGenerationTag, &workerGen);
+        {
+            QMutexLocker locker(&m_clientMutex);
+            m_activeClient = client;
+        }
 
         char progName[] = "uplink";
         char *argv[] = {progName, nullptr};
@@ -583,6 +626,10 @@ void VncSession::runWorker(quint64 generation) {
         if (rfbInitClient(client, &argc, argv)) {
             connectedOk = true;
             break;
+        }
+        {
+            QMutexLocker locker(&m_clientMutex);
+            m_activeClient = nullptr;
         }
         client = nullptr; // rfbInitClient already freed client on failure.
 
@@ -597,6 +644,10 @@ void VncSession::runWorker(quint64 generation) {
     }
 
     if (!connectedOk || !client) {
+        {
+            QMutexLocker locker(&m_clientMutex);
+            m_activeClient = nullptr;
+        }
         if (!m_stopRequested.load())
             reportConnectFailure();
         return;
@@ -618,6 +669,10 @@ void VncSession::runWorker(quint64 generation) {
     }, Qt::QueuedConnection);
 
     runEventLoop(client);
+    {
+        QMutexLocker locker(&m_clientMutex);
+        m_activeClient = nullptr;
+    }
     rfbClientCleanup(client);
 }
 
@@ -777,6 +832,9 @@ void VncCanvasItem::mousePressEvent(QMouseEvent *ev) {
     }
     int rx = 0, ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtonMask = buttonMaskFromQt(ev->buttons());
         m_session->queuePointerEvent(rx, ry, m_lastButtonMask);
     }
@@ -790,6 +848,9 @@ void VncCanvasItem::mouseMoveEvent(QMouseEvent *ev) {
     }
     int rx = 0, ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtonMask = buttonMaskFromQt(ev->buttons());
         m_session->queuePointerEvent(rx, ry, m_lastButtonMask);
     }
@@ -803,6 +864,9 @@ void VncCanvasItem::mouseReleaseEvent(QMouseEvent *ev) {
     }
     int rx = 0, ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtonMask = buttonMaskFromQt(ev->buttons());
         m_session->queuePointerEvent(rx, ry, m_lastButtonMask);
     }
@@ -813,8 +877,12 @@ void VncCanvasItem::hoverMoveEvent(QHoverEvent *ev) {
     if (!m_session || m_viewOnly)
         return;
     int rx = 0, ry = 0;
-    if (mapToRemote(ev->position(), &rx, &ry))
+    if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_session->queuePointerEvent(rx, ry, m_lastButtonMask);
+    }
 }
 
 void VncCanvasItem::wheelEvent(QWheelEvent *ev) {
@@ -907,6 +975,8 @@ void VncCanvasItem::keyPressEvent(QKeyEvent *ev) {
     }
     const quint32 sym = qtKeyToX11KeySym(ev);
     if (sym != 0) {
+        if (!ev->isAutoRepeat() && ev->key() != Qt::Key_unknown)
+            m_pressedByKey.insert(ev->key(), sym);
         if (!m_pressedSyms.contains(sym))
             m_pressedSyms.append(sym);
         m_session->queueKeyEvent(sym, true);
@@ -919,7 +989,12 @@ void VncCanvasItem::keyReleaseEvent(QKeyEvent *ev) {
         ev->accept();
         return;
     }
-    const quint32 sym = qtKeyToX11KeySym(ev);
+    // Prefer the exact keysym sent on press so mid-keypress modifier changes cannot leave keys stuck.
+    quint32 sym = 0;
+    if (ev->key() != Qt::Key_unknown && m_pressedByKey.contains(ev->key()))
+        sym = m_pressedByKey.take(ev->key());
+    else
+        sym = qtKeyToX11KeySym(ev);
     if (sym != 0) {
         m_pressedSyms.removeAll(sym);
         m_session->queueKeyEvent(sym, false);
@@ -934,14 +1009,19 @@ void VncCanvasItem::focusOutEvent(QFocusEvent *ev) {
 
 void VncCanvasItem::releaseAllHeldKeys() {
     if (!m_session) {
+        m_pressedByKey.clear();
         m_pressedSyms.clear();
+        m_lastButtonMask = 0;
         return;
     }
     for (quint32 sym : std::as_const(m_pressedSyms))
         m_session->queueKeyEvent(sym, false);
+    m_pressedByKey.clear();
     m_pressedSyms.clear();
     if (m_lastButtonMask != 0) {
-        m_session->queuePointerEvent(0, 0, 0);
+        const int rx = m_hasLastRemotePos ? m_lastRemoteX : 0;
+        const int ry = m_hasLastRemotePos ? m_lastRemoteY : 0;
+        m_session->queuePointerEvent(rx, ry, 0);
         m_lastButtonMask = 0;
     }
 }

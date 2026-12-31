@@ -151,7 +151,7 @@ private:
                                const QString &issuer, const QString &fingerprint,
                                const QString &oldFingerprint);
     void copyFrameRegionFromGdi(const void *gdiPtr, int x, int y, int w, int h, bool fullReset);
-    void applyDesktopResize(int width, int height, const QString &desktopName);
+    void applyDesktopResize(int width, int height, const QString &desktopName, quint64 generation = 0);
     void updateCursorBitmap(const QImage &image, const QPoint &hotspot, bool visible);
 
     friend struct RdpCallbacks;
@@ -233,6 +233,7 @@ class RdpCanvasItem : public QQuickPaintedItem {
 
 public:
     explicit RdpCanvasItem(QQuickItem *parent = nullptr);
+    ~RdpCanvasItem() override;
 
     RdpSession *session() const { return m_session; }
     void setSession(RdpSession *session);
@@ -283,5 +284,8 @@ private:
     bool m_viewOnly = false;
     QSize m_contentSize;
     Qt::MouseButtons m_lastButtons = Qt::NoButton;
+    int m_lastRemoteX = 0;
+    int m_lastRemoteY = 0;
+    bool m_hasLastRemotePos = false;
     QVector<quint32> m_pressedScancodes;
 };

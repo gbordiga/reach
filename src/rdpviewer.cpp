@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -104,6 +105,7 @@ struct UplinkRdpPointer {
 struct UplinkRdpContext {
     rdpClientContext client;
     RdpSession *session = nullptr;
+    quint64 generation = 0;
     HANDLE wakeEvent = nullptr;
     DispClientContext *disp = nullptr;
     CliprdrClientContext *cliprdr = nullptr;
@@ -310,7 +312,12 @@ struct RdpCallbacks {
                 return rc;
         }
         ctx->cliprdrReady = true;
-        return sendCliprdrFormatList(cliprdr);
+        bool hasLocalText = false;
+        if (ctx->session) {
+            QMutexLocker locker(&ctx->session->m_clipboardMutex);
+            hasLocalText = !ctx->session->m_localClipboardText.isEmpty();
+        }
+        return hasLocalText ? sendCliprdrFormatList(cliprdr) : CHANNEL_RC_OK;
     }
 
     static UINT onCliprdrServerFormatList(CliprdrClientContext *cliprdr,
@@ -377,8 +384,10 @@ struct RdpCallbacks {
         }
         if (request->requestedFormatId == CF_TEXT) {
             QString normalized = text;
+            normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+            normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
             normalized.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
-            QByteArray payload = normalized.toUtf8();
+            QByteArray payload = normalized.toLatin1();
             payload.append('\0');
             resp.common.msgFlags = CB_RESPONSE_OK;
             resp.common.dataLen = static_cast<UINT32>(payload.size());
@@ -421,7 +430,10 @@ struct RdpCallbacks {
             ctx->session->m_lastRemoteClipboardText = clipText;
         }
         RdpSession *session = ctx->session;
-        QMetaObject::invokeMethod(session, [session, clipText]() {
+        const quint64 gen = ctx->generation;
+        QMetaObject::invokeMethod(session, [session, gen, clipText]() {
+            if (session->m_generation.load() != gen)
+                return;
             if (QClipboard *cb = QGuiApplication::clipboard()) {
                 if (cb->text() != clipText)
                     cb->setText(clipText);
@@ -541,7 +553,7 @@ struct RdpCallbacks {
         if (ctx->session) {
             ctx->session->copyFrameRegionFromGdi(
                 context->gdi, 0, 0, static_cast<int>(newW), static_cast<int>(newH), true);
-            ctx->session->applyDesktopResize(static_cast<int>(newW), static_cast<int>(newH), title);
+            ctx->session->applyDesktopResize(static_cast<int>(newW), static_cast<int>(newH), title, ctx->generation);
         }
         return TRUE;
     }
@@ -601,7 +613,7 @@ struct RdpCallbacks {
                 freerdp_settings_get_string(context->settings, FreeRDP_WindowTitle));
             ctx->session->copyFrameRegionFromGdi(
                 context->gdi, 0, 0, context->gdi->width, context->gdi->height, true);
-            ctx->session->applyDesktopResize(context->gdi->width, context->gdi->height, title);
+            ctx->session->applyDesktopResize(context->gdi->width, context->gdi->height, title, ctx->generation);
         }
         return TRUE;
     }
@@ -636,7 +648,8 @@ struct RdpCallbacks {
 
         // If we haven't already tried preset credentials in this callback pass and we have
         // non-empty credentials ready, fill them once for FreeRDP.
-        if (!s->m_authSuppliedFromPreset.exchange(true) && havePass && (curPassMissing || curUserMissing)) {
+        if (!s->m_authSuppliedFromPreset.exchange(true)
+            && ((havePass && curPassMissing) || (haveUser && curUserMissing))) {
             if (username && haveUser) {
                 std::free(*username);
                 *username = _strdup(s->m_username.toUtf8().constData());
@@ -731,7 +744,7 @@ RdpSession::RdpSession(QString hostId, QString hostName, QString host, int port,
     , m_hostId(std::move(hostId))
     , m_hostName(std::move(hostName))
     , m_host(std::move(host))
-    , m_port(port > 0 ? port : 3389)
+    , m_port((port >= 1 && port <= 65535) ? port : 3389)
     , m_username(std::move(username))
     , m_domain(std::move(domain))
     , m_password(std::move(password))
@@ -866,6 +879,8 @@ void RdpSession::retryWithCredentials(const QString &username, const QString &do
 }
 
 void RdpSession::retryWithCertificateTrust(bool saveNewCert) {
+    // Stop any dying worker first so it cannot consume the new one-shot trust flags.
+    stopWorker();
     if (saveNewCert)
         m_saveChangedCert.store(true);
     else
@@ -1078,7 +1093,12 @@ void RdpSession::copyFrameRegionFromGdi(const void *gdiPtr, int x, int y, int w,
 
     const int srcW = gdi->width;
     const int srcH = gdi->height;
-    const int stride = static_cast<int>(gdi->stride);
+    if (srcW > INT_MAX / 4)
+        return;
+    const size_t minStride = static_cast<size_t>(srcW) * 4u;
+    const size_t stride = static_cast<size_t>(gdi->stride);
+    if (stride < minStride)
+        return;
 
     bool emitFrame = false;
     {
@@ -1090,8 +1110,8 @@ void RdpSession::copyFrameRegionFromGdi(const void *gdiPtr, int x, int y, int w,
                 return;
             for (int row = 0; row < srcH; ++row) {
                 std::memcpy(m_frontBuffer.scanLine(row),
-                            gdi->primary_buffer + static_cast<size_t>(row) * static_cast<size_t>(stride),
-                            static_cast<size_t>(srcW) * 4u);
+                            gdi->primary_buffer + static_cast<size_t>(row) * stride,
+                            minStride);
             }
             emitFrame = true;
         } else {
@@ -1104,7 +1124,7 @@ void RdpSession::copyFrameRegionFromGdi(const void *gdiPtr, int x, int y, int w,
                 const size_t xOffset = static_cast<size_t>(x0) * 4u;
                 for (int row = y0; row < y1; ++row) {
                     std::memcpy(m_frontBuffer.scanLine(row) + xOffset,
-                                gdi->primary_buffer + static_cast<size_t>(row) * static_cast<size_t>(stride) + xOffset,
+                                gdi->primary_buffer + static_cast<size_t>(row) * stride + xOffset,
                                 copyBytes);
                 }
                 emitFrame = true;
@@ -1119,8 +1139,10 @@ void RdpSession::copyFrameRegionFromGdi(const void *gdiPtr, int x, int y, int w,
     }
 }
 
-void RdpSession::applyDesktopResize(int width, int height, const QString &desktopName) {
-    QMetaObject::invokeMethod(this, [this, width, height, desktopName]() {
+void RdpSession::applyDesktopResize(int width, int height, const QString &desktopName, quint64 generation) {
+    QMetaObject::invokeMethod(this, [this, width, height, desktopName, generation]() {
+        if (generation != 0 && m_generation.load() != generation)
+            return;
         m_remoteWidth = width;
         m_remoteHeight = height;
         if (!desktopName.isEmpty())
@@ -1184,6 +1206,7 @@ void RdpSession::runWorker(quint64 generation) {
 
     auto *ctx = asUplinkContext(instance);
     ctx->session = this;
+    ctx->generation = generation;
     ctx->wakeEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
 
     rdpContext *context = instance->context;
@@ -1198,7 +1221,7 @@ void RdpSession::runWorker(quint64 generation) {
         m_wakeEventHandle = ctx->wakeEvent;
     }
 
-    auto configureSettings = [&]() {
+    auto configureSettings = [&]() -> bool {
         const QSize initialSize = clampRemoteDimensions(m_initialWidth, m_initialHeight);
         const QByteArray hostUtf8 = m_host.toUtf8();
         const QByteArray localHostUtf8 = QHostInfo::localHostName().left(15).toUtf8();
@@ -1242,7 +1265,7 @@ void RdpSession::runWorker(quint64 generation) {
         settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE) == TRUE;
         settingsOk &= freerdp_settings_set_uint32(settings, FreeRDP_AutoReconnectMaxRetries, 5) == TRUE;
         settingsOk &= freerdp_settings_set_bool(settings, FreeRDP_GrabKeyboard, FALSE) == TRUE;
-        Q_UNUSED(settingsOk);
+        return settingsOk;
     };
 
     auto dispatchOutgoing = [&]() {
@@ -1393,19 +1416,29 @@ void RdpSession::runWorker(quint64 generation) {
         }, Qt::QueuedConnection);
     };
 
-    configureSettings();
+    bool connected = false;
+    if (!m_stopRequested.load() && m_generation.load() == generation) {
+        if (!configureSettings()) {
+            m_saveChangedCert.store(false);
+            m_acceptChangedCertOnce.store(false);
+            QMetaObject::invokeMethod(this, [this, generation]() {
+                if (m_generation.load() == generation)
+                    setSessionState(QStringLiteral("error"), tr("Could not configure RDP connection settings."));
+            }, Qt::QueuedConnection);
+        } else {
+            connected = freerdp_connect(instance) == TRUE;
+            // Always consume one-time certificate trust flags so they cannot leak into later retries.
+            m_saveChangedCert.store(false);
+            m_acceptChangedCertOnce.store(false);
+            if (connected && !m_stopRequested.load() && m_generation.load() == generation) {
+                QMetaObject::invokeMethod(this, [this, generation]() {
+                    if (m_generation.load() == generation)
+                        setSessionState(QStringLiteral("connected"));
+                }, Qt::QueuedConnection);
 
-    const bool connected = freerdp_connect(instance) == TRUE;
-    // Always consume one-time certificate trust flags so they cannot leak into later retries.
-    m_saveChangedCert.store(false);
-    m_acceptChangedCertOnce.store(false);
-    if (connected && !m_stopRequested.load() && m_generation.load() == generation) {
-        QMetaObject::invokeMethod(this, [this, generation]() {
-            if (m_generation.load() == generation)
-                setSessionState(QStringLiteral("connected"));
-        }, Qt::QueuedConnection);
-
-        runEventLoop();
+                runEventLoop();
+            }
+        }
     }
 
     const UINT32 lastErr = freerdp_get_last_error(context);
@@ -1598,14 +1631,20 @@ RdpCanvasItem::RdpCanvasItem(QQuickItem *parent)
     setOpaquePainting(true);
 }
 
+RdpCanvasItem::~RdpCanvasItem() {
+    releaseAllHeldKeys();
+}
+
 void RdpCanvasItem::setSession(RdpSession *session) {
     if (m_session == session)
         return;
+    releaseAllHeldKeys();
     if (m_session)
         m_session->disconnect(this);
     m_session = session;
     m_pressedScancodes.clear();
     m_lastButtons = Qt::NoButton;
+    m_hasLastRemotePos = false;
     if (m_session) {
         connect(m_session, &QObject::destroyed, this, [this]() {
             m_session.clear();
@@ -1843,6 +1882,9 @@ void RdpCanvasItem::mousePressEvent(QMouseEvent *ev) {
     int rx = 0;
     int ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtons = ev->buttons();
         if (const quint16 ext = extendedMouseButtonFlag(ev->button())) {
             m_session->queueMouseEvent(rx, ry, ext | PTR_XFLAGS_DOWN, true);
@@ -1861,6 +1903,9 @@ void RdpCanvasItem::mouseMoveEvent(QMouseEvent *ev) {
     int rx = 0;
     int ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtons = ev->buttons();
         m_session->queueMouseEvent(rx, ry, PTR_FLAGS_MOVE, false);
     }
@@ -1875,6 +1920,9 @@ void RdpCanvasItem::mouseReleaseEvent(QMouseEvent *ev) {
     int rx = 0;
     int ry = 0;
     if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_lastButtons = ev->buttons();
         if (const quint16 ext = extendedMouseButtonFlag(ev->button())) {
             m_session->queueMouseEvent(rx, ry, ext, true);
@@ -1890,8 +1938,12 @@ void RdpCanvasItem::hoverMoveEvent(QHoverEvent *ev) {
         return;
     int rx = 0;
     int ry = 0;
-    if (mapToRemote(ev->position(), &rx, &ry))
+    if (mapToRemote(ev->position(), &rx, &ry)) {
+        m_lastRemoteX = rx;
+        m_lastRemoteY = ry;
+        m_hasLastRemotePos = true;
         m_session->queueMouseEvent(rx, ry, PTR_FLAGS_MOVE, false);
+    }
 }
 
 void RdpCanvasItem::wheelEvent(QWheelEvent *ev) {
@@ -1960,20 +2012,23 @@ void RdpCanvasItem::focusOutEvent(QFocusEvent *ev) {
 void RdpCanvasItem::releaseAllHeldKeys() {
     if (!m_session) {
         m_pressedScancodes.clear();
+        m_lastButtons = Qt::NoButton;
         return;
     }
     for (quint32 sc : std::as_const(m_pressedScancodes))
         m_session->queueKeyEvent(sc, false);
     m_pressedScancodes.clear();
+    const int rx = m_hasLastRemotePos ? m_lastRemoteX : 0;
+    const int ry = m_hasLastRemotePos ? m_lastRemoteY : 0;
     if (m_lastButtons & Qt::LeftButton)
-        m_session->queueMouseEvent(0, 0, PTR_FLAGS_BUTTON1, false);
+        m_session->queueMouseEvent(rx, ry, PTR_FLAGS_BUTTON1, false);
     if (m_lastButtons & Qt::RightButton)
-        m_session->queueMouseEvent(0, 0, PTR_FLAGS_BUTTON2, false);
+        m_session->queueMouseEvent(rx, ry, PTR_FLAGS_BUTTON2, false);
     if (m_lastButtons & Qt::MiddleButton)
-        m_session->queueMouseEvent(0, 0, PTR_FLAGS_BUTTON3, false);
+        m_session->queueMouseEvent(rx, ry, PTR_FLAGS_BUTTON3, false);
     if (m_lastButtons & Qt::BackButton)
-        m_session->queueMouseEvent(0, 0, PTR_XFLAGS_BUTTON1, true);
+        m_session->queueMouseEvent(rx, ry, PTR_XFLAGS_BUTTON1, true);
     if (m_lastButtons & Qt::ForwardButton)
-        m_session->queueMouseEvent(0, 0, PTR_XFLAGS_BUTTON2, true);
+        m_session->queueMouseEvent(rx, ry, PTR_XFLAGS_BUTTON2, true);
     m_lastButtons = Qt::NoButton;
 }
