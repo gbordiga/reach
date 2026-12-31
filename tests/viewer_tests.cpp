@@ -53,7 +53,11 @@ private slots:
         screen->authPasswdData = nullptr;
 
         rfbInitServer(screen);
+#ifdef Q_OS_WIN
+        QVERIFY(screen->listenSock != RFB_INVALID_SOCKET);
+#else
         QVERIFY(screen->listenSock >= 0);
+#endif
 
         std::atomic<bool> serverStop{false};
         std::thread serverThread([&]() {

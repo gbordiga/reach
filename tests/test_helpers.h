@@ -347,8 +347,17 @@ inline ToolFinder fakeTools(const QStringList &present) {
 
 struct IsolatedConfig {
     QTemporaryDir directory;
+#ifdef Q_OS_WIN
+    const QByteArray previous = qgetenv("LOCALAPPDATA");
+    IsolatedConfig() { qputenv("LOCALAPPDATA", directory.path().toUtf8()); }
+    ~IsolatedConfig() {
+        if (previous.isNull())
+            qunsetenv("LOCALAPPDATA");
+        else
+            qputenv("LOCALAPPDATA", previous);
+    }
+#else
     const QByteArray previous = qgetenv("XDG_CONFIG_HOME");
-
     IsolatedConfig() { qputenv("XDG_CONFIG_HOME", directory.path().toUtf8()); }
     ~IsolatedConfig() {
         if (previous.isNull())
@@ -356,6 +365,7 @@ struct IsolatedConfig {
         else
             qputenv("XDG_CONFIG_HOME", previous);
     }
+#endif
 };
 
 struct CliResult {
@@ -366,7 +376,12 @@ struct CliResult {
 
 inline CliResult runUplink(const QStringList &arguments) {
     QProcess process;
-    process.start(QCoreApplication::applicationDirPath() + "/uplink", arguments);
+#ifdef Q_OS_WIN
+    const QString bin = QCoreApplication::applicationDirPath() + QStringLiteral("/uplink-cli.exe");
+#else
+    const QString bin = QCoreApplication::applicationDirPath() + QStringLiteral("/uplink");
+#endif
+    process.start(bin, arguments);
     if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit)
         return {-1, process.readAllStandardOutput(), process.readAllStandardError()};
     return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};

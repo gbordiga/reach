@@ -97,4 +97,4 @@ jobs:
 
       - name: Check Windows test suite (non-blocking during spike)
         continue-on-error: true
-        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error -V
