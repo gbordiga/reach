@@ -518,5 +518,8 @@
   "The Windows file dialog failed.": "Windows-fildialogen mislykkedes.",
   "All files": "Alle filer",
   "Royal TS XML": "Royal TS XML",
-  "Uplink Workspace JSON": "Uplink-arbejdsområde JSON"
+  "Uplink Workspace JSON": "Uplink-arbejdsområde JSON",
+  "Minimize": "Minimer",
+  "Maximize": "Maksimer",
+  "Restore": "Gendan"
 }

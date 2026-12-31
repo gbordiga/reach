@@ -47,4 +47,8 @@ quint32 nativeVirtualKeyToX11KeySym(const QKeyEvent *ev) {
     return ev ? static_cast<quint32>(ev->nativeVirtualKey()) : 0;
 }
 
+void applyNativeWindowChrome(QWindow *, bool, const QColor &, const QColor &, bool) {}
+
+void installIntegratedTitlebar(QWindow *, int) {}
+
 } // namespace platform

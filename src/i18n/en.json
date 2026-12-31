@@ -518,5 +518,8 @@
   "The Windows file dialog failed.": "The Windows file dialog failed.",
   "All files": "All files",
   "Royal TS XML": "Royal TS XML",
-  "Uplink Workspace JSON": "Uplink Workspace JSON"
+  "Uplink Workspace JSON": "Uplink Workspace JSON",
+  "Minimize": "Minimize",
+  "Maximize": "Maximize",
+  "Restore": "Restore"
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(uplink VERSION 0.9.24 LANGUAGES CXX)
+project(uplink VERSION 0.9.25 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,7 +49,7 @@ elseif(WIN32)
     src/platform/windows/windows_filepicker.h
     src/platform/windows/windows_keyring.cpp
     src/platform/windows/windows_keyring.h)
-  list(APPEND uplink_platform_libs advapi32 ws2_32 ole32 shell32 uuid)
+  list(APPEND uplink_platform_libs advapi32 dwmapi uxtheme ws2_32 ole32 shell32 uuid)
 endif()
 add_library(uplink_core STATIC ${uplink_sources} ${uplink_platform_sources} src/platform/platform.h)
 target_include_directories(uplink_core PUBLIC src)

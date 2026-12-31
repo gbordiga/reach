@@ -62,6 +62,22 @@ if [[ -z "$WINDEPLOYQT" ]]; then
 fi
 "$WINDEPLOYQT" --release --no-translations --qmldir "$ROOT_DIR/src" "$STAGING_DIR/uplink.exe"
 
+# MSYS2 Qt is built with prefix paths such as share/qt6/qml and share/qt6/plugins.
+# windeployqt lays files out as ./qml and ./platforms next to the executable, but
+# developer MSYS2 builds do not ship qt.conf, so the relocated binary still looks
+# under share/qt6 and Main.qml fails with "QtQuick.Controls plugin not found".
+echo "==> Writing qt.conf for the relocated Windows layout"
+cat > "$STAGING_DIR/qt.conf" <<'EOF'
+[Paths]
+Prefix = .
+Plugins = .
+QmlImports = qml
+EOF
+if [[ ! -f "$STAGING_DIR/qml/QtQuick/Controls/qtquickcontrols2plugin.dll" ]]; then
+  echo "windeployqt did not deploy QtQuick.Controls into $STAGING_DIR/qml" >&2
+  exit 1
+fi
+
 echo "==> Collecting non-Qt runtime DLLs from $UCRT_PREFIX/bin"
 copy_dll_closure() {
   local changed=1

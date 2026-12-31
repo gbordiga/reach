@@ -23,16 +23,17 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    readonly property bool isWin: Qt.platform.os === "windows"
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color panelColor: theme.colors.lighter_background || theme.background
     readonly property color sidebarColor: theme.colors.dark_background || theme.background
-    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
-    readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)
+    readonly property color dividerColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, win.isWin ? (theme.light ? 0.07 : 0.08) : 0.12)
+    readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, win.isWin ? 0.10 : (theme.light ? 0.22 : 0.26))
     readonly property color selectionColor: theme.colors.selection || Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.68 : 0.66)
-    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.04 : 0.05)
-    readonly property color hoverBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
-    readonly property color pressedBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.16)
+    readonly property color subtleBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, win.isWin ? (theme.light ? 0.03 : 0.04) : (theme.light ? 0.04 : 0.05))
+    readonly property color hoverBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, win.isWin ? (theme.light ? 0.04 : 0.06) : 0.08)
+    readonly property color pressedBg: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, win.isWin ? (theme.light ? 0.07 : 0.09) : 0.16)
     readonly property color dangerColor: theme.colors.red || "#e0265c"
     readonly property color okColor: theme.colors.green || "#587539"
     readonly property color warnColor: theme.colors.orange || "#b15c00"
@@ -56,12 +57,41 @@ ApplicationWindow {
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || hostsPane.menuOpen || groupContextMenu.opened
         || protoFilterMenu.opened || sortMenu.opened || help.opened
-    readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
+    readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || winTitlebarSearch.activeFocus || modalOpen
     readonly property bool controlFocused: !!win.activeFocusItem
         && win.activeFocusItem !== rootItem
         && win.activeFocusItem !== searchField
         && win.activeFocusItem !== credSearchField
+        && win.activeFocusItem !== winTitlebarSearch
         && win.activeFocusItem.activeFocusOnTab === true
+
+    function isTitlebarDragPoint(x, y) {
+        if (!win.isWin || !winTopBar.visible || y < 0 || y >= winTopBar.height)
+            return false
+        const pt = rootItem.mapFromItem(null, x, y)
+        const sPt = winTitlebarSearchContainer.mapFromItem(rootItem, pt.x, pt.y)
+        if (sPt.x >= 0 && sPt.x <= winTitlebarSearchContainer.width && sPt.y >= 0 && sPt.y <= winTitlebarSearchContainer.height)
+            return false
+        const cPt = winCaptionButtons.mapFromItem(rootItem, pt.x, pt.y)
+        if (cPt.x >= 0 && cPt.x <= winCaptionButtons.width && cPt.y >= 0 && cPt.y <= winCaptionButtons.height)
+            return false
+        return true
+    }
+
+    function syncTopbarSearch() {
+        const target = win.isCredView ? backend.credentialSearchQuery : backend.searchQuery
+        if (winTitlebarSearch.text !== target)
+            winTitlebarSearch.text = target
+    }
+
+    function focusActiveSearch() {
+        if (win.isWin)
+            winTitlebarSearch.forceActiveFocus()
+        else if (win.isCredView)
+            credSearchField.forceActiveFocus()
+        else
+            searchField.forceActiveFocus()
+    }
 
     function topmostModal() {
         if (deleteDialog.opened) return deleteDialog
@@ -252,6 +282,10 @@ ApplicationWindow {
                 searchField.text = backend.searchQuery
             if (credSearchField.text !== backend.credentialSearchQuery)
                 credSearchField.text = backend.credentialSearchQuery
+            win.syncTopbarSearch()
+        }
+        function onViewModeChanged() {
+            win.syncTopbarSearch()
         }
         function onCredentialSelectionChanged() {
             const items = backend.credentials
@@ -365,7 +399,7 @@ ApplicationWindow {
     }
 
     // Shortcuts.
-    Shortcut { sequence: "?"; enabled: !searchField.activeFocus && !credSearchField.activeFocus && (!win.modalOpen || help.opened); onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "?"; enabled: !searchField.activeFocus && !credSearchField.activeFocus && !winTitlebarSearch.activeFocus && (!win.modalOpen || help.opened); onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+?"; enabled: !win.dialogOpen; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+,"; enabled: !win.dialogOpen || settingsDialog.opened; onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings() }
@@ -403,12 +437,12 @@ ApplicationWindow {
     Shortcut {
         sequence: "/"
         enabled: !win.typing
-        onActivated: win.isCredView ? credSearchField.forceActiveFocus() : searchField.forceActiveFocus()
+        onActivated: win.focusActiveSearch()
     }
     Shortcut {
         sequence: "Ctrl+F"
         enabled: !win.modalOpen
-        onActivated: win.isCredView ? credSearchField.forceActiveFocus() : searchField.forceActiveFocus()
+        onActivated: win.focusActiveSearch()
     }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: backend.selectRelative(-1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: backend.selectRelative(1) }
@@ -457,6 +491,9 @@ ApplicationWindow {
                 importExportPopup.close()
             } else if (workspacePopup.opened) {
                 workspacePopup.close()
+            } else if (winTitlebarSearch.activeFocus) {
+                if (winTitlebarSearch.text !== "") winTitlebarSearch.text = ""
+                winTitlebarSearch.focus = false
             } else if (searchField.activeFocus) {
                 if (searchField.text !== "") searchField.text = ""
                 searchField.focus = false
@@ -481,6 +518,316 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
+            // === INTEGRATED WINDOWS 11 TITLEBAR ===
+            Rectangle {
+                id: winTopBar
+                objectName: "winTopBar"
+                visible: win.isWin
+                Layout.fillWidth: true
+                Layout.preferredHeight: 46
+                color: theme.background
+
+                // Subtle bottom rule separating the unified titlebar from content.
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: win.dividerColor
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    // App title aligned over the sidebar column (no redundant icon).
+                    Item {
+                        Layout.preferredWidth: win.ultraCompact ? 84 : win.effectiveSidebarWidth
+                        Layout.fillHeight: true
+
+                        Label {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Uplink"
+                            font.pixelSize: theme.fontPx(12)
+                            font.weight: Font.Medium
+                            color: theme.foreground
+                            opacity: win.active ? 0.92 : 0.55
+                        }
+                    }
+
+                    // Centered Fluent 2 search bar inside the titlebar.
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Rectangle {
+                            id: winTitlebarSearchContainer
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: win.ultraCompact ? 8 : 16
+                            width: Math.max(120, Math.min(460, parent.width - (win.ultraCompact ? 16 : 32)))
+                            height: 32
+                            radius: Math.min(6, theme.radius)
+                            color: winTitlebarSearch.activeFocus
+                                ? win.panelColor
+                                : (winTopSearchHover.containsMouse ? win.panelColor : (theme.light ? Qt.rgba(1, 1, 1, 0.78) : Qt.rgba(1, 1, 1, 0.05)))
+                            border.width: winTitlebarSearch.activeFocus ? 1.5 : 1
+                            border.color: winTitlebarSearch.activeFocus
+                                ? theme.accent
+                                : (winTopSearchHover.containsMouse
+                                    ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14)
+                                    : win.borderColor)
+
+                            MouseArea {
+                                id: winTopSearchHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.NoButton
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 6
+                                spacing: 7
+
+                                IconGlyph {
+                                    name: "search"
+                                    size: 14
+                                    color: winTitlebarSearch.activeFocus ? theme.accent : win.mutedColor
+                                }
+
+                                TextInput {
+                                    id: winTitlebarSearch
+                                    objectName: win.isWin ? "searchField" : ""
+                                    Layout.fillWidth: true
+                                    color: theme.foreground
+                                    selectionColor: win.selectionColor
+                                    selectedTextColor: theme.foreground
+                                    selectByMouse: true
+                                    font.pixelSize: theme.fontPx(12)
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    clip: true
+                                    onTextChanged: {
+                                        if (win.isCredView)
+                                            backend.setCredentialSearchQuery(text)
+                                        else
+                                            backend.setSearchQuery(text)
+                                    }
+                                    onAccepted: {
+                                        winTitlebarSearch.focus = false
+                                        if (!win.isCredView && win.hasSelection)
+                                            backend.connectSelected()
+                                    }
+
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        visible: winTitlebarSearch.text === ""
+                                        text: win.isCredView
+                                            ? qsTr("Search credentials…")
+                                            : qsTr("Search hosts, users, groups, or credentials…")
+                                        font.pixelSize: theme.fontPx(11.5)
+                                        color: win.mutedColor
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: winTitlebarSearch.text === "" && !winTitlebarSearch.activeFocus
+                                    implicitWidth: 20
+                                    implicitHeight: 18
+                                    radius: Math.min(3, theme.radius)
+                                    color: win.subtleBg
+                                    border.width: 1
+                                    border.color: win.borderColor
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: "/"
+                                        font.family: theme.monoFont
+                                        font.pixelSize: theme.fontPx(10.5)
+                                        font.bold: true
+                                        color: win.mutedColor
+                                    }
+                                }
+
+                                Button {
+                                    visible: winTitlebarSearch.text !== ""
+                                    flat: true
+                                    implicitWidth: 22
+                                    implicitHeight: 22
+                                    padding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Clear search")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Clear search")
+                                    onClicked: {
+                                        if (win.isCredView)
+                                            backend.setCredentialSearchQuery("")
+                                        else
+                                            backend.setSearchQuery("")
+                                    }
+                                    contentItem: Item {
+                                        IconGlyph { anchors.centerIn: parent; name: "x"; size: 12; color: win.mutedColor }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Native-style Windows 11 caption buttons (Minimize / Maximize / Close).
+                    Row {
+                        id: winCaptionButtons
+                        Layout.fillHeight: true
+                        Layout.leftMargin: 12
+                        spacing: 0
+
+                        // Minimize
+                        Rectangle {
+                            width: 46
+                            height: winTopBar.height
+                            color: minMouse.pressed
+                                ? (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10))
+                                : (minMouse.containsMouse
+                                    ? (theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.07))
+                                    : "transparent")
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Minimize")
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 10
+                                height: 1
+                                color: theme.foreground
+                                opacity: win.active || minMouse.containsMouse ? 0.9 : 0.5
+                            }
+
+                            MouseArea {
+                                id: minMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: win.showMinimized()
+                            }
+                        }
+
+                        // Maximize / Restore
+                        Rectangle {
+                            width: 46
+                            height: winTopBar.height
+                            color: maxMouse.pressed
+                                ? (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10))
+                                : (maxMouse.containsMouse
+                                    ? (theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.07))
+                                    : "transparent")
+                            Accessible.role: Accessible.Button
+                            Accessible.name: win.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
+
+                            Item {
+                                anchors.centerIn: parent
+                                width: 10
+                                height: 10
+                                opacity: win.active || maxMouse.containsMouse ? 0.9 : 0.5
+
+                                // Single square when normal.
+                                Rectangle {
+                                    visible: win.visibility !== Window.Maximized
+                                    anchors.fill: parent
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: theme.foreground
+                                }
+
+                                // Overlapping squares when maximized.
+                                Item {
+                                    visible: win.visibility === Window.Maximized
+                                    anchors.fill: parent
+
+                                    Rectangle {
+                                        x: 2
+                                        y: 0
+                                        width: 8
+                                        height: 8
+                                        color: "transparent"
+                                        border.width: 1
+                                        border.color: theme.foreground
+                                    }
+                                    Rectangle {
+                                        x: 0
+                                        y: 2
+                                        width: 8
+                                        height: 8
+                                        color: maxMouse.pressed
+                                            ? (theme.light ? "#DFDFDF" : "#373737")
+                                            : (maxMouse.containsMouse
+                                                ? (theme.light ? "#E6E6E6" : "#2F2F2F")
+                                                : theme.background)
+                                        border.width: 1
+                                        border.color: theme.foreground
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: maxMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    if (win.visibility === Window.Maximized)
+                                        win.showNormal()
+                                    else
+                                        win.showMaximized()
+                                }
+                            }
+                        }
+
+                        // Close
+                        Rectangle {
+                            width: 46
+                            height: winTopBar.height
+                            color: closeMouse.pressed
+                                ? "#B2281B"
+                                : (closeMouse.containsMouse ? "#C42B1C" : "transparent")
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Close")
+
+                            Item {
+                                anchors.centerIn: parent
+                                width: 10
+                                height: 10
+                                opacity: (win.active || closeMouse.containsMouse) ? 0.95 : 0.5
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 12.5
+                                    height: 1
+                                    rotation: 45
+                                    antialiasing: true
+                                    color: (closeMouse.containsMouse || closeMouse.pressed) ? "#FFFFFF" : theme.foreground
+                                }
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 12.5
+                                    height: 1
+                                    rotation: -45
+                                    antialiasing: true
+                                    color: (closeMouse.containsMouse || closeMouse.pressed) ? "#FFFFFF" : theme.foreground
+                                }
+                            }
+
+                            MouseArea {
+                                id: closeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: win.close()
+                            }
+                        }
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -499,8 +846,9 @@ ApplicationWindow {
                         anchors.margins: 12
                         spacing: 10
 
-                        // Minimal typographic brand bar above workspace switcher.
+                        // Minimal typographic brand bar above workspace switcher (hidden on Windows where the native titlebar shows Uplink).
                         RowLayout {
+                            visible: Qt.platform.os !== "windows"
                             Layout.fillWidth: true
                             Layout.leftMargin: 2
                             Layout.rightMargin: 2
@@ -517,154 +865,6 @@ ApplicationWindow {
                             }
 
                             Item { Layout.fillWidth: true }
-
-                            Rectangle {
-                                id: versionBtn
-                                objectName: "versionCheckButton"
-                                readonly property string updState: updateChecker.state
-                                readonly property bool hovered: versionHover.hovered
-                                readonly property bool hasUpdate: updateChecker.updateAvailable
-                                Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: versionBtnRow.implicitWidth + 10
-                                implicitHeight: Math.max(theme.spacePx(20), versionBtnRow.implicitHeight + 4)
-                                radius: Math.min(4, theme.radius)
-                                activeFocusOnTab: true
-                                Keys.onReturnPressed: function(ev) {
-                                    ev.accepted = true
-                                    if (updateChecker.updateAvailable) {
-                                        if (updateChecker.dismissed)
-                                            updateChecker.resetDismissed()
-                                        else if (updateChecker.canInstallUpdate)
-                                            updateChecker.installUpdate()
-                                        else
-                                            updateChecker.openReleasePage()
-                                    } else {
-                                        updateChecker.checkNow()
-                                    }
-                                }
-                                Keys.onSpacePressed: function(ev) {
-                                    ev.accepted = true
-                                    if (updateChecker.updateAvailable) {
-                                        if (updateChecker.dismissed)
-                                            updateChecker.resetDismissed()
-                                        else if (updateChecker.canInstallUpdate)
-                                            updateChecker.installUpdate()
-                                        else
-                                            updateChecker.openReleasePage()
-                                    } else {
-                                        updateChecker.checkNow()
-                                    }
-                                }
-                                color: hasUpdate
-                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, hovered ? 0.22 : 0.14)
-                                    : (hovered ? win.hoverBg : "transparent")
-                                border.width: versionBtn.activeFocus ? 1.5 : (hasUpdate ? 1 : 0)
-                                border.color: versionBtn.activeFocus ? theme.accent : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.55)
-                                Accessible.role: Accessible.Button
-                                Accessible.name: versionBtn.tooltipText
-
-                                readonly property string tooltipText: {
-                                    const _lang = translator.language
-                                    if (updState === "checking")
-                                        return qsTr("Checking for updates…")
-                                    if (updState === "downloading") {
-                                        return updateChecker.downloadProgress >= 0
-                                            ? qsTr("Downloading v%1… (%2%)").arg(updateChecker.latestVersion).arg(updateChecker.downloadProgress)
-                                            : qsTr("Downloading v%1…").arg(updateChecker.latestVersion)
-                                    }
-                                    if (updState === "installing")
-                                        return qsTr("Installing v%1 in terminal — restart Uplink when done").arg(updateChecker.latestVersion)
-                                    if (updState === "update_available") {
-                                        if (updateChecker.errorMessage !== "")
-                                            return qsTr("Update failed: %1").arg(updateChecker.errorMessage)
-                                        if (updateChecker.dismissed)
-                                            return qsTr("Update available: v%1 — click to show").arg(updateChecker.latestVersion)
-                                        if (updateChecker.canInstallUpdate)
-                                            return qsTr("Update available: v%1 — click to install").arg(updateChecker.latestVersion)
-                                        return qsTr("Update available: v%1 — click to open release").arg(updateChecker.latestVersion)
-                                    }
-                                    if (updState === "up_to_date")
-                                        return qsTr("Up to date (v%1) — click to recheck").arg(updateChecker.currentVersion)
-                                    if (updState === "error")
-                                        return qsTr("Update check failed — click to retry")
-                                    return qsTr("Check for updates")
-                                }
-
-                                HoverHandler { id: versionHover }
-
-                                ToolTip.visible: versionHover.hovered
-                                ToolTip.delay: 350
-                                ToolTip.text: versionBtn.tooltipText
-
-                                RowLayout {
-                                    id: versionBtnRow
-                                    anchors.centerIn: parent
-                                    spacing: 4
-
-                                    Label {
-                                        objectName: "versionLabel"
-                                        text: "v" + Qt.application.version
-                                        font.family: theme.monoFont
-                                        font.pixelSize: theme.fontPx(10)
-                                        color: versionBtn.hasUpdate
-                                            ? theme.accent
-                                            : (versionBtn.hovered ? theme.foreground : theme.textFaint)
-                                        Layout.alignment: Qt.AlignVCenter
-                                    }
-
-                                    IconGlyph {
-                                        id: versionStatusIcon
-                                        visible: versionBtn.updState !== "idle"
-                                        size: 10
-                                        strokeWidth: 2.2
-                                        Layout.alignment: Qt.AlignVCenter
-                                        name: {
-                                            if (versionBtn.updState === "checking" || versionBtn.updState === "downloading") return "refresh"
-                                            if (versionBtn.updState === "installing") return "check"
-                                            if (versionBtn.updState === "update_available")
-                                                return updateChecker.errorMessage !== "" ? "alert" : "download"
-                                            if (versionBtn.updState === "up_to_date") return "check"
-                                            if (versionBtn.updState === "error") return "alert"
-                                            return ""
-                                        }
-                                        color: {
-                                            if (versionBtn.updState === "downloading") return theme.accent
-                                            if (versionBtn.updState === "installing") return win.okColor
-                                            if (versionBtn.updState === "update_available")
-                                                return updateChecker.errorMessage !== "" ? win.warnColor : theme.accent
-                                            if (versionBtn.updState === "up_to_date") return win.okColor
-                                            if (versionBtn.updState === "error") return win.warnColor
-                                            return win.mutedColor
-                                        }
-
-                                        RotationAnimation on rotation {
-                                            running: versionBtn.updState === "checking" || versionBtn.updState === "downloading"
-                                            from: 0
-                                            to: 360
-                                            duration: 900
-                                            loops: Animation.Infinite
-                                            onRunningChanged: if (!running) versionStatusIcon.rotation = 0
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (updateChecker.updateAvailable) {
-                                            if (updateChecker.dismissed)
-                                                updateChecker.resetDismissed()
-                                            else if (updateChecker.canInstallUpdate)
-                                                updateChecker.installUpdate()
-                                            else
-                                                updateChecker.openReleasePage()
-                                        } else {
-                                            updateChecker.checkNow()
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         // Compact release notification card shown when a newer version is available.
@@ -1071,7 +1271,7 @@ ApplicationWindow {
                                     radius: Math.min(4, theme.radius)
                                     color: !win.isCredView ? theme.background : (hostsTabHover.hovered ? win.hoverBg : "transparent")
                                     border.width: !win.isCredView ? 1 : 0
-                                    border.color: win.dividerColor
+                                    border.color: win.isWin ? win.borderColor : win.dividerColor
 
                                     HoverHandler { id: hostsTabHover }
 
@@ -1109,7 +1309,7 @@ ApplicationWindow {
                                     radius: Math.min(4, theme.radius)
                                     color: win.isCredView ? theme.background : (credsTabHover.hovered ? win.hoverBg : "transparent")
                                     border.width: win.isCredView ? 1 : 0
-                                    border.color: win.dividerColor
+                                    border.color: win.isWin ? win.borderColor : win.dividerColor
 
                                     HoverHandler { id: credsTabHover }
 
@@ -1435,7 +1635,7 @@ ApplicationWindow {
                             color: win.dividerColor
                         }
 
-                        // Bottom utility actions (Settings, Shortcuts).
+                        // Bottom utility actions (Version / update check, Settings, Shortcuts).
                         RowLayout {
                             id: sidebarUtilityRow
                             objectName: "sidebarUtilityRow"
@@ -1443,13 +1643,162 @@ ApplicationWindow {
                             Layout.preferredHeight: theme.spacePx(30)
                             spacing: 4
 
+                            Rectangle {
+                                id: versionBtn
+                                objectName: "versionCheckButton"
+                                readonly property string updState: updateChecker.state
+                                readonly property bool hovered: versionHover.hovered
+                                readonly property bool hasUpdate: updateChecker.updateAvailable
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: versionBtnRow.implicitWidth + 10
+                                implicitHeight: Math.max(theme.spacePx(22), versionBtnRow.implicitHeight + 6)
+                                radius: Math.min(4, theme.radius)
+                                activeFocusOnTab: true
+                                Keys.onReturnPressed: function(ev) {
+                                    ev.accepted = true
+                                    if (updateChecker.updateAvailable) {
+                                        if (updateChecker.dismissed)
+                                            updateChecker.resetDismissed()
+                                        else if (updateChecker.canInstallUpdate)
+                                            updateChecker.installUpdate()
+                                        else
+                                            updateChecker.openReleasePage()
+                                    } else {
+                                        updateChecker.checkNow()
+                                    }
+                                }
+                                Keys.onSpacePressed: function(ev) {
+                                    ev.accepted = true
+                                    if (updateChecker.updateAvailable) {
+                                        if (updateChecker.dismissed)
+                                            updateChecker.resetDismissed()
+                                        else if (updateChecker.canInstallUpdate)
+                                            updateChecker.installUpdate()
+                                        else
+                                            updateChecker.openReleasePage()
+                                    } else {
+                                        updateChecker.checkNow()
+                                    }
+                                }
+                                color: hasUpdate
+                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, hovered ? 0.22 : 0.14)
+                                    : (hovered ? win.hoverBg : "transparent")
+                                border.width: versionBtn.activeFocus ? 1.5 : (hasUpdate ? 1 : 0)
+                                border.color: versionBtn.activeFocus ? theme.accent : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.55)
+                                Accessible.role: Accessible.Button
+                                Accessible.name: versionBtn.tooltipText
+
+                                readonly property string tooltipText: {
+                                    const _lang = translator.language
+                                    if (updState === "checking")
+                                        return qsTr("Checking for updates…")
+                                    if (updState === "downloading") {
+                                        return updateChecker.downloadProgress >= 0
+                                            ? qsTr("Downloading v%1… (%2%)").arg(updateChecker.latestVersion).arg(updateChecker.downloadProgress)
+                                            : qsTr("Downloading v%1…").arg(updateChecker.latestVersion)
+                                    }
+                                    if (updState === "installing")
+                                        return qsTr("Installing v%1 in terminal — restart Uplink when done").arg(updateChecker.latestVersion)
+                                    if (updState === "update_available") {
+                                        if (updateChecker.errorMessage !== "")
+                                            return qsTr("Update failed: %1").arg(updateChecker.errorMessage)
+                                        if (updateChecker.dismissed)
+                                            return qsTr("Update available: v%1 — click to show").arg(updateChecker.latestVersion)
+                                        if (updateChecker.canInstallUpdate)
+                                            return qsTr("Update available: v%1 — click to install").arg(updateChecker.latestVersion)
+                                        return qsTr("Update available: v%1 — click to open release").arg(updateChecker.latestVersion)
+                                    }
+                                    if (updState === "up_to_date")
+                                        return qsTr("Up to date (v%1) — click to recheck").arg(updateChecker.currentVersion)
+                                    if (updState === "error")
+                                        return qsTr("Update check failed — click to retry")
+                                    return qsTr("Check for updates")
+                                }
+
+                                HoverHandler { id: versionHover }
+
+                                ToolTip.visible: versionHover.hovered
+                                ToolTip.delay: 350
+                                ToolTip.text: versionBtn.tooltipText
+
+                                RowLayout {
+                                    id: versionBtnRow
+                                    anchors.centerIn: parent
+                                    spacing: 4
+
+                                    Label {
+                                        objectName: "versionLabel"
+                                        text: "v" + Qt.application.version
+                                        font.family: theme.monoFont
+                                        font.pixelSize: theme.fontPx(10)
+                                        color: versionBtn.hasUpdate
+                                            ? theme.accent
+                                            : (versionBtn.hovered ? theme.foreground : theme.textFaint)
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    IconGlyph {
+                                        id: versionStatusIcon
+                                        visible: versionBtn.updState !== "idle" && versionBtn.updState !== "up_to_date"
+                                        size: 10
+                                        strokeWidth: 2.2
+                                        Layout.alignment: Qt.AlignVCenter
+                                        name: {
+                                            if (versionBtn.updState === "checking" || versionBtn.updState === "downloading") return "refresh"
+                                            if (versionBtn.updState === "installing") return "check"
+                                            if (versionBtn.updState === "update_available")
+                                                return updateChecker.errorMessage !== "" ? "alert" : "download"
+                                            if (versionBtn.updState === "error") return "alert"
+                                            return ""
+                                        }
+                                        color: {
+                                            if (versionBtn.updState === "downloading") return theme.accent
+                                            if (versionBtn.updState === "installing") return win.okColor
+                                            if (versionBtn.updState === "update_available")
+                                                return updateChecker.errorMessage !== "" ? win.warnColor : theme.accent
+                                            if (versionBtn.updState === "error") return win.warnColor
+                                            return win.mutedColor
+                                        }
+
+                                        RotationAnimation on rotation {
+                                            running: versionBtn.updState === "checking" || versionBtn.updState === "downloading"
+                                            from: 0
+                                            to: 360
+                                            duration: 900
+                                            loops: Animation.Infinite
+                                            onRunningChanged: if (!running) versionStatusIcon.rotation = 0
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (updateChecker.updateAvailable) {
+                                            if (updateChecker.dismissed)
+                                                updateChecker.resetDismissed()
+                                            else if (updateChecker.canInstallUpdate)
+                                                updateChecker.installUpdate()
+                                            else
+                                                updateChecker.openReleasePage()
+                                        } else {
+                                            updateChecker.checkNow()
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
                                 Button {
                                     id: settingsBtn
                                     objectName: "settingsButton"
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
+                                    Layout.preferredWidth: theme.spacePx(30)
+                                    Layout.minimumWidth: theme.spacePx(30)
                                     Layout.preferredHeight: theme.spacePx(30)
                                     Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: theme.spacePx(30)
                                     implicitHeight: theme.spacePx(30)
                                     topInset: 0
                                     bottomInset: 0
@@ -1480,10 +1829,11 @@ ApplicationWindow {
                                 Button {
                                     id: shortcutsBtn
                                     objectName: "shortcutsButton"
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
+                                    Layout.preferredWidth: theme.spacePx(30)
+                                    Layout.minimumWidth: theme.spacePx(30)
                                     Layout.preferredHeight: theme.spacePx(30)
                                     Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: theme.spacePx(30)
                                     implicitHeight: theme.spacePx(30)
                                     topInset: 0
                                     bottomInset: 0
@@ -1591,8 +1941,9 @@ ApplicationWindow {
                             anchors.margins: win.ultraCompactCenter ? 10 : 16
                             spacing: 12
 
-                            // Search bar + primary New host CTA.
+                            // Search bar + primary New host CTA (moved into unified titlebar on Windows).
                             RowLayout {
+                                visible: !win.isWin
                                 Layout.fillWidth: true
                                 spacing: 8
 
@@ -1618,7 +1969,7 @@ ApplicationWindow {
 
                                         TextInput {
                                             id: searchField
-                                            objectName: "searchField"
+                                            objectName: win.isWin ? "" : "searchField"
                                             Layout.fillWidth: true
                                             color: theme.foreground
                                             selectionColor: win.selectionColor
@@ -1699,9 +2050,14 @@ ApplicationWindow {
                                     ToolTip.text: qsTr("New host")
                                     onClicked: connectionDialog.openNew(backend.groupFilter)
                                     background: Rectangle {
-                                        color: theme.accent
-                                        radius: Math.min(6, theme.radius)
-                                        opacity: newBtn.down ? 0.84 : (newBtn.hovered ? 0.92 : 1.0)
+                                        color: newBtn.down
+                                            ? (theme.light ? Qt.darker(theme.accent, 1.16) : Qt.darker(theme.accent, 1.12))
+                                            : (newBtn.hovered
+                                                ? (theme.light ? Qt.darker(theme.accent, 1.08) : Qt.lighter(theme.accent, 1.08))
+                                                : theme.accent)
+                                        radius: Math.min(win.isWin ? 4 : 6, theme.radius)
+                                        border.width: win.isWin ? 1 : 0
+                                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(255, 255, 255, 0.10)
                                     }
                                     contentItem: RowLayout {
                                         id: newBtnRow
@@ -2139,6 +2495,57 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+
+                                Button {
+                                    id: winNewHostBtn
+                                    objectName: win.isWin ? "newButton" : ""
+                                    visible: win.isWin
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.leftMargin: 2
+                                    implicitHeight: theme.spacePx(32)
+                                    implicitWidth: win.ultraCompactCenter ? theme.spacePx(32) : (winNewHostRow.implicitWidth + 20)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    verticalPadding: 0
+                                    leftPadding: win.ultraCompactCenter ? 0 : 10
+                                    rightPadding: win.ultraCompactCenter ? 0 : 10
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("New host")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("New host")
+                                    onClicked: connectionDialog.openNew(backend.groupFilter)
+                                    background: Rectangle {
+                                        color: winNewHostBtn.down
+                                            ? (theme.light ? Qt.darker(theme.accent, 1.16) : Qt.darker(theme.accent, 1.12))
+                                            : (winNewHostBtn.hovered
+                                                ? (theme.light ? Qt.darker(theme.accent, 1.08) : Qt.lighter(theme.accent, 1.08))
+                                                : theme.accent)
+                                        radius: Math.min(4, theme.radius)
+                                        border.width: 1
+                                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(255, 255, 255, 0.10)
+                                    }
+                                    contentItem: RowLayout {
+                                        id: winNewHostRow
+                                        spacing: 5
+                                        Item { Layout.fillWidth: true }
+                                        IconGlyph {
+                                            name: "plus"
+                                            size: 13
+                                            color: theme.accentForeground
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Label {
+                                            visible: !win.ultraCompactCenter
+                                            text: qsTr("New host")
+                                            font.pixelSize: theme.fontPx(11.5)
+                                            font.bold: true
+                                            color: theme.accentForeground
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
                             }
 
                             // Conflict / read-only / missing banner for shared or protected workspaces.
@@ -2296,6 +2703,7 @@ ApplicationWindow {
                             spacing: 12
 
                             RowLayout {
+                                visible: !win.isWin
                                 Layout.fillWidth: true
                                 spacing: 8
 
@@ -2395,9 +2803,14 @@ ApplicationWindow {
                                     ToolTip.text: qsTr("New credential")
                                     onClicked: credentialDialog.openNew()
                                     background: Rectangle {
-                                        color: theme.accent
-                                        radius: Math.min(6, theme.radius)
-                                        opacity: newCredBtn.down ? 0.84 : (newCredBtn.hovered ? 0.92 : 1.0)
+                                        color: newCredBtn.down
+                                            ? (theme.light ? Qt.darker(theme.accent, 1.16) : Qt.darker(theme.accent, 1.12))
+                                            : (newCredBtn.hovered
+                                                ? (theme.light ? Qt.darker(theme.accent, 1.08) : Qt.lighter(theme.accent, 1.08))
+                                                : theme.accent)
+                                        radius: Math.min(win.isWin ? 4 : 6, theme.radius)
+                                        border.width: win.isWin ? 1 : 0
+                                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(255, 255, 255, 0.10)
                                     }
                                     contentItem: RowLayout {
                                         id: newCredBtnRow
@@ -2424,6 +2837,7 @@ ApplicationWindow {
 
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: win.ultraCompactCenter ? 6 : 8
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Credentials")
@@ -2435,6 +2849,55 @@ ApplicationWindow {
                                     font.family: theme.monoFont
                                     font.pixelSize: theme.fontPx(11)
                                     color: win.mutedColor
+                                }
+                                Button {
+                                    id: winNewCredBtn
+                                    visible: win.isWin
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.leftMargin: 2
+                                    implicitHeight: theme.spacePx(32)
+                                    implicitWidth: win.ultraCompactCenter ? theme.spacePx(32) : (winNewCredRow.implicitWidth + 20)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    verticalPadding: 0
+                                    leftPadding: win.ultraCompactCenter ? 0 : 10
+                                    rightPadding: win.ultraCompactCenter ? 0 : 10
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("New credential")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("New credential")
+                                    onClicked: credentialDialog.openNew()
+                                    background: Rectangle {
+                                        color: winNewCredBtn.down
+                                            ? (theme.light ? Qt.darker(theme.accent, 1.16) : Qt.darker(theme.accent, 1.12))
+                                            : (winNewCredBtn.hovered
+                                                ? (theme.light ? Qt.darker(theme.accent, 1.08) : Qt.lighter(theme.accent, 1.08))
+                                                : theme.accent)
+                                        radius: Math.min(4, theme.radius)
+                                        border.width: 1
+                                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(255, 255, 255, 0.10)
+                                    }
+                                    contentItem: RowLayout {
+                                        id: winNewCredRow
+                                        spacing: 5
+                                        Item { Layout.fillWidth: true }
+                                        IconGlyph {
+                                            name: "plus"
+                                            size: 13
+                                            color: theme.accentForeground
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Label {
+                                            visible: !win.ultraCompactCenter
+                                            text: qsTr("New credential")
+                                            font.pixelSize: theme.fontPx(11.5)
+                                            font.bold: true
+                                            color: theme.accentForeground
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
                                 }
                             }
 

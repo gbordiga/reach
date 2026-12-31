@@ -523,5 +523,8 @@
   "The Windows file dialog failed.": "Errore della finestra di dialogo file di Windows.",
   "All files": "Tutti i file",
   "Royal TS XML": "Royal TS XML",
-  "Uplink Workspace JSON": "JSON workspace Uplink"
+  "Uplink Workspace JSON": "JSON workspace Uplink",
+  "Minimize": "Riduci a icona",
+  "Maximize": "Ingrandisci",
+  "Restore": "Ripristina"
 }

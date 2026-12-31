@@ -35,9 +35,9 @@ Rectangle {
     implicitWidth: Math.max(theme.spacePx(compact ? 44 : 52), lbl.implicitWidth + theme.spacePx(compact ? 12 : 16))
     implicitHeight: Math.max(theme.spacePx(compact ? 20 : 22), lbl.implicitHeight + 6)
     radius: Math.min(4, theme.radius)
-    color: Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.14 : 0.22)
+    color: Qt.rgba(tint.r, tint.g, tint.b, Qt.platform.os === "windows" ? (theme.light ? 0.10 : 0.16) : (theme.light ? 0.14 : 0.22))
     border.width: 1
-    border.color: Qt.rgba(tint.r, tint.g, tint.b, theme.light ? 0.35 : 0.45)
+    border.color: Qt.rgba(tint.r, tint.g, tint.b, Qt.platform.os === "windows" ? (theme.light ? 0.22 : 0.30) : (theme.light ? 0.35 : 0.45))
 
     Label {
         id: lbl

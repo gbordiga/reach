@@ -80,6 +80,10 @@ private:
     QString m_monoFont;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
+#ifdef Q_OS_WIN
+    class NativeFilter;
+    NativeFilter *m_windowsFilter = nullptr;
+#endif
     QString m_hyprctl;
     int m_radius = 0;
     bool m_roundingAgain = false;

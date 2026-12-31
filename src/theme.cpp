@@ -2,6 +2,8 @@
 #include "theme.h"
 #include "fs_helpers.h"
 
+#include <QAbstractNativeEventFilter>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -10,10 +12,18 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <algorithm>
 #include <cmath>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -112,7 +122,126 @@ QString preferredMonoFont() {
     return fixedFamily.isEmpty() ? QStringLiteral("monospace") : fixedFamily;
 }
 
+#ifdef Q_OS_WIN
+QColor colorFromAccentPalette(const QByteArray &palette, int index) {
+    const int offset = index * 4;
+    if (palette.size() < offset + 3)
+        return {};
+    return QColor(quint8(palette.at(offset)), quint8(palette.at(offset + 1)), quint8(palette.at(offset + 2)));
+}
+
+QByteArray windowsRegistryBinary(const wchar_t *subKey, const wchar_t *valueName) {
+    DWORD type = 0;
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, subKey, valueName, RRF_RT_REG_BINARY, &type, nullptr, &size) != ERROR_SUCCESS
+        || size == 0) {
+        return {};
+    }
+    QByteArray bytes(int(size), Qt::Uninitialized);
+    if (RegGetValueW(HKEY_CURRENT_USER, subKey, valueName, RRF_RT_REG_BINARY, &type, bytes.data(), &size) != ERROR_SUCCESS)
+        return {};
+    bytes.resize(int(size));
+    return bytes;
+}
+
+bool windowsAppsUseLightTheme() {
+    const QSettings personalize(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                                QSettings::NativeFormat);
+    if (personalize.contains(QStringLiteral("AppsUseLightTheme")))
+        return personalize.value(QStringLiteral("AppsUseLightTheme")).toInt() != 0;
+    if (QGuiApplication::styleHints())
+        return QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Dark;
+    return true;
+}
+
+QColor windowsAccentColor(bool light) {
+    // QSettings turns REG_BINARY into a QString on this platform, so read the
+    // palette with the Win32 API to keep the original RGBA bytes.
+    const QByteArray palette = windowsRegistryBinary(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                                                     L"AccentPalette");
+    // AccentPalette stores light3, light2, light1, accent, dark1, dark2, dark3.
+    // Match WinUI 3 / Fluent 2 button accent tokens: Dark1 in light mode (white label)
+    // and Light2 in dark mode (dark label).
+    QColor accent = light ? colorFromAccentPalette(palette, 4) : colorFromAccentPalette(palette, 1);
+    if (!accent.isValid())
+        accent = colorFromAccentPalette(palette, 3);
+    if (!accent.isValid()) {
+        const QSettings dwm(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\DWM"), QSettings::NativeFormat);
+        bool ok = false;
+        const quint32 raw = dwm.value(QStringLiteral("AccentColor")).toUInt(&ok);
+        if (ok)
+            accent = QColor(int(raw & 0xFFu), int((raw >> 8) & 0xFFu), int((raw >> 16) & 0xFFu));
+    }
+    return accent.isValid() ? accent : QColor(light ? QStringLiteral("#0067C0") : QStringLiteral("#4CC2FF"));
+}
+
+Theme::Palette windowsSystemPalette() {
+    Theme::Palette palette;
+    palette.light = windowsAppsUseLightTheme();
+    const QColor accent = windowsAccentColor(palette.light);
+    auto put = [&](const char *key, const QColor &color) { palette.colors.insert(QLatin1String(key), color); };
+
+    put("accent", accent);
+    put("blue", accent);
+    if (palette.light) {
+        const QColor background(QStringLiteral("#F3F3F3"));
+        put("background", background);
+        put("foreground", QColor(QStringLiteral("#1A1A1A")));
+        put("lighter_background", QColor(QStringLiteral("#FFFFFF")));
+        put("dark_background", QColor(QStringLiteral("#F9F9F9")));
+        put("muted", QColor(QStringLiteral("#5D5D5D")));
+        put("dark_foreground", QColor(QStringLiteral("#5D5D5D")));
+        put("bright_foreground", QColor(QStringLiteral("#000000")));
+        put("selection", mixColors(background, accent, 0.12));
+        put("red", QColor(QStringLiteral("#C42B1C")));
+        put("green", QColor(QStringLiteral("#0F7B0F")));
+        put("yellow", QColor(QStringLiteral("#9D5D00")));
+        put("orange", QColor(QStringLiteral("#CA5010")));
+        put("magenta", QColor(QStringLiteral("#881798")));
+        put("cyan", QColor(QStringLiteral("#038387")));
+    } else {
+        const QColor background(QStringLiteral("#202020"));
+        put("background", background);
+        put("foreground", QColor(QStringLiteral("#FFFFFF")));
+        put("lighter_background", QColor(QStringLiteral("#2C2C2C")));
+        put("dark_background", QColor(QStringLiteral("#1C1C1C")));
+        put("muted", QColor(QStringLiteral("#A0A0A0")));
+        put("dark_foreground", QColor(QStringLiteral("#C5C5C5")));
+        put("bright_foreground", QColor(QStringLiteral("#FFFFFF")));
+        put("selection", mixColors(background, accent, 0.22));
+        put("red", QColor(QStringLiteral("#FF99A4")));
+        put("green", QColor(QStringLiteral("#6CCB5F")));
+        put("yellow", QColor(QStringLiteral("#FCE100")));
+        put("orange", QColor(QStringLiteral("#F7630C")));
+        put("magenta", QColor(QStringLiteral("#D4A1E0")));
+        put("cyan", QColor(QStringLiteral("#61D6D6")));
+    }
+    return palette;
+}
+#endif
+
 } // namespace
+
+#ifdef Q_OS_WIN
+class Theme::NativeFilter : public QAbstractNativeEventFilter {
+public:
+    explicit NativeFilter(Theme *theme) : m_theme(theme) {}
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *) override {
+        if (eventType != "windows_generic_MSG" && eventType != "windows_dispatcher_MSG")
+            return false;
+        const auto *msg = static_cast<MSG *>(message);
+        if (msg->message == WM_SETTINGCHANGE || msg->message == WM_THEMECHANGED
+            || msg->message == WM_DWMCOLORIZATIONCOLORCHANGED || msg->message == WM_SYSCOLORCHANGE) {
+            m_theme->m_debounce.start();
+        }
+        return false;
+    }
+
+private:
+    Theme *m_theme = nullptr;
+};
+#endif
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
@@ -129,9 +258,14 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
-    // Without Hyprland the corners stay sharp, like Omarchy's default.
+    // Without Hyprland the corners stay sharp on Linux (Omarchy default),
+    // and match Windows 11 Fluent rounding (4px controls, 8px overlays) on Windows.
     const bool hyprland = directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl : hyprland ? QStandardPaths::findExecutable("hyprctl") : QString();
+#ifdef Q_OS_WIN
+    if (m_hyprctl.isEmpty())
+        m_radius = 8;
+#endif
     m_roundingTimeout.setSingleShot(true);
     m_roundingTimeout.setInterval(500);
     connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
@@ -180,12 +314,29 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
+#ifdef Q_OS_WIN
+    if (QGuiApplication::styleHints()) {
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { m_debounce.start(); });
+    }
+    if (QCoreApplication::instance()) {
+        m_windowsFilter = new NativeFilter(this);
+        QCoreApplication::instance()->installNativeEventFilter(m_windowsFilter);
+    }
+#endif
     refreshRounding();
     reload();
 }
 
 Theme::~Theme() {
     // Nothing reconnects or asks again while the members go.
+#ifdef Q_OS_WIN
+    if (m_windowsFilter) {
+        if (QCoreApplication::instance())
+            QCoreApplication::instance()->removeNativeEventFilter(m_windowsFilter);
+        delete m_windowsFilter;
+        m_windowsFilter = nullptr;
+    }
+#endif
     m_events.disconnect();
     m_roundingProcess.disconnect();
     if (m_roundingProcess.state() != QProcess::NotRunning) {
@@ -281,23 +432,6 @@ int Theme::spacePx(int baseline) const {
 QColor Theme::color(const QString &key) const {
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
-#ifdef Q_OS_WIN
-    if (m_light) {
-        static const QHash<QString, QColor> lightFallback{
-            {"accent", QColor("#0067c0")},     {"background", QColor("#f5f5f7")},
-            {"foreground", QColor("#1b1b1f")}, {"selection", QColor("#dde6f2")},
-            {"muted", QColor("#6e6e78")},      {"red", QColor("#c42b1c")},
-            {"green", QColor("#0f7b0f")},      {"yellow", QColor("#9d5d00")},
-            {"orange", QColor("#ca5010")},     {"blue", QColor("#0067c0")},
-            {"magenta", QColor("#881798")},    {"cyan", QColor("#0078a0")},
-            {"lighter_background", QColor("#ffffff")},
-            {"dark_background", QColor("#e9e9ee")},
-            {"bright_foreground", QColor("#000000")},
-        };
-        if (const auto lit = lightFallback.constFind(key); lit != lightFallback.constEnd())
-            return *lit;
-    }
-#endif
     return fallbackColors().value(key, fallbackColors().value("foreground"));
 }
 
@@ -355,12 +489,13 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    bool light = palette.colors.isEmpty() ? false : palette.light;
+    Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
 #ifdef Q_OS_WIN
-    if (palette.colors.isEmpty() && QGuiApplication::styleHints())
-        light = (QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
+    // Without an Omarchy theme, follow the current Windows app mode and accent.
+    if (palette.colors.isEmpty())
+        palette = windowsSystemPalette();
 #endif
+    const bool light = palette.colors.isEmpty() ? false : palette.light;
     const ShellMetrics shell = readShellMetrics(m_directory + "/theme/shell.toml", m_userShellPath);
     const QString nextMono = preferredMonoFont();
     if (palette.colors != m_colors || light != m_light || shell.baseSize != m_textSize

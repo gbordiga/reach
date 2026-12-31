@@ -8,8 +8,10 @@
 
 class FilePicker;
 class Keyring;
+class QColor;
 class QKeyEvent;
 class QObject;
+class QWindow;
 struct Connection;
 struct LaunchCommand;
 
@@ -54,5 +56,13 @@ bool launchPackageInstaller(const QString &pkgPath,
                             const ToolFinder &findTool,
                             const CommandLauncher &launcher,
                             QString *errorOut);
+
+// Platform-specific native window chrome styling (e.g. Windows DWM caption colors & icon).
+void applyNativeWindowChrome(QWindow *window, bool light, const QColor &captionColor, const QColor &textColor,
+                             bool hideTitlebarIcon = false);
+
+// Extends client content into the native titlebar area while preserving native resize,
+// shadow, rounded corners, and snap behavior (no-op on platforms that do not support it).
+void installIntegratedTitlebar(QWindow *window, int titlebarHeightPx);
 
 } // namespace platform

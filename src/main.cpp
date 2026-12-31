@@ -1,6 +1,8 @@
 // uplink — minimal remote access launcher for Omarchy.
 
 #include <QCoreApplication>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -48,6 +50,18 @@ int main(int argc, char *argv[]) {
     if (appIcon.isNull() || appIcon.pixmap(QSize(64, 64)).isNull())
         appIcon = QIcon(QStringLiteral(":/uplink.svg"));
     app.setWindowIcon(appIcon);
+
+#ifdef Q_OS_WIN
+    {
+        const QStringList families = QFontDatabase::families();
+        QFont uiFont = app.font();
+        if (families.contains(QStringLiteral("Segoe UI Variable Text"), Qt::CaseInsensitive))
+            uiFont.setFamily(QStringLiteral("Segoe UI Variable Text"));
+        else if (families.contains(QStringLiteral("Segoe UI"), Qt::CaseInsensitive))
+            uiFont.setFamily(QStringLiteral("Segoe UI"));
+        app.setFont(uiFont);
+    }
+#endif
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
@@ -116,6 +130,13 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("omarchyPlugin"), &omarchyPlugin);
     engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);
 
+    auto syncWindowChrome = [&theme]() {
+        for (QWindow *window : QGuiApplication::topLevelWindows()) {
+            platform::applyNativeWindowChrome(window, theme.light(), theme.background(), theme.foreground(), true);
+        }
+    };
+    QObject::connect(&theme, &Theme::changed, &app, syncWindowChrome);
+
     // When invoked with `--connect <id>` (e.g., from the Omarchy bar plugin), open only
     // the connection viewer window (or launch SSH/Web and exit) without showing Main.qml.
     if (!openConnectId.isEmpty()) {
@@ -123,6 +144,7 @@ int main(int argc, char *argv[]) {
         engine.load(QUrl(QStringLiteral("qrc:/SessionHost.qml")));
         if (engine.rootObjects().isEmpty())
             return 1;
+        QTimer::singleShot(0, &app, syncWindowChrome);
         QTimer::singleShot(0, &backend, [&backend, openWorkspaceArg, openConnectId]() {
             if (!backend.openConnectionTarget(openWorkspaceArg, openConnectId)) {
                 fprintf(stderr, "Connection not found: %s\n", openConnectId.toUtf8().constData());
@@ -135,6 +157,10 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+    if (auto *mainWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+        platform::installIntegratedTitlebar(mainWindow, 46);
+    syncWindowChrome();
+    QTimer::singleShot(0, &app, syncWindowChrome);
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

@@ -12,12 +12,30 @@ private slots:
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
+#ifdef Q_OS_WIN
+        QVERIFY(theme.accent().isValid());
+        QVERIFY(theme.background().isValid());
+        QVERIFY(theme.foreground().isValid());
+        QCOMPARE(theme.colors().value("accent").value<QColor>(), theme.accent());
+        QCOMPARE(theme.colors().value("selection").value<QColor>().isValid(), true);
+        QVERIFY(theme.colors().value("selection").value<QColor>() != QColor("#3a3a40") || !theme.light());
+        QVERIFY(theme.colors().value("lighter_background").value<QColor>().isValid());
+        QVERIFY(theme.colors().value("dark_background").value<QColor>().isValid());
+        QCOMPARE(theme.radius(), 8);
+        if (theme.light()) {
+            QVERIFY(theme.background().red() + theme.background().green() + theme.background().blue() > 382);
+            QVERIFY(theme.accent() != QColor("#FFD60A"));
+        } else {
+            QVERIFY(theme.background().red() + theme.background().green() + theme.background().blue() <= 382);
+        }
+#else
         QCOMPARE(theme.accent(), QColor("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QColor("black"));
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
         QCOMPARE(theme.textDim(), theme.foreground().darker(150));
         QCOMPARE(theme.textFaint(), theme.foreground().darker(200));
+#endif
     }
 
     void themeReadsThePalette() {
