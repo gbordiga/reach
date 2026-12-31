@@ -1002,6 +1002,8 @@ private slots:
         QVERIFY(!UpdateChecker::isNewerVersion("v0.9.19", "0.9.19"));
         QVERIFY(!UpdateChecker::isNewerVersion("v0.9.18", "0.9.19"));
         QVERIFY(!UpdateChecker::isNewerVersion("invalid", "0.9.19"));
+        QVERIFY(UpdateChecker::isNewerVersion("0.9.22", "0.9.22-rc1"));
+        QVERIFY(!UpdateChecker::isNewerVersion("0.9.22-rc1", "0.9.22"));
 
         QString ver, url, err;
         QVERIFY(UpdateChecker::parseLatestRelease(
