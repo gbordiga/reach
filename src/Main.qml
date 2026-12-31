@@ -55,7 +55,7 @@ ApplicationWindow {
         || groupDialog.opened || folderPickerDialog.opened || settingsDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || hostsPane.menuOpen || groupContextMenu.opened
-        || help.opened
+        || protoFilterMenu.opened || sortMenu.opened || help.opened
     readonly property bool typing: searchField.activeFocus || credSearchField.activeFocus || modalOpen
     readonly property bool controlFocused: !!win.activeFocusItem
         && win.activeFocusItem !== rootItem
@@ -278,11 +278,15 @@ ApplicationWindow {
             const comp = Qt.createComponent("qrc:/RdpViewerWindow.qml")
             if (comp.status !== Component.Ready) {
                 console.warn("RdpViewerWindow load error:", comp.errorString())
+                if (session)
+                    session.notifyWindowClosed()
                 return
             }
             const viewer = comp.createObject(null, { session: session }) as Window
             if (!viewer) {
                 console.warn("RdpViewerWindow createObject returned null")
+                if (session)
+                    session.notifyWindowClosed()
                 return
             }
             win.openRdpWindows = win.openRdpWindows.concat([viewer])
@@ -300,11 +304,15 @@ ApplicationWindow {
             const comp = Qt.createComponent("qrc:/VncViewerWindow.qml")
             if (comp.status !== Component.Ready) {
                 console.warn("VncViewerWindow load error:", comp.errorString())
+                if (session)
+                    session.notifyWindowClosed()
                 return
             }
             const viewer = comp.createObject(null, { session: session }) as Window
             if (!viewer) {
                 console.warn("VncViewerWindow createObject returned null")
+                if (session)
+                    session.notifyWindowClosed()
                 return
             }
             win.openVncWindows = win.openVncWindows.concat([viewer])
@@ -439,6 +447,10 @@ ApplicationWindow {
                 help.close()
             } else if (groupContextMenu.opened) {
                 groupContextMenu.close()
+            } else if (protoFilterMenu.opened) {
+                protoFilterMenu.close()
+            } else if (sortMenu.opened) {
+                sortMenu.close()
             } else if (hostsPane.menuOpen) {
                 hostsPane.closeMenu()
             } else if (importExportPopup.opened) {
@@ -2349,7 +2361,9 @@ size: 28
                                     Label {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
-                                        text: qsTr("No credentials yet")
+                                        text: backend.credentialSearchQuery !== ""
+                                            ? qsTr("No matching credentials")
+                                            : qsTr("No credentials yet")
                                         font.pixelSize: theme.fontPx(15)
                                         font.bold: true
                                     }
@@ -2359,7 +2373,9 @@ size: 28
                                         wrapMode: Text.Wrap
                                         color: win.mutedColor
                                         font.pixelSize: theme.fontPx(12)
-                                        text: qsTr("Create reusable SSH keys or keyring-backed accounts and share them across hosts and groups.")
+                                        text: backend.credentialSearchQuery !== ""
+                                            ? qsTr("Try clearing or adjusting the search filter.")
+                                            : qsTr("Create reusable SSH keys or keyring-backed accounts and share them across hosts and groups.")
                                     }
                                     Button {
                                         id: emptyCredBtn
@@ -3014,11 +3030,13 @@ size: 28
             border.width: 1
             radius: theme.radius
         }
-        title: deleteKind === "workspace"
-            ? qsTr("Delete workspace")
-            : (deleteKind === "credential"
-               ? qsTr("Delete credential")
-               : (deleteKind === "group" ? qsTr("Delete folder") : qsTr("Delete host")))
+        title: deleteKind === "unlink"
+            ? qsTr("Unlink workspace")
+            : (deleteKind === "workspace"
+               ? qsTr("Delete workspace")
+               : (deleteKind === "credential"
+                  ? qsTr("Delete credential")
+                  : (deleteKind === "group" ? qsTr("Delete folder") : qsTr("Delete host"))))
 
         property string deleteKind: "host"
         property string targetId: ""

@@ -230,6 +230,7 @@ int runAdd(const Arguments &args, const Context &context) {
     c.keyFile = args.value(QStringLiteral("--key")).trimmed();
     c.extraArgs = args.value(QStringLiteral("--extra-args")).trimmed();
     c.notes = args.value(QStringLiteral("--notes"));
+    const bool hasRequestedCred = args.has(QStringLiteral("--credential"));
     const QString requestedCred = args.value(QStringLiteral("--credential")).trimmed();
     const QString portStr = args.value(QStringLiteral("--port"));
     if (!Connection::isValidProtocol(c.protocol)) {
@@ -240,7 +241,11 @@ int runAdd(const Arguments &args, const Context &context) {
         writeErr(QStringLiteral("Host is required (--host)."));
         return 1;
     }
-    if (!requestedCred.isEmpty()) {
+    if (hasRequestedCred) {
+        if (requestedCred.isEmpty()) {
+            writeErr(QStringLiteral("Credential ID cannot be empty (--credential)."));
+            return 1;
+        }
         bool ambiguous;
         const qsizetype match = findId(ws.credentials, requestedCred, &ambiguous);
         if (match < 0) {

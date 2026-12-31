@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QImage>
 #include <QMutex>
 #include <QObject>
@@ -104,7 +105,7 @@ private:
 
     // LibVNCClient static trampolines.
     friend struct VncClientBridge;
-    bool allocateFrameBuffer(int width, int height, const QString &desktopName, uint8_t **outBuffer);
+    bool allocateFrameBuffer(int width, int height, const QString &desktopName, uint8_t **outBuffer, quint64 generation = 0);
     static void onGotFrameBufferUpdate(_rfbClient *client, int x, int y, int w, int h);
     static void onFinishedFrameBufferUpdate(_rfbClient *client);
     static char *onGetPassword(_rfbClient *client);
@@ -137,6 +138,9 @@ private:
 
     QMutex m_queueMutex;
     std::deque<OutgoingEvent> m_outgoing;
+
+    QMutex m_clientMutex;
+    _rfbClient *m_activeClient = nullptr;
 
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_authPromptTriggered{false};
@@ -200,5 +204,9 @@ private:
     bool m_viewOnly = false;
     QSize m_contentSize;
     int m_lastButtonMask = 0;
+    int m_lastRemoteX = 0;
+    int m_lastRemoteY = 0;
+    bool m_hasLastRemotePos = false;
+    QHash<int, quint32> m_pressedByKey;
     QList<quint32> m_pressedSyms;
 };

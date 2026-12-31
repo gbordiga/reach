@@ -149,9 +149,17 @@ int runCli(const QStringList &rawArgs) {
     const QString name = rawArgs.value(1);
     if (name.isEmpty())
         return 0;
-    if (isHelp(name) || isHelp(rawArgs.value(2))) {
+    if (isHelp(name)) {
         cli::writeOut(helpText().trimmed());
         return 0;
+    }
+    for (qsizetype i = 2; i < rawArgs.size(); ++i) {
+        if (rawArgs[i] == QStringLiteral("--"))
+            break;
+        if (isHelp(rawArgs[i])) {
+            cli::writeOut(helpText().trimmed());
+            return 0;
+        }
     }
     if (isVersion(name)) {
         cli::writeOut(QStringLiteral("uplink %1").arg(QStringLiteral(UPLINK_VERSION)));

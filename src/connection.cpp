@@ -7,6 +7,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -21,6 +25,8 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -62,6 +68,40 @@ QString parentGroupPath(const QString &groupPath) {
     return idx < 0 ? QString() : norm.left(idx);
 }
 
+QString formatHostPort(const QString &host, int port) {
+    if (host.contains(QLatin1Char(':')) && !host.startsWith(QLatin1Char('[')))
+        return QStringLiteral("[%1]:%2").arg(host).arg(port);
+    return QStringLiteral("%1:%2").arg(host).arg(port);
+}
+
+QString shellQuoteArg(const QString &arg) {
+    if (arg.isEmpty())
+        return QStringLiteral("''");
+    bool needsQuote = false;
+    for (const QChar ch : arg) {
+        if (ch.isSpace() || ch == QLatin1Char('\'') || ch == QLatin1Char('"')
+            || ch == QLatin1Char('\\') || ch == QLatin1Char('$') || ch == QLatin1Char('`')
+            || ch == QLatin1Char(';') || ch == QLatin1Char('&') || ch == QLatin1Char('|')
+            || ch == QLatin1Char('<') || ch == QLatin1Char('>') || ch == QLatin1Char('(')
+            || ch == QLatin1Char(')') || ch == QLatin1Char('*') || ch == QLatin1Char('?')
+            || ch == QLatin1Char('[') || ch == QLatin1Char(']') || ch == QLatin1Char('!')
+            || ch == QLatin1Char('#')) {
+            needsQuote = true;
+            break;
+        }
+    }
+    if (!needsQuote)
+        return arg;
+    QString quoted = arg;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + quoted + QLatin1Char('\'');
+}
+
+const QString &sshArgFlags() {
+    static const QString kArgFlags = QStringLiteral("BbcDEeFIiJLlmOopQRSWw");
+    return kArgFlags;
+}
+
 QString extractHostFromUri(const QString &uri, int *parsedPort, bool *hasHttps, bool *hasHttp) {
     const QString trimmed = uri.trimmed();
     if (trimmed.isEmpty())
@@ -70,7 +110,7 @@ QString extractHostFromUri(const QString &uri, int *parsedPort, bool *hasHttps, 
     if (trimmed.contains(QStringLiteral("://"))) {
         const QUrl url(trimmed);
         if (url.isValid() && !url.host().isEmpty()) {
-            if (parsedPort && url.port() > 0)
+            if (parsedPort && url.port() > 0 && url.port() <= 65535)
                 *parsedPort = url.port();
             if (hasHttps)
                 *hasHttps = url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0;
@@ -80,17 +120,57 @@ QString extractHostFromUri(const QString &uri, int *parsedPort, bool *hasHttps, 
         }
     }
 
-    const qsizetype colon = trimmed.lastIndexOf(QLatin1Char(':'));
-    if (colon > 0 && trimmed.indexOf(QLatin1Char(':')) == colon) {
+    QString authority = trimmed;
+    const qsizetype slash = authority.indexOf(QLatin1Char('/'));
+    if (slash >= 0)
+        authority = authority.left(slash);
+
+    if (authority.startsWith(QLatin1Char('['))) {
+        const qsizetype close = authority.indexOf(QLatin1Char(']'));
+        if (close > 1) {
+            const QString host = authority.mid(1, close - 1);
+            if (close + 1 < authority.size() && authority.at(close + 1) == QLatin1Char(':')) {
+                bool ok = false;
+                const int p = authority.mid(close + 2).toInt(&ok);
+                if (ok && p > 0 && p <= 65535 && parsedPort)
+                    *parsedPort = p;
+            }
+            return host;
+        }
+    }
+
+    const qsizetype colon = authority.lastIndexOf(QLatin1Char(':'));
+    if (colon > 0 && authority.indexOf(QLatin1Char(':')) == colon) {
         bool ok = false;
-        const int p = trimmed.mid(colon + 1).toInt(&ok);
+        const int p = authority.mid(colon + 1).toInt(&ok);
         if (ok && p > 0 && p <= 65535) {
             if (parsedPort)
                 *parsedPort = p;
-            return trimmed.left(colon);
+            return authority.left(colon);
         }
     }
-    return trimmed;
+    return authority.isEmpty() ? trimmed : authority;
+}
+
+bool jsonHasHardcodedReplacementValue(const QJsonValue &val) {
+    if (val.isObject()) {
+        const QJsonObject obj = val.toObject();
+        for (auto it = obj.begin(); it != obj.end(); ++it) {
+            if (it.key() == QStringLiteral("ReplacementValue") && it.value().isString()) {
+                const QString s = it.value().toString();
+                if (!s.isEmpty() && !(s.startsWith(QLatin1Char('$')) && s.endsWith(QLatin1Char('$'))))
+                    return true;
+            }
+            if (jsonHasHardcodedReplacementValue(it.value()))
+                return true;
+        }
+    } else if (val.isArray()) {
+        for (const QJsonValue &item : val.toArray()) {
+            if (jsonHasHardcodedReplacementValue(item))
+                return true;
+        }
+    }
+    return false;
 }
 
 bool autoFillHasHardcodedSecret(const QString &raw) {
@@ -98,14 +178,25 @@ bool autoFillHasHardcodedSecret(const QString &raw) {
     if (trimmed.isEmpty() || trimmed == QStringLiteral("{}"))
         return false;
 
-    static const QRegularExpression rvRe(QStringLiteral("\"ReplacementValue\":\"([^\"]+)\""));
+    if (trimmed.contains(QStringLiteral("credentials."), Qt::CaseInsensitive))
+        return true;
+
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed.toUtf8(), &parseError);
+    if (parseError.error == QJsonParseError::NoError && !doc.isNull()) {
+        if (doc.isObject() && jsonHasHardcodedReplacementValue(doc.object()))
+            return true;
+        if (doc.isArray() && jsonHasHardcodedReplacementValue(doc.array()))
+            return true;
+        return false;
+    }
+
+    static const QRegularExpression rvRe(QStringLiteral("\"ReplacementValue\"\\s*:\\s*\"([^\"]+)\""));
     for (auto it = rvRe.globalMatch(trimmed); it.hasNext();) {
         const QString val = it.next().captured(1);
         if (!(val.startsWith(QLatin1Char('$')) && val.endsWith(QLatin1Char('$'))))
             return true;
     }
-    if (trimmed.contains(QStringLiteral("credentials."), Qt::CaseInsensitive))
-        return true;
     return false;
 }
 
@@ -716,7 +807,7 @@ QString Connection::displayTarget(const QString &effectiveUser, const QString &e
     const QString pHost = probeHost();
     const int p = effectivePort();
     const QString hostPart = (p > 0 && p != defaultPort(protocol, useTls))
-        ? QStringLiteral("%1:%2").arg(pHost).arg(p)
+        ? formatHostPort(pHost, p)
         : pHost;
     const QString user = effectiveUser.isEmpty() ? username : effectiveUser;
     const QString dom = effectiveDomain.isEmpty() ? domain : effectiveDomain;
@@ -739,13 +830,16 @@ QString Connection::copyText(const QString &effectiveUser, const QString &effect
         if (effectivePort() != 22)
             parts << QStringLiteral("-p") << QString::number(effectivePort());
         if (!key.isEmpty())
-            parts << QStringLiteral("-i") << key;
-        parts << (user.isEmpty() ? probeHost() : QStringLiteral("%1@%2").arg(user, probeHost()));
-        if (!extraArgs.isEmpty())
-            parts.append(QProcess::splitCommand(extraArgs));
+            parts << QStringLiteral("-i") << shellQuoteArg(key);
+        if (!extraArgs.isEmpty()) {
+            for (const QString &tok : QProcess::splitCommand(extraArgs))
+                parts << shellQuoteArg(tok);
+        }
+        const QString target = user.isEmpty() ? probeHost() : QStringLiteral("%1@%2").arg(user, probeHost());
+        parts << QStringLiteral("--") << shellQuoteArg(target);
         return parts.join(QLatin1Char(' '));
     }
-    return QStringLiteral("%1:%2").arg(probeHost()).arg(effectivePort());
+    return formatHostPort(probeHost(), effectivePort());
 }
 
 bool Connection::matchesSearch(const QString &query, const QString &extraText) const {
@@ -1270,12 +1364,52 @@ void mergeGroups(QList<GroupConfig> &dst, const QList<GroupConfig> &src) {
 
 QString extractProxyJumpFromExtraArgs(const QString &extraArgs) {
     const QStringList tokens = QProcess::splitCommand(extraArgs);
-    for (int i = 0; i < tokens.size(); ++i) {
+    const QString &argFlags = sshArgFlags();
+    static const QRegularExpression optSep(QStringLiteral("[\\s=]"));
+    for (qsizetype i = 0; i < tokens.size(); ++i) {
         const QString &tok = tokens.at(i);
-        if (tok == QStringLiteral("-J") && i + 1 < tokens.size())
-            return tokens.at(i + 1).trimmed();
-        if (tok.startsWith(QStringLiteral("-J")) && tok.size() > 2)
-            return tok.mid(2).trimmed();
+        if (tok == QStringLiteral("--"))
+            break;
+        if (!tok.startsWith(QLatin1Char('-')) || tok == QStringLiteral("-"))
+            continue;
+        for (qsizetype j = 1; j < tok.size(); ++j) {
+            const QChar ch = tok.at(j);
+            if (ch == QLatin1Char('J')) {
+                const QString jump = (j + 1 < tok.size())
+                    ? tok.mid(j + 1)
+                    : ((i + 1 < tokens.size()) ? tokens.at(++i) : QString());
+                if (!jump.trimmed().isEmpty())
+                    return jump.trimmed();
+                break;
+            }
+            if (ch == QLatin1Char('o')) {
+                const QString optArg = (j + 1 < tok.size())
+                    ? tok.mid(j + 1)
+                    : ((i + 1 < tokens.size()) ? tokens.at(++i) : QString());
+                const QString trimmedOpt = optArg.trimmed();
+                const qsizetype sepIdx = trimmedOpt.indexOf(optSep);
+                if (sepIdx > 0) {
+                    QString key = trimmedOpt.left(sepIdx).trimmed().toLower();
+                    key.remove(QLatin1Char('"'));
+                    key.remove(QLatin1Char('\''));
+                    if (key == QStringLiteral("proxyjump")) {
+                        QString val = trimmedOpt.mid(sepIdx + 1).trimmed();
+                        if ((val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"')) && val.size() >= 2)
+                            || (val.startsWith(QLatin1Char('\'')) && val.endsWith(QLatin1Char('\'')) && val.size() >= 2)) {
+                            val = val.mid(1, val.size() - 2).trimmed();
+                        }
+                        if (!val.isEmpty())
+                            return val;
+                    }
+                }
+                break;
+            }
+            if (argFlags.contains(ch)) {
+                if (j + 1 >= tok.size() && i + 1 < tokens.size())
+                    ++i;
+                break;
+            }
+        }
     }
     return {};
 }
@@ -1314,7 +1448,18 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         return false;
     }
 
-    const QByteArray bytes = file.readAll();
+    constexpr qint64 kMaxRtszBytes = 32 * 1024 * 1024;
+    if (file.size() > kMaxRtszBytes) {
+        if (error)
+            *error = trConnArg("File is too large: %1", path);
+        return false;
+    }
+    const QByteArray bytes = file.read(kMaxRtszBytes + 1);
+    if (bytes.size() > kMaxRtszBytes) {
+        if (error)
+            *error = trConnArg("File is too large: %1", path);
+        return false;
+    }
     if (bytes.startsWith("PK\x03\x04") || bytes.startsWith("PK\x05\x06")) {
         if (error) {
             *error = trConn("Encrypted or zipped .rtsz files cannot be imported directly. "
@@ -1449,10 +1594,15 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
         bool hasHttp = false;
         const QString extractedHost = extractHostFromUri(uri, &parsedPort, &hasHttps, &hasHttp);
 
+        auto validPort = [](const QString &raw) -> int {
+            bool ok = false;
+            const int p = raw.trimmed().toInt(&ok);
+            return (ok && p > 0 && p <= 65535) ? p : 0;
+        };
         if (fromRoyalVmware) {
             const QString useHttpsStr = obj.fields.value(QStringLiteral("UseHttps")).trimmed();
             c.useTls = useHttpsStr.compare(QStringLiteral("False"), Qt::CaseInsensitive) != 0 && !hasHttp;
-            const int svcPort = obj.fields.value(QStringLiteral("ServicePort")).toInt();
+            const int svcPort = validPort(obj.fields.value(QStringLiteral("ServicePort")));
             c.port = svcPort > 0 ? svcPort : (parsedPort > 0 ? parsedPort : Connection::defaultPort(QStringLiteral("web"), c.useTls));
             c.host = formatWebUrl(extractedHost, c.useTls, c.port, QStringLiteral("/ui/"));
         } else if (protocol == QStringLiteral("web")) {
@@ -1463,11 +1613,11 @@ bool importRtszFile(const QString &path, QList<Connection> *out, ImportStats *st
             c.port = parsedPort > 0 ? parsedPort : Connection::defaultPort(protocol, c.useTls);
         } else if (protocol == QStringLiteral("rdp")) {
             c.host = extractedHost;
-            const int rdpPort = obj.fields.value(QStringLiteral("RDPPort")).toInt();
+            const int rdpPort = validPort(obj.fields.value(QStringLiteral("RDPPort")));
             c.port = rdpPort > 0 ? rdpPort : (parsedPort > 0 ? parsedPort : 3389);
         } else {
             c.host = extractedHost;
-            const int sshPort = obj.fields.value(QStringLiteral("Port")).toInt();
+            const int sshPort = validPort(obj.fields.value(QStringLiteral("Port")));
             c.port = sshPort > 0 ? sshPort : (parsedPort > 0 ? parsedPort : 22);
         }
 
@@ -1530,11 +1680,24 @@ bool importSshConfigFile(const QString &path, QList<Connection> *out, ImportStat
         if (value.startsWith(QLatin1Char('=')))
             value = value.mid(1).trimmed();
 
+        static const QRegularExpression wsSplit(QStringLiteral("\\s+"));
+        auto unquoteValue = [](const QString &raw) -> QString {
+            const QString t = raw.trimmed();
+            if (t.size() >= 2
+                && ((t.startsWith(QLatin1Char('"')) && t.endsWith(QLatin1Char('"')))
+                    || (t.startsWith(QLatin1Char('\'')) && t.endsWith(QLatin1Char('\''))))) {
+                return t.mid(1, t.size() - 2);
+            }
+            return t;
+        };
+
         if (key == QStringLiteral("host")) {
             flush();
-            const QString alias = value.split(QLatin1Char(' '), Qt::SkipEmptyParts).value(0);
+            const QStringList aliases = value.split(wsSplit, Qt::SkipEmptyParts);
+            const QString alias = unquoteValue(aliases.value(0));
             inHost = true;
-            skipHost = alias.isEmpty() || alias.contains(QLatin1Char('*')) || alias.contains(QLatin1Char('?'));
+            skipHost = alias.isEmpty() || alias.startsWith(QLatin1Char('!'))
+                || alias.contains(QLatin1Char('*')) || alias.contains(QLatin1Char('?'));
             current = Connection{};
             current.id = Connection::newId();
             current.name = alias;
@@ -1546,18 +1709,19 @@ bool importSshConfigFile(const QString &path, QList<Connection> *out, ImportStat
             inHost = false;
             skipHost = true;
         } else if (inHost && !skipHost) {
+            const QString unquoted = unquoteValue(value);
             if (key == QStringLiteral("hostname")) {
-                current.host = value;
+                current.host = unquoted;
             } else if (key == QStringLiteral("user")) {
-                current.username = value;
+                current.username = unquoted;
             } else if (key == QStringLiteral("port")) {
-                const int p = value.toInt();
+                const int p = unquoted.toInt();
                 if (p > 0 && p <= 65535)
                     current.port = p;
             } else if (key == QStringLiteral("identityfile")) {
-                current.keyFile = value;
+                current.keyFile = unquoted;
             } else if (key == QStringLiteral("proxyjump")) {
-                const QString arg = QStringLiteral("-J %1").arg(value);
+                const QString arg = QStringLiteral("-J %1").arg(shellQuoteArg(unquoted));
                 current.extraArgs = current.extraArgs.isEmpty() ? arg : (current.extraArgs + QLatin1Char(' ') + arg);
             }
         }
@@ -1587,30 +1751,58 @@ bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *
         out.remove(QLatin1Char('\n'));
         return out.trimmed();
     };
+    auto quoteSshConfigValue = [&](const QString &value) {
+        const QString clean = cleanSshLine(value);
+        for (const QChar ch : clean) {
+            if (ch.isSpace() || ch == QLatin1Char('"')) {
+                QString escaped = clean;
+                escaped.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+                return QLatin1Char('"') + escaped + QLatin1Char('"');
+            }
+        }
+        return clean;
+    };
+    auto slugifyAlias = [&](const QString &raw) {
+        QString s = cleanSshLine(raw).toLower();
+        static const QRegularExpression nonSlug(QStringLiteral("[^a-z0-9._-]+"));
+        s.replace(nonSlug, QStringLiteral("-"));
+        static const QRegularExpression trimDash(QStringLiteral("^-+|-+$"));
+        s.remove(trimDash);
+        return s;
+    };
 
     QStringList lines;
     lines << QStringLiteral("# Exported by Uplink — workspace: %1").arg(cleanSshLine(ws.meta.name));
     lines << QString();
 
+    QSet<QString> usedAliases;
     for (const Connection &h : ws.hosts) {
         if (h.protocol != QStringLiteral("ssh"))
             continue;
         const ResolvedCredential resolved = ws.resolveCredential(h);
         const QString pHost = cleanSshLine(h.probeHost());
-        QString alias = cleanSshLine(WorkspaceMeta::sanitizeSlug(h.name));
-        if (alias.isEmpty())
-            alias = pHost;
+        QString baseAlias = slugifyAlias(h.name);
+        if (baseAlias.isEmpty())
+            baseAlias = slugifyAlias(pHost);
+        if (baseAlias.isEmpty())
+            baseAlias = QStringLiteral("host");
+        QString alias = baseAlias;
+        int suffix = 2;
+        while (usedAliases.contains(alias))
+            alias = QStringLiteral("%1-%2").arg(baseAlias).arg(suffix++);
+        usedAliases.insert(alias);
+
         lines << QStringLiteral("Host %1").arg(alias);
         lines << QStringLiteral("    HostName %1").arg(pHost);
         if (h.effectivePort() != 22)
             lines << QStringLiteral("    Port %1").arg(h.effectivePort());
         if (!resolved.username.isEmpty())
-            lines << QStringLiteral("    User %1").arg(cleanSshLine(resolved.username));
+            lines << QStringLiteral("    User %1").arg(quoteSshConfigValue(resolved.username));
         if (!resolved.keyFile.isEmpty())
-            lines << QStringLiteral("    IdentityFile %1").arg(cleanSshLine(resolved.keyFile));
+            lines << QStringLiteral("    IdentityFile %1").arg(quoteSshConfigValue(resolved.keyFile));
         const QString proxyJump = cleanSshLine(extractProxyJumpFromExtraArgs(h.extraArgs));
         if (!proxyJump.isEmpty())
-            lines << QStringLiteral("    ProxyJump %1").arg(proxyJump);
+            lines << QStringLiteral("    ProxyJump %1").arg(quoteSshConfigValue(proxyJump));
         lines << QString();
     }
 
@@ -1621,7 +1813,11 @@ bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *
             *error = trConnArg("Could not write %1.", path);
         return false;
     }
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error)
+            *error = trConnArg("Could not save %1.", path);
+        return false;
+    }
     const QByteArray bytes = lines.join(QLatin1Char('\n')).toUtf8();
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         if (error)
@@ -1689,12 +1885,28 @@ bool importWorkspaceOrConnections(const QString &path, const QString &formatHint
 }
 
 void mergeImportedWorkspace(WorkspaceData &destination, WorkspaceData imported) {
+    auto effectiveGroupDefault = [](const WorkspaceData &ws, const QString &groupPath) -> QString {
+        QString cur = normalizeGroupPath(groupPath);
+        while (!cur.isEmpty()) {
+            const QString id = ws.groupDefaultCredentialId(cur);
+            if (!id.isEmpty())
+                return id;
+            cur = parentGroupPath(cur);
+        }
+        return {};
+    };
     for (Connection &host : imported.hosts) {
         const ResolvedCredential credential = imported.resolveCredential(host);
         if (credential.sourceKind == QStringLiteral("workspace")) {
             // An inventory merged into another workspace cannot keep its own default.
             host.credentialMode = QStringLiteral("linked");
             host.credentialId = credential.credentialId;
+        } else if (credential.sourceKind == QStringLiteral("group")) {
+            const QString dstDefault = effectiveGroupDefault(destination, host.group);
+            if (!dstDefault.isEmpty() && dstDefault != credential.credentialId) {
+                host.credentialMode = QStringLiteral("linked");
+                host.credentialId = credential.credentialId;
+            }
         }
     }
     destination.credentials.append(imported.credentials);
@@ -1740,9 +1952,9 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                     *errorOut = trConn("Could not determine cache directory for isolated browser profile.");
                 return false;
             }
-            const QString profileDir = QDir(cacheRoot).filePath(QStringLiteral("uplink/webapp-insecure"));
-            const QFileInfo existing(profileDir);
-            if (existing.isSymLink()) {
+            const QString uplinkDir = QDir(cacheRoot).filePath(QStringLiteral("uplink"));
+            const QString profileDir = QDir(uplinkDir).filePath(QStringLiteral("webapp-insecure"));
+            if (QFileInfo(uplinkDir).isSymLink() || QFileInfo(profileDir).isSymLink()) {
                 if (errorOut)
                     *errorOut = trConn("Refusing to use symlinked browser profile directory.");
                 return false;
@@ -1752,8 +1964,12 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                     *errorOut = trConn("Could not create isolated browser profile directory.");
                 return false;
             }
-            QFile::setPermissions(profileDir,
-                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            if (!QFile::setPermissions(profileDir,
+                                       QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+                if (errorOut)
+                    *errorOut = trConn("Could not secure isolated browser profile directory.");
+                return false;
+            }
             // Dedicated profile skips browser handoff so Chromium honours --ignore-certificate-errors
             // even while the main browser is already running, without weakening normal browsing.
             args << QStringLiteral("--ignore-certificate-errors")
@@ -1809,8 +2025,14 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
             cmd.error = trConn("Invalid SSH host.");
             return cmd;
         }
-        if (resolved.username.startsWith(QLatin1Char('-')) || resolved.username.contains(QLatin1Char('@'))
-            || resolved.username.contains(QLatin1Char(' ')) || resolved.username.contains(QLatin1Char('\n'))) {
+        auto hasInvalidUserChar = [](const QString &u) {
+            for (const QChar ch : u) {
+                if (ch.isSpace() || ch.unicode() < 0x20 || ch == QLatin1Char('@'))
+                    return true;
+            }
+            return false;
+        };
+        if (resolved.username.startsWith(QLatin1Char('-')) || hasInvalidUserChar(resolved.username)) {
             cmd.error = trConn("Invalid SSH username.");
             return cmd;
         }
@@ -1831,28 +2053,39 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                 QStringLiteral("remotecommand"),
                 QStringLiteral("include"),
                 QStringLiteral("match"),
+                QStringLiteral("pkcs11provider"),
+                QStringLiteral("securitykeyprovider"),
             };
             auto isBlockedOption = [&](const QString &rawOpt) -> QString {
                 static const QRegularExpression sepRe(QStringLiteral("[\\s=]"));
-                const QString key = rawOpt.trimmed().toLower().section(sepRe, 0, 0);
+                const QString rawKey = rawOpt.trimmed().section(sepRe, 0, 0);
+                QString key = rawKey.toLower();
+                for (const QChar ch : rawKey) {
+                    if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+                        || ch == QLatin1Char('\\') || ch.unicode() < 0x20) {
+                        return rawKey;
+                    }
+                }
                 for (const QString &blocked : kBlockedOptions) {
                     if (key == blocked)
                         return blocked;
                 }
                 return {};
             };
-            static const QString kArgFlags = QStringLiteral("BbcDEeFIiJLlmOopQRSWw");
+            const QString &kArgFlags = sshArgFlags();
             for (qsizetype i = 0; i < extraTokens.size(); ++i) {
                 const QString &tok = extraTokens.at(i);
                 if (tok == QStringLiteral("--")) {
                     cmd.error = trConnArg("Blocked unsafe SSH option: %1", tok);
                     return cmd;
                 }
-                if (!tok.startsWith(QLatin1Char('-')) || tok == QStringLiteral("-"))
-                    continue;
+                if (!tok.startsWith(QLatin1Char('-')) || tok == QStringLiteral("-")) {
+                    cmd.error = trConnArg("Blocked unsafe SSH option: %1", tok);
+                    return cmd;
+                }
                 for (qsizetype j = 1; j < tok.size(); ++j) {
                     const QChar ch = tok.at(j);
-                    if (ch == QLatin1Char('F')) {
+                    if (ch == QLatin1Char('F') || ch == QLatin1Char('I')) {
                         cmd.error = trConnArg("Blocked unsafe SSH option: %1", tok);
                         return cmd;
                     }
@@ -1917,7 +2150,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
     if (proto == QStringLiteral("rdp")) {
         cmd.program = QStringLiteral("uplink-internal-rdp");
-        cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
+        cmd.args = {formatHostPort(targetHost, connection.effectivePort())};
         if (!resolved.username.isEmpty())
             cmd.args << QStringLiteral("/u:%1").arg(resolved.username);
         if (!resolved.domain.isEmpty())
@@ -1935,7 +2168,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
 
     if (proto == QStringLiteral("vnc")) {
         cmd.program = QStringLiteral("uplink-internal-vnc");
-        cmd.args = {QStringLiteral("%1:%2").arg(targetHost).arg(connection.effectivePort())};
+        cmd.args = {formatHostPort(targetHost, connection.effectivePort())};
         return cmd;
     }
 
@@ -1948,6 +2181,14 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
 #ifdef Q_OS_UNIX
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
+        if (error)
+            *error = trConn("Could not open pipe for credentials.");
+        return false;
+    }
+    int statusFds[2];
+    if (pipe2(statusFds, O_CLOEXEC) != 0) {
+        close(pipeFds[0]);
+        close(pipeFds[1]);
         if (error)
             *error = trConn("Could not open pipe for credentials.");
         return false;
@@ -1968,48 +2209,119 @@ bool launchDetachedWithStdin(const QString &program, const QStringList &args,
     if (pid < 0) {
         close(pipeFds[0]);
         close(pipeFds[1]);
+        close(statusFds[0]);
+        close(statusFds[1]);
         if (error)
             *error = trConn("Could not start remote client.");
         return false;
     }
     if (pid == 0) {
         close(pipeFds[1]);
+        close(statusFds[0]);
+        auto reportChildErr = [&](int errCode) {
+            const ssize_t ignored = write(statusFds[1], &errCode, sizeof(errCode));
+            (void)ignored;
+            close(statusFds[1]);
+            _exit(127);
+        };
         setsid();
         const pid_t childPid = fork();
-        if (childPid != 0)
-            _exit(childPid < 0 ? 1 : 0);
+        if (childPid < 0)
+            reportChildErr(errno);
+        if (childPid > 0) {
+            close(statusFds[1]);
+            _exit(0);
+        }
 
         if (dup2(pipeFds[0], STDIN_FILENO) < 0)
-            _exit(127);
-        close(pipeFds[0]);
+            reportChildErr(errno);
+        if (pipeFds[0] != STDIN_FILENO)
+            close(pipeFds[0]);
         const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
         if (devnull >= 0) {
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
-            close(devnull);
+            if (devnull != STDOUT_FILENO && devnull != STDERR_FILENO)
+                close(devnull);
         }
         execvp(argv[0], argv.data());
-        _exit(127);
+        reportChildErr(errno);
     }
 
     close(pipeFds[0]);
-    const auto oldSigPipe = std::signal(SIGPIPE, SIG_IGN);
-    const char *ptr = stdinData.constData();
-    ssize_t remaining = stdinData.size();
-    while (remaining > 0) {
-        const ssize_t written = write(pipeFds[1], ptr, static_cast<size_t>(remaining));
-        if (written < 0) {
-            if (errno == EINTR)
-                continue;
-            break;
+    close(statusFds[1]);
+
+    // Check grandchild launch status before streaming stdin.
+    int childErrno = 0;
+    ssize_t stRead = 0;
+    do {
+        stRead = read(statusFds[0], &childErrno, sizeof(childErrno));
+    } while (stRead < 0 && errno == EINTR);
+    close(statusFds[0]);
+
+    bool writeOk = (stRead == 0);
+    if (writeOk && !stdinData.isEmpty()) {
+        // Block SIGPIPE only on this thread (never mutate process-global signal handler).
+        sigset_t sigpipeSet;
+        sigset_t oldSet;
+        sigemptyset(&sigpipeSet);
+        sigaddset(&sigpipeSet, SIGPIPE);
+        pthread_sigmask(SIG_BLOCK, &sigpipeSet, &oldSet);
+
+        const int origFlags = fcntl(pipeFds[1], F_GETFL, 0);
+        if (origFlags >= 0)
+            fcntl(pipeFds[1], F_SETFL, origFlags | O_NONBLOCK);
+
+        const char *ptr = stdinData.constData();
+        ssize_t remaining = stdinData.size();
+        bool gotEpipe = false;
+        while (remaining > 0) {
+            struct pollfd pfd{};
+            pfd.fd = pipeFds[1];
+            pfd.events = POLLOUT;
+            const int pr = poll(&pfd, 1, 5000);
+            if (pr < 0) {
+                if (errno == EINTR)
+                    continue;
+                writeOk = false;
+                break;
+            }
+            if (pr == 0) {
+                writeOk = false;
+                break;
+            }
+            const ssize_t written = write(pipeFds[1], ptr, static_cast<size_t>(remaining));
+            if (written < 0) {
+                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                    continue;
+                if (errno == EPIPE)
+                    gotEpipe = true;
+                writeOk = false;
+                break;
+            }
+            ptr += written;
+            remaining -= written;
         }
-        ptr += written;
-        remaining -= written;
+        if (gotEpipe) {
+            struct timespec zero{0, 0};
+            sigtimedwait(&sigpipeSet, nullptr, &zero);
+        }
+        pthread_sigmask(SIG_SETMASK, &oldSet, nullptr);
     }
+
     close(pipeFds[1]);
-    std::signal(SIGPIPE, oldSigPipe);
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    pid_t waited = -1;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    const bool parentOk = (waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    if (!parentOk || stRead != 0 || !writeOk) {
+        if (error)
+            *error = trConn("Could not start remote client.");
+        return false;
+    }
     return true;
 #else
     Q_UNUSED(program);

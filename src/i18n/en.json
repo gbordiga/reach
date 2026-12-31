@@ -478,5 +478,14 @@
   "Up to date (v%1) — click to recheck": "Up to date (v%1) — click to recheck",
   "Update available: v%1 — click to open release": "Update available: v%1 — click to open release",
   "Update check failed — click to retry": "Update check failed — click to retry",
-  "v%1 available": "v%1 available"
+  "v%1 available": "v%1 available",
+  "No matching credentials": "No matching credentials",
+  "Try clearing or adjusting the search filter.": "Try clearing or adjusting the search filter.",
+  "Unlink workspace": "Unlink workspace",
+  "Could not configure RDP connection settings.": "Could not configure RDP connection settings.",
+  "Could not replace stale plugin symlink in Omarchy plugins directory.": "Could not replace stale plugin symlink in Omarchy plugins directory.",
+  "Destination file is already used by an open workspace.": "Destination file is already used by an open workspace.",
+  "Folder name \"%1\" is reserved.": "Folder name \"%1\" is reserved.",
+  "Invalid keyring entry ID.": "Invalid keyring entry ID.",
+  "The portal file picker failed.": "The portal file picker failed."
 }

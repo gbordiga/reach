@@ -56,7 +56,7 @@ QString fileContentHash(const QString &path) {
 bool isPathReadOnly(const QString &path) {
     const QFileInfo fi(path);
     if (fi.exists())
-        return !fi.isWritable();
+        return !fi.isWritable() || !QFileInfo(fi.absolutePath()).isWritable();
     QDir dir(fi.absolutePath());
     while (!dir.exists()) {
         const QString parent = QFileInfo(dir.absolutePath()).absolutePath();
@@ -383,7 +383,7 @@ QList<DiscoveredWorkspace> loadAllWorkspaces(
 bool loadWorkspaceFile(const QString &path, WorkspaceData *out, QString *error) {
     QFile file(path);
     const QFileInfo info(path);
-    if (!info.exists()) {
+    if (!info.exists() && !info.isSymLink()) {
         WorkspaceData ws;
         ws.meta.id = Connection::newId();
         ws.meta.name = info.completeBaseName();
@@ -495,14 +495,16 @@ QByteArray serializeWorkspace(const WorkspaceData &ws, const SaveWorkspaceOption
 
 WorkspaceWriteResult commitWorkspaceBytes(const QString &path, const QByteArray &data,
                                           const WorkspaceData *expected) {
-    QSaveFile file(path);
+    // Save to the canonical target so symlinked workspace files are updated in place rather than replaced.
+    const QString targetPath = QFileInfo(path).isSymLink() ? canonicalWorkspacePath(path) : path;
+    QSaveFile file(targetPath);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not write %1.", path)};
     if (file.write(data) != data.size())
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not save %1.", path)};
     // Recheck immediately before replacement for writers that do not use Uplink's lock.
-    if (expected && workspaceFileChanged(*expected, path))
+    if (expected && workspaceFileChanged(*expected, targetPath))
         return {WorkspaceWriteStatus::Changed, {}};
     if (!file.commit())
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not save %1.", path)};

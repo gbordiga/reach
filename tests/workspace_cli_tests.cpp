@@ -1,4 +1,5 @@
 #include "test_helpers.h"
+#include "cli.h"
 
 class WorkspaceCliTests : public QObject {
     Q_OBJECT
@@ -2079,6 +2080,11 @@ Host app-internal
             QStringLiteral("-vF /tmp/evil.cfg"),
             QStringLiteral("-to ProxyCommand=id"),
             QStringLiteral("-o \"ProxyCommand\tid\""),
+            QStringLiteral("-o '\"ProxyCommand\"=id'"),
+            QStringLiteral("-I /tmp/evil.so"),
+            QStringLiteral("-o PKCS11Provider=/tmp/evil.so"),
+            QStringLiteral("-o SecurityKeyProvider=/tmp/evil.so"),
+            QStringLiteral("other.example"),
             QStringLiteral("--"),
         };
         for (const QString &bad : blockedArgs) {
@@ -2097,6 +2103,61 @@ Host app-internal
             c.extraArgs = QStringLiteral("-4 -J bastion -o StrictHostKeyChecking=accept-new");
             const LaunchCommand cmd = buildLaunchCommand(c, {}, false, fakeFinder);
             QVERIFY2(cmd.error.isEmpty(), qPrintable(cmd.error));
+        }
+
+        // IPv6 host:port bracketing in displayTarget, copyText, and RDP/VNC launch args.
+        {
+            Connection rdp6;
+            rdp6.protocol = QStringLiteral("rdp");
+            rdp6.host = QStringLiteral("2001:db8::1");
+            rdp6.port = 3390;
+            QCOMPARE(rdp6.displayTarget(), QStringLiteral("[2001:db8::1]:3390"));
+            QCOMPARE(rdp6.copyText(), QStringLiteral("[2001:db8::1]:3390"));
+            const LaunchCommand rdpCmd = buildLaunchCommand(rdp6, {}, false, fakeFinder);
+            QCOMPARE(rdpCmd.args.value(0), QStringLiteral("[2001:db8::1]:3390"));
+
+            Connection vnc6;
+            vnc6.protocol = QStringLiteral("vnc");
+            vnc6.host = QStringLiteral("2001:db8::1");
+            vnc6.port = 5901;
+            const LaunchCommand vncCmd = buildLaunchCommand(vnc6, {}, false, fakeFinder);
+            QCOMPARE(vncCmd.args.value(0), QStringLiteral("[2001:db8::1]:5901"));
+        }
+
+        // extractProxyJumpFromExtraArgs skips flag values and reads bundled -vJ / -o ProxyJump.
+        QCOMPARE(extractProxyJumpFromExtraArgs(QStringLiteral("-i -Jfoo")), QString());
+        QCOMPARE(extractProxyJumpFromExtraArgs(QStringLiteral("-vJ bastion")), QStringLiteral("bastion"));
+        QCOMPARE(extractProxyJumpFromExtraArgs(QStringLiteral("-o ProxyJump=jump.example")), QStringLiteral("jump.example"));
+
+        // mergeImportedWorkspace preserves imported group default when destination conflicts.
+        {
+            WorkspaceData dst;
+            dst.meta.id = QStringLiteral("ws-dst");
+            Credential dstCred;
+            dstCred.id = QStringLiteral("c-dst");
+            dstCred.name = QStringLiteral("Dst");
+            dst.credentials.append(dstCred);
+            dst.groups.append(GroupConfig{QStringLiteral("Lab"), dstCred.id, {}});
+
+            WorkspaceData imp;
+            imp.meta.id = QStringLiteral("ws-imp");
+            Credential impCred;
+            impCred.id = QStringLiteral("c-imp");
+            impCred.name = QStringLiteral("Imp");
+            imp.credentials.append(impCred);
+            imp.groups.append(GroupConfig{QStringLiteral("Lab"), impCred.id, {}});
+            Connection ih;
+            ih.id = QStringLiteral("h-imp");
+            ih.name = QStringLiteral("node");
+            ih.protocol = QStringLiteral("ssh");
+            ih.host = QStringLiteral("10.0.0.9");
+            ih.group = QStringLiteral("Lab");
+            ih.credentialMode = QStringLiteral("inherit");
+            imp.hosts.append(ih);
+
+            mergeImportedWorkspace(dst, imp);
+            QCOMPARE(dst.hosts.first().credentialMode, QStringLiteral("linked"));
+            QCOMPARE(dst.hosts.first().credentialId, QStringLiteral("c-imp"));
         }
 
         // exportSshConfigFile strips CR/LF to prevent directive injection.
@@ -2120,6 +2181,43 @@ Host app-internal
         QVERIFY(!content.contains(QStringLiteral("\nProxyCommand")));
         QVERIFY(!content.contains(QStringLiteral("\nLocalCommand")));
         QVERIFY(!content.contains(QStringLiteral("\nMatch ")));
+
+        // Deferred keyring removal on edit survives Undo, and Undo preserves personal favorite state.
+        {
+            FakeKeyring keyring;
+            const QString wsPath = dir.filePath(QStringLiteral("undo-keyring.json"));
+            Backend b(wsPath, nullptr, &keyring);
+            const QString hId = b.addConnection({
+                {QStringLiteral("name"), QStringLiteral("win")},
+                {QStringLiteral("protocol"), QStringLiteral("rdp")},
+                {QStringLiteral("host"), QStringLiteral("10.0.0.2")},
+                {QStringLiteral("credentialMode"), QStringLiteral("custom")},
+                {QStringLiteral("username"), QStringLiteral("admin")},
+            }, QStringLiteral("secret1"));
+            QVERIFY(keyring.secrets.contains(hId));
+            QVERIFY(b.updateConnection(hId, {{QStringLiteral("name"), QStringLiteral("win-2")}}, {}, true));
+            QVERIFY(keyring.secrets.contains(hId));
+            b.undo();
+            QCOMPARE(b.selectedConnection().value(QStringLiteral("hasKeyringPassword")).toBool(), true);
+            QVERIFY(keyring.secrets.contains(hId));
+
+            // In single-file mode, favorite toggles are undoable; verify deferred keyring undo works too.
+            QVERIFY(b.updateConnection(hId, {{QStringLiteral("notes"), QStringLiteral("edited")}}, {}, false));
+            b.toggleFavorite(hId);
+            QVERIFY(b.selectedConnection().value(QStringLiteral("favorite")).toBool());
+            b.undo();
+            QVERIFY(!b.selectedConnection().value(QStringLiteral("favorite")).toBool());
+        }
+
+        // Empty --credential value fails instead of silently inheriting.
+        {
+            const QString cliPath = dir.filePath(QStringLiteral("cli-cred.json"));
+            QCOMPARE(runCli({QStringLiteral("uplink"), QStringLiteral("add"),
+                             QStringLiteral("--config"), cliPath,
+                             QStringLiteral("--protocol"), QStringLiteral("ssh"),
+                             QStringLiteral("--host"), QStringLiteral("10.0.0.3"),
+                             QStringLiteral("--credential"), QString()}), 1);
+        }
     }
 
 };

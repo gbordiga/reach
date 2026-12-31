@@ -478,5 +478,14 @@
   "Up to date (v%1) — click to recheck": "Opdateret (v%1) — klik for at tjekke igen",
   "Update available: v%1 — click to open release": "Opdatering tilgængelig: v%1 — klik for at åbne udgivelsen",
   "Update check failed — click to retry": "Opdateringstjek mislykkedes — klik for at prøve igen",
-  "v%1 available": "v%1 tilgængelig"
+  "v%1 available": "v%1 tilgængelig",
+  "No matching credentials": "Ingen matchende legitimationsoplysninger",
+  "Try clearing or adjusting the search filter.": "Prøv at rydde eller justere søgefilteret.",
+  "Unlink workspace": "Fjern link til arbejdsområde",
+  "Could not configure RDP connection settings.": "Kunne ikke konfigurere RDP-forbindelsesindstillinger.",
+  "Could not replace stale plugin symlink in Omarchy plugins directory.": "Kunne ikke erstatte forældet symbolsk plugin-link i Omarchys plugin-mappe.",
+  "Destination file is already used by an open workspace.": "Destinationsfilen bruges allerede af et åbent arbejdsområde.",
+  "Folder name \"%1\" is reserved.": "Mappenavnet \"%1\" er reserveret.",
+  "Invalid keyring entry ID.": "Ugyldigt nøglerings-ID.",
+  "The portal file picker failed.": "Portalens filvælger mislykkedes."
 }

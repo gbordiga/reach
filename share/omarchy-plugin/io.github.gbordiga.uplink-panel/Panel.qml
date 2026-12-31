@@ -81,10 +81,10 @@ Panel {
   ]
 
   readonly property var previewProbes: ({
-    "production:11111111-1111-1111-1111-111111111111": { state: "online", latencyMs: 12, reason: "" },
-    "production:22222222-2222-2222-2222-222222222222": { state: "offline", latencyMs: -1, reason: "Timed out reaching erp.internal.example:3389" },
-    "homelab:33333333-3333-3333-3333-333333333333": { state: "online", latencyMs: 4, reason: "" },
-    "homelab:44444444-4444-4444-4444-444444444444": { state: "online", latencyMs: 9, reason: "" }
+    '["ws-prod","11111111-1111-1111-1111-111111111111"]': { state: "online", latencyMs: 12, reason: "" },
+    '["ws-prod","22222222-2222-2222-2222-222222222222"]': { state: "offline", latencyMs: -1, reason: "Timed out reaching erp.internal.example:3389" },
+    '["ws-lab","33333333-3333-3333-3333-333333333333"]': { state: "online", latencyMs: 4, reason: "" },
+    '["ws-lab","44444444-4444-4444-4444-444444444444"]': { state: "online", latencyMs: 9, reason: "" }
   })
 
   readonly property var allFavorites: preview ? previewData : uplinkSvc.favorites
@@ -276,6 +276,20 @@ Panel {
   }
 
   onFilteredFavoritesChanged: ensureCursor()
+
+  onWorkspacesChanged: {
+    if (workspaceFilter === "__all__")
+      return
+    var found = false
+    for (var i = 0; i < workspaces.length; i++) {
+      if (workspaces[i].key === workspaceFilter) {
+        found = true
+        break
+      }
+    }
+    if (!found)
+      workspaceFilter = "__all__"
+  }
 
   onHostIndexChanged: scrollCursorIntoView()
 

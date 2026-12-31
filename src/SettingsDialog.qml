@@ -363,6 +363,7 @@ Dialog {
             currentIndex = Math.max(0, ["inherit", "custom", "none"].indexOf(selectedMode))
         }
         onSelectedModeChanged: syncMode()
+        onModelChanged: Qt.callLater(syncMode)
         Component.onCompleted: syncMode()
     }
 

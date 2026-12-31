@@ -24,6 +24,20 @@ ApplicationWindow {
     property var session: null
     property bool showPassword: false
     property bool isFullscreen: visibility === Window.FullScreen
+    property bool startedSession: false
+
+    Component.onCompleted: {
+        if (session && !startedSession) {
+            startedSession = true
+            session.start()
+        }
+    }
+    onSessionChanged: {
+        if (session && !startedSession) {
+            startedSession = true
+            session.start()
+        }
+    }
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color borderColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.22 : 0.26)

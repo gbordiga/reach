@@ -431,9 +431,11 @@ Dialog {
             keyFile: keyField.text.trim(),
             notes: notesField.text
         }
+        const submittedSecret = currentKind === "password" ? secretField.text : ""
+        const removeSecret = editing && hadKeyringPassword && (currentKind !== "password" || clearSecretChecked)
         const saved = editing
-            ? backend.updateCredential(editId, payload, secretField.text, currentKind === "password" && clearSecretChecked)
-            : backend.addCredential(payload, secretField.text) !== ""
+            ? backend.updateCredential(editId, payload, submittedSecret, removeSecret)
+            : backend.addCredential(payload, submittedSecret) !== ""
         if (!saved) {
             saveError = backend.statusMessage
             return
@@ -690,7 +692,11 @@ Dialog {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: dlg.currentKind = kindPill.modelData.value
+                                            onClicked: {
+                                                dlg.currentKind = kindPill.modelData.value
+                                                if (dlg.currentKind !== "password")
+                                                    secretField.text = ""
+                                            }
                                         }
                                     }
                                 }

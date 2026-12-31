@@ -29,13 +29,14 @@ public:
             finish({TcpProbeResult::Outcome::TimedOut, -1, {}});
         });
         QTimer::singleShot(0, this, [this, host, port, timeoutMs] {
-            if (host.trimmed().isEmpty() || port < 1 || port > 65535) {
+            const QString target = host.trimmed();
+            if (target.isEmpty() || port < 1 || port > 65535) {
                 finish({TcpProbeResult::Outcome::InvalidEndpoint, -1, {}});
                 return;
             }
             m_elapsed.start();
             m_timer.start(qMax(1, timeoutMs));
-            m_socket.connectToHost(host, static_cast<quint16>(port));
+            m_socket.connectToHost(target, static_cast<quint16>(port));
         });
     }
 

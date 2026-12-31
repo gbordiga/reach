@@ -27,7 +27,8 @@ public:
     static bool parseLatestRelease(const QByteArray &payload,
                                    QString *versionOut,
                                    QString *urlOut,
-                                   QString *errorOut = nullptr);
+                                   QString *errorOut = nullptr,
+                                   bool requireGitHubHost = false);
 
     explicit UpdateChecker(const QString &currentVersion = QStringLiteral(UPLINK_VERSION),
                            const QUrl &apiUrl = QUrl(defaultApiUrl()),

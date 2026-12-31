@@ -5,7 +5,6 @@
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
@@ -157,7 +156,8 @@ void PortalFilePicker::openImport(const QString &formatHint) {
 }
 
 void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &format) {
-    const QFileInfo target(suggestedUrl.toLocalFile());
+    const QString localPath = suggestedUrl.toLocalFile();
+    const QFileInfo target(localPath);
 
     QVariantMap options;
     const bool isCopy = (format == QStringLiteral("copy"));
@@ -169,8 +169,11 @@ void PortalFilePicker::saveExport(const QUrl &suggestedUrl, const QString &forma
                    : (isPickNew ? tr("Select")
                       : (isCreateShared ? tr("Create") : (isCopy ? tr("Save copy") : tr("Export")))));
     options.insert(QStringLiteral("modal"), true);
-    options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
-    options.insert(QStringLiteral("current_name"), target.fileName());
+    if (!localPath.isEmpty()) {
+        options.insert(QStringLiteral("current_folder"), portalPathBytes(target.absolutePath()));
+        if (!target.fileName().isEmpty())
+            options.insert(QStringLiteral("current_name"), target.fileName());
+    }
 
     const PortalFileFilter active = (format == QStringLiteral("ssh")) ? sshConfigFilter() : jsonFilter();
     options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{active, allFilter()}));
@@ -209,11 +212,7 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
     }
 
     QDBusConnection bus = QDBusConnection::sessionBus();
-    QDBusInterface portal(QStringLiteral("org.freedesktop.portal.Desktop"),
-                          QStringLiteral("/org/freedesktop/portal/desktop"),
-                          QStringLiteral("org.freedesktop.portal.FileChooser"),
-                          bus);
-    if (!portal.isValid()) {
+    if (!bus.isConnected()) {
         emit failed(tr("The XDG desktop portal file chooser is not available."));
         return;
     }
@@ -233,9 +232,15 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
         return;
     }
 
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.portal.Desktop"),
+        QStringLiteral("/org/freedesktop/portal/desktop"),
+        QStringLiteral("org.freedesktop.portal.FileChooser"),
+        method);
+    msg << QString() << title << options;
+
     const int generation = ++m_pendingGeneration;
-    auto *watcher = new QDBusPendingCallWatcher(
-        portal.asyncCall(method, QString(), title, options), this);
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
     m_pendingWatcher = watcher;
 
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation]() {
@@ -254,6 +259,12 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title,
         }
 
         const QString actualPath = reply.value().path();
+        if (actualPath.isEmpty()
+            || !actualPath.startsWith(QStringLiteral("/org/freedesktop/portal/desktop/request/"))) {
+            clearPending();
+            emit failed(tr("Could not listen for the portal file picker response."));
+            return;
+        }
         if (actualPath != m_pendingPath) {
             QDBusConnection::sessionBus().disconnect(
                 QStringLiteral("org.freedesktop.portal.Desktop"), m_pendingPath,
@@ -272,6 +283,10 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
     const QString format = m_pendingFormat;
     clearPending();
 
+    if (response == 2) {
+        emit failed(tr("The portal file picker failed."));
+        return;
+    }
     if (response != 0)
         return;
 
@@ -280,6 +295,8 @@ void PortalFilePicker::handleResponse(uint response, const QVariantMap &results)
         return;
 
     const QUrl url(uris.first());
+    if (!url.isValid() || url.isEmpty())
+        return;
     if (action == Action::Import)
         emit importSelected(url, format);
     else if (action == Action::Export)
