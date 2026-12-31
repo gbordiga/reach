@@ -101,6 +101,7 @@ jobs:
           status=0
           for suite in uplink_workspace_cli_tests uplink_ui_tests uplink_viewer_tests; do
             echo "=== $suite ==="
-            QT_QPA_PLATFORM=offscreen "./build/${suite}.exe" -o -,txt || status=$?
+            QT_QPA_PLATFORM=offscreen "./build/${suite}.exe" -o "${suite}.txt,txt" || status=$?
+            cat "${suite}.txt" || true
           done
           exit "$status"
