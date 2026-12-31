@@ -97,4 +97,10 @@ jobs:
 
       - name: Check Windows test suite (non-blocking during spike)
         continue-on-error: true
-        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error -V
+        run: |
+          status=0
+          for suite in uplink_workspace_cli_tests uplink_ui_tests uplink_viewer_tests; do
+            echo "=== $suite ==="
+            QT_QPA_PLATFORM=offscreen "./build/${suite}.exe" -o -,txt || status=$?
+          done
+          exit "$status"
