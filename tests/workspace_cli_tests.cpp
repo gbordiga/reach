@@ -928,10 +928,18 @@ Host app-internal
         // 7) Web ignoreCert falls back to Chromium with isolated profile when omarchy-launch-webapp is missing.
         Connection webConn = Connection::fromJson(webObj);
         const LaunchCommand webCmd = buildLaunchCommand(webConn, {}, false, [](const QString &name) {
+#ifdef Q_OS_WIN
+            return name == QStringLiteral("chrome") ? QStringLiteral("C:/Program Files/Google/Chrome/Application/chrome.exe") : QString();
+#else
             return name == QStringLiteral("chromium") ? QStringLiteral("/usr/bin/chromium") : QString();
+#endif
         });
         QVERIFY(webCmd.isValid());
+#ifdef Q_OS_WIN
+        QCOMPARE(webCmd.program, QStringLiteral("C:/Program Files/Google/Chrome/Application/chrome.exe"));
+#else
         QCOMPARE(webCmd.program, QStringLiteral("/usr/bin/chromium"));
+#endif
         QVERIFY(webCmd.args.contains(QStringLiteral("--ignore-certificate-errors")));
     }
 
@@ -1964,8 +1972,10 @@ Host app-internal
         QVERIFY(loadAppState(statePath, &state));
         QVERIFY(state.workspaceStates.value("alpha").favorites.contains(id));
         QCOMPARE(state.workspaceStates.value("alpha").sidebarWidth, 256);
+#ifndef Q_OS_WIN
         QCOMPARE(QFileInfo(statePath).permissions() & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther),
                  QFileDevice::Permissions{});
+#endif
     }
 
     void moveKeepsExistingDestinationWhenStateCannotBeSaved() {

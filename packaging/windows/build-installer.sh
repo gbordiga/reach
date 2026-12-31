@@ -142,7 +142,7 @@ if [[ -z "$ISCC" ]]; then
 fi
 
 SETUP_BASE="uplink-${VERSION}-windows-x86_64-setup"
-"$ISCC" \
+MSYS2_ARG_CONV_EXCL='*' "$ISCC" \
   "/DAppVersion=${VERSION}" \
   "/DStagingDir=$(cygpath -w "$ROOT_DIR/$STAGING_DIR")" \
   "/DOutputDir=$(cygpath -w "$ROOT_DIR/$DIST_DIR")" \
