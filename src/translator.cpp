@@ -1,4 +1,5 @@
 #include "translator.h"
+#include "fs_helpers.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -48,6 +49,17 @@ QString Translator::readLanguage(const QString &path) {
     const QString code = QString::fromUtf8(file.readLine(64)).trimmed();
     static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
     return valid.match(code).hasMatch() ? code : "en";
+}
+
+// Normalized OS locale code (e.g. "it-IT", "da-DK"), ready for platforms
+// without an Omarchy language file.
+QString Translator::systemLanguage() {
+    static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
+    const QString sysName = QLocale::system().name().replace(QLatin1Char('_'), QLatin1Char('-'));
+    if (valid.match(sysName).hasMatch())
+        return sysName;
+    const QString base = sysName.section(QLatin1Char('-'), 0, 0);
+    return valid.match(base).hasMatch() ? base : QStringLiteral("en");
 }
 
 // CLDR cardinal plural categories for whole counts, for Omarchy's languages
@@ -127,10 +139,9 @@ void Translator::reload() {
     // omarchy-language replaces the file, which drops it from the watch, and a
     // first pick creates it, and maybe its directory; watch the nearest
     // existing directory too and re-arm every time.
-    QString directory = QFileInfo(m_languageFile).absolutePath();
-    while (!QFileInfo::exists(directory) && directory != "/")
-        directory = QFileInfo(directory).absolutePath();
-    m_watcher.addPath(directory);
+    const QString directory = nearestExistingAncestor(QFileInfo(m_languageFile).absolutePath());
+    if (!directory.isEmpty() && QFileInfo::exists(directory))
+        m_watcher.addPath(directory);
     if (QFileInfo::exists(m_languageFile))
         m_watcher.addPath(m_languageFile);
 

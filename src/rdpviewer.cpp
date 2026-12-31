@@ -1,4 +1,5 @@
 #include "rdpviewer.h"
+#include "platform/platform.h"
 
 #include <QClipboard>
 #include <QCursor>
@@ -1511,11 +1512,8 @@ quint32 RdpSession::qtKeyToRdpScancode(const QKeyEvent *ev) {
     if (!ev)
         return 0;
 
-    if (const quint32 native = ev->nativeScanCode(); native >= 8) {
-        const quint32 sc = x11KeycodeToRdpScancode(native);
-        if (sc != 0)
-            return sc;
-    }
+    if (const quint32 sc = platform::nativeKeyEventToRdpScancode(ev); sc != 0)
+        return sc;
 
     const int k = ev->key();
     const bool keypad = (ev->modifiers() & Qt::KeypadModifier);

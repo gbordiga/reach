@@ -11,7 +11,10 @@ endif()
 
 include(CTest)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2)
+if(UNIX AND NOT APPLE)
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VNC_CLIENT REQUIRED IMPORTED_TARGET libvncclient)
 pkg_check_modules(FREERDP3 REQUIRED IMPORTED_TARGET freerdp3 freerdp-client3 winpr3)
@@ -21,17 +24,33 @@ if(BUILD_TESTING)
   pkg_check_modules(FREERDP_SERVER3 REQUIRED IMPORTED_TARGET freerdp-server3)
 endif()
 
-# Everything but main.cpp, shared by the app and the tests, so each source
-# compiles once and a new file in src/ needs no line here.
+# Everything in src/ except main.cpp, plus the active platform backend under
+# src/platform/<os>/, shared by the app and the tests.
 file(GLOB uplink_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM uplink_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
-add_library(uplink_core STATIC ${uplink_sources})
+set(uplink_platform_sources)
+set(uplink_platform_libs)
+if(UNIX AND NOT APPLE)
+  list(APPEND uplink_platform_sources
+    src/platform/linux/platform_linux.cpp
+    src/platform/linux/portalfilepicker.cpp
+    src/platform/linux/portalfilepicker.h
+    src/platform/linux/secret_tool_keyring.cpp
+    src/platform/linux/secret_tool_keyring.h)
+  list(APPEND uplink_platform_libs Qt6::DBus)
+endif()
+add_library(uplink_core STATIC ${uplink_sources} ${uplink_platform_sources} src/platform/platform.h)
 target_include_directories(uplink_core PUBLIC src)
 target_link_libraries(uplink_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
+  ${uplink_platform_libs}
   PkgConfig::VNC_CLIENT
   PkgConfig::FREERDP3)
-target_compile_options(uplink_core PUBLIC -Wall -Wextra)
+if(MSVC)
+  target_compile_options(uplink_core PUBLIC /W4)
+else()
+  target_compile_options(uplink_core PUBLIC -Wall -Wextra)
+endif()
 target_compile_definitions(uplink_core PUBLIC UPLINK_VERSION="${PROJECT_VERSION}")
 
 add_executable(uplink src/main.cpp src/resources.qrc)

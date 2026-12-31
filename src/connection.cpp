@@ -1,4 +1,5 @@
 #include "connection.h"
+#include "fs_helpers.h"
 #include "workspace_storage.h"
 
 #include <QCoreApplication>
@@ -1426,8 +1427,8 @@ QString expandUserPath(const QString &path) {
     const QString trimmed = path.trimmed();
     if (trimmed == QStringLiteral("~"))
         return QDir::homePath();
-    if (trimmed.startsWith(QStringLiteral("~/")))
-        return QDir::home().filePath(trimmed.mid(2));
+    if (trimmed.startsWith(QStringLiteral("~/")) || trimmed.startsWith(QStringLiteral("~\\")))
+        return QDir::home().filePath(QDir::fromNativeSeparators(trimmed.mid(2)));
     return trimmed;
 }
 
@@ -1813,7 +1814,7 @@ bool exportSshConfigFile(const QString &path, const WorkspaceData &ws, QString *
             *error = trConnArg("Could not write %1.", path);
         return false;
     }
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!restrictFilePermissions(file)) {
         if (error)
             *error = trConnArg("Could not save %1.", path);
         return false;
@@ -1964,8 +1965,7 @@ LaunchCommand buildLaunchCommand(const Connection &connection,
                     *errorOut = trConn("Could not create isolated browser profile directory.");
                 return false;
             }
-            if (!QFile::setPermissions(profileDir,
-                                       QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+            if (!restrictDirectoryPermissions(profileDir)) {
                 if (errorOut)
                     *errorOut = trConn("Could not secure isolated browser profile directory.");
                 return false;

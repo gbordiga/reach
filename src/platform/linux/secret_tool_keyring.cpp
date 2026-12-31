@@ -1,4 +1,4 @@
-#include "keyring.h"
+#include "secret_tool_keyring.h"
 
 #include <QEventLoopLocker>
 #include <QPointer>
@@ -16,6 +16,10 @@ SecretToolKeyring::SecretToolKeyring(QObject *parent) : Keyring(parent) {}
 
 QString SecretToolKeyring::findSecretTool() const {
     return QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
+}
+
+bool SecretToolKeyring::isAvailable() const {
+    return !findSecretTool().isEmpty();
 }
 
 void SecretToolKeyring::store(const QString &connectionId, const QString &label,

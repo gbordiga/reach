@@ -1,4 +1,5 @@
 #include "update_checker.h"
+#include "fs_helpers.h"
 
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -325,8 +326,7 @@ void UpdateChecker::installUpdate() {
         return;
     }
     const QString tempDirPath = tempDir.path();
-    if (!QFile::setPermissions(tempDirPath,
-                               QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) {
+    if (!restrictDirectoryPermissions(tempDirPath)) {
         setState(QStringLiteral("update_available"), m_latestVersion, m_releaseUrl,
                  tr("Could not secure temporary download directory."), m_packageAsset);
         return;
@@ -342,7 +342,7 @@ void UpdateChecker::installUpdate() {
                  tr("Could not save downloaded update package."), m_packageAsset);
         return;
     }
-    file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    restrictFilePermissions(*file);
 
     m_activeTempDir = tempDirPath;
     m_downloadFile = file;

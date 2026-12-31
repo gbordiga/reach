@@ -1,11 +1,11 @@
 #include "cli_commands.h"
+#include "keyring.h"
+#include "platform/platform.h"
 
 #include <algorithm>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QProcess>
-#include <QStandardPaths>
 #include <utility>
 
 namespace cli {
@@ -13,14 +13,9 @@ namespace cli {
 void clearKeyringSecretBestEffort(const QString &id) {
     if (id.isEmpty())
         return;
-    const QString tool = QStandardPaths::findExecutable(QStringLiteral("secret-tool"));
-    if (tool.isEmpty())
-        return;
-    QProcess proc;
-    proc.start(tool, {QStringLiteral("clear"),
-                      QStringLiteral("app"), QStringLiteral("uplink"),
-                      QStringLiteral("id"), id});
-    proc.waitForFinished(3000);
+    auto keyring = platform::createKeyring();
+    if (keyring && keyring->isAvailable())
+        keyring->removeSync(id);
 }
 
 namespace {

@@ -1,4 +1,5 @@
 #include "workspace_storage.h"
+#include "fs_helpers.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -57,14 +58,8 @@ bool isPathReadOnly(const QString &path) {
     const QFileInfo fi(path);
     if (fi.exists())
         return !fi.isWritable() || !QFileInfo(fi.absolutePath()).isWritable();
-    QDir dir(fi.absolutePath());
-    while (!dir.exists()) {
-        const QString parent = QFileInfo(dir.absolutePath()).absolutePath();
-        if (parent == dir.absolutePath())
-            return true;
-        dir.setPath(parent);
-    }
-    return !QFileInfo(dir.absolutePath()).isWritable();
+    const QString existingDir = nearestExistingAncestor(fi.absolutePath());
+    return existingDir.isEmpty() || !QFileInfo(existingDir).isWritable();
 }
 
 QString canonicalWorkspacePath(const QString &path) {
@@ -203,7 +198,7 @@ static bool saveAppState(const QString &statePath, const AppState &state) {
 
     QSaveFile file(statePath);
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
+    if (!file.open(QIODevice::WriteOnly) || !restrictFilePermissions(file))
         return false;
     const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
     return file.write(bytes) == bytes.size() && file.commit();
@@ -499,7 +494,7 @@ WorkspaceWriteResult commitWorkspaceBytes(const QString &path, const QByteArray 
     const QString targetPath = QFileInfo(path).isSymLink() ? canonicalWorkspacePath(path) : path;
     QSaveFile file(targetPath);
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
+    if (!file.open(QIODevice::WriteOnly) || !restrictFilePermissions(file))
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not write %1.", path)};
     if (file.write(data) != data.size())
         return {WorkspaceWriteStatus::FileError, trConnArg("Could not save %1.", path)};

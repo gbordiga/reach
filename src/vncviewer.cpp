@@ -1,9 +1,11 @@
 #include "vncviewer.h"
+#include "platform/platform.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHoverEvent>
@@ -24,10 +26,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
-
-#ifdef Q_OS_UNIX
-#include <sys/socket.h>
-#endif
 
 namespace {
 
@@ -104,8 +102,11 @@ struct VncClientBridge {
             if (!cred)
                 return nullptr;
             cred->x509Credential.x509CrlVerifyMode = rfbX509CrlVerifyNone;
-            if (!ignoreCert && QFileInfo::exists(QStringLiteral("/etc/ssl/certs/ca-certificates.crt")))
-                cred->x509Credential.x509CACertFile = strdup("/etc/ssl/certs/ca-certificates.crt");
+            if (!ignoreCert) {
+                const QString caFile = platform::defaultCaCertFile();
+                if (!caFile.isEmpty())
+                    cred->x509Credential.x509CACertFile = strdup(QFile::encodeName(caFile).constData());
+            }
             return cred;
         }
         if (credentialType == rfbCredentialTypeUser) {
@@ -301,13 +302,11 @@ void VncSession::enqueueEvent(OutgoingEvent ev) {
 void VncSession::stopWorker() {
     m_stopRequested.store(true);
     ++m_generation;
-#ifdef Q_OS_UNIX
     {
         QMutexLocker locker(&m_clientMutex);
-        if (m_activeClient && m_activeClient->sock >= 0)
-            ::shutdown(m_activeClient->sock, SHUT_RDWR);
+        if (m_activeClient)
+            platform::interruptSocket(m_activeClient->sock);
     }
-#endif
     if (m_worker.joinable())
         m_worker.join();
     QMutexLocker locker(&m_queueMutex);
@@ -965,7 +964,7 @@ quint32 VncCanvasItem::qtKeyToX11KeySym(const QKeyEvent *ev) const {
             return static_cast<quint32>(k - Qt::Key_A + 'a');
         return static_cast<quint32>(k);
     }
-    return static_cast<quint32>(ev->nativeVirtualKey());
+    return platform::nativeVirtualKeyToX11KeySym(ev);
 }
 
 void VncCanvasItem::keyPressEvent(QKeyEvent *ev) {

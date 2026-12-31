@@ -15,9 +15,10 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "filepicker.h"
 #include "keyring.h"
 #include "omarchy_plugin.h"
-#include "portalfilepicker.h"
+#include "platform/platform.h"
 #include "theme.h"
 #include "translator.h"
 #include "update_checker.h"
@@ -62,12 +63,12 @@ int main(int argc, char *argv[]) {
 
     const bool demoMode = rawArgs.contains(QStringLiteral("--demo"));
     Theme theme;
-    PortalFilePicker picker;
-    SecretToolKeyring keyring;
+    auto picker = platform::createFilePicker();
+    auto keyring = platform::createKeyring();
     OmarchyPluginManager omarchyPlugin;
     UpdateChecker updateChecker;
     // Use an isolated path in --demo mode so preview launches never touch user config.
-    Backend backend(demoMode ? QStringLiteral(":/demo-unused.json") : QString(), &picker, &keyring, &translator);
+    Backend backend(demoMode ? QStringLiteral(":/demo-unused.json") : QString(), picker.get(), keyring.get(), &translator);
 
     QString openWorkspaceArg;
     QString openConnectId;

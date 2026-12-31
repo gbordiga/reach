@@ -728,6 +728,7 @@ Dialog {
 
                     // Desktop integration card: Omarchy bar widget.
                     RowLayout {
+                        visible: omarchyPlugin.hasOmarchy
                         Layout.fillWidth: true
                         Layout.topMargin: 18
                         Layout.bottomMargin: 8
@@ -810,6 +811,7 @@ Dialog {
                     Rectangle {
                         id: pluginCard
                         objectName: "omarchyPluginCard"
+                        visible: omarchyPlugin.hasOmarchy
                         Layout.fillWidth: true
                         implicitHeight: pluginCardCol.implicitHeight + 22
                         radius: Math.min(8, theme.radius)

@@ -154,7 +154,7 @@ struct ResolvedCredential {
     QString username;
     QString domain;
     QString keyFile;
-    QString keyringId; // ID used with secret-tool lookup (credential ID or host ID)
+    QString keyringId; // ID used with OS keyring lookup (credential ID or host ID)
     bool hasKeyringPassword = false;
 
     QVariantMap toVariantMap() const;

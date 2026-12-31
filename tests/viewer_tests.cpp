@@ -149,7 +149,6 @@ private slots:
         {
             FakeKeyring vncKeyring;
             Backend liveBackend(dir.path() + "/live_ws.json", nullptr, &vncKeyring, &translator);
-            liveBackend.setToolFinder(fakeTools({"secret-tool"}));
             const QString vncHostId = liveBackend.addConnection({
                 {"name", "live-kvm"},
                 {"protocol", "vnc"},
@@ -519,7 +518,6 @@ private slots:
         {
             FakeKeyring rdpKeyring;
             Backend liveBackend(dir.path() + "/live_rdp.json", nullptr, &rdpKeyring, &translator);
-            liveBackend.setToolFinder(fakeTools({"secret-tool"}));
             const QString hostId = liveBackend.addConnection({
                 {"name", "live-win"},
                 {"protocol", "rdp"},

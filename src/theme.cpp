@@ -1,5 +1,6 @@
 // Theme watching follows Omacut (MIT, David Heinemeier Hansson).
 #include "theme.h"
+#include "fs_helpers.h"
 
 #include <QDir>
 #include <QFile>
@@ -307,10 +308,10 @@ void Theme::reload() {
     // re-arm after every change. Watching the nearest existing ancestor means
     // installing Omarchy later works without restarting the app.
     auto addWithAncestor = [](QStringList *out, const QString &target) {
-        QString ancestor = target;
-        while (!QFileInfo::exists(ancestor) && ancestor != "/")
-            ancestor = QFileInfo(ancestor).absolutePath();
-        *out << ancestor << QFileInfo(ancestor).absolutePath() << target;
+        const QString ancestor = nearestExistingAncestor(target);
+        if (!ancestor.isEmpty())
+            *out << ancestor << QFileInfo(ancestor).absolutePath();
+        *out << target;
     };
     QStringList candidates;
     addWithAncestor(&candidates, m_directory);

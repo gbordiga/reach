@@ -18,10 +18,6 @@
 #include <algorithm>
 #include <utility>
 
-#ifdef Q_OS_UNIX
-#include <unistd.h>
-#endif
-
 #include "filepicker.h"
 #include "keyring.h"
 #include "translator.h"
@@ -539,8 +535,8 @@ void Backend::setColumnWidths(int sidebarWidth, int inspectorWidth) {
 static QString shortenedParentFolder(const QString &filePath) {
     if (filePath.isEmpty())
         return {};
-    QString dir = QFileInfo(filePath).absolutePath();
-    const QString home = QDir::homePath();
+    QString dir = QDir::fromNativeSeparators(QFileInfo(filePath).absolutePath());
+    const QString home = QDir::fromNativeSeparators(QDir::homePath());
     if (!home.isEmpty() && (dir == home || dir.startsWith(home + QLatin1Char('/'))))
         dir = QStringLiteral("~") + dir.mid(home.size());
     return dir;
@@ -666,7 +662,7 @@ QVariantMap Backend::availableTools() const {
     const bool hasWeb = !m_toolFinder(QStringLiteral("omarchy-launch-webapp")).isEmpty()
         || !m_toolFinder(QStringLiteral("omarchy-launch-browser")).isEmpty()
         || !m_toolFinder(QStringLiteral("xdg-open")).isEmpty();
-    const bool hasKeyring = !m_toolFinder(QStringLiteral("secret-tool")).isEmpty();
+    const bool hasKeyring = m_keyring && m_keyring->isAvailable();
     return {
         {QStringLiteral("ssh"), hasSsh},
         {QStringLiteral("rdp"), hasFreeRdp},
@@ -2860,8 +2856,7 @@ void Backend::submitRdpCredentials(const QString &id, const QString &username,
 
 void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &resolved,
                              const QString &password) {
-    const bool canSave = !m_demoMode && m_keyring
-        && !m_toolFinder(QStringLiteral("secret-tool")).isEmpty();
+    const bool canSave = !m_demoMode && m_keyring && m_keyring->isAvailable();
     auto *session = new RdpSession(
         conn.id,
         conn.name.isEmpty() ? conn.probeHost() : conn.name,
@@ -2892,8 +2887,7 @@ void Backend::openRdpSession(const Connection &conn, const ResolvedCredential &r
 
 void Backend::openVncSession(const Connection &conn, const ResolvedCredential &resolved,
                              const QString &password) {
-    const bool canSave = !m_demoMode && m_keyring
-        && !m_toolFinder(QStringLiteral("secret-tool")).isEmpty();
+    const bool canSave = !m_demoMode && m_keyring && m_keyring->isAvailable();
     auto *session = new VncSession(
         conn.id,
         conn.name.isEmpty() ? conn.probeHost() : conn.name,
