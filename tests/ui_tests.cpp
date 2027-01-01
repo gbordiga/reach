@@ -1,4 +1,6 @@
 #include "test_helpers.h"
+#include "discovery_fingerprint.h"
+#include "discovery_service.h"
 #include <QQmlExpression>
 
 class UiTests : public QObject {
@@ -1414,6 +1416,430 @@ private slots:
         QCOMPARE(backend.probeStateFor(firstId), QStringLiteral("online"));
         QCOMPARE(backend.selectedConnection().value("probeState").toString(), QStringLiteral("online"));
         QCOMPARE(backend.sectionOnlineCount(QStringLiteral("group:Batch")), 50);
+    }
+
+    void discoveryFingerprintHelpers() {
+        QVERIFY(isPrivateIpv4(QHostAddress("192.168.10.1")));
+        QVERIFY(isPrivateIpv4(QHostAddress("10.0.0.1")));
+        QVERIFY(isPrivateIpv4(QHostAddress("172.16.5.2")));
+        QVERIFY(!isPrivateIpv4(QHostAddress("8.8.8.8")));
+
+        const QList<LocalSubnet> localNets = listLocalSubnets();
+        for (const LocalSubnet &s : localNets)
+            QVERIFY(s.prefixLength < 32);
+
+        const CidrRange r24 = parseCidr("192.168.10.42/24");
+        QVERIFY(r24.valid);
+        QCOMPARE(r24.normalizedCidr, QString("192.168.10.0/24"));
+        QCOMPARE(r24.hostCount, 254);
+        QCOMPARE(r24.hosts.first(), QString("192.168.10.1"));
+        QCOMPARE(r24.hosts.last(), QString("192.168.10.254"));
+
+        const CidrRange r32 = parseCidr("10.1.2.3");
+        QVERIFY(r32.valid);
+        QCOMPARE(r32.normalizedCidr, QString("10.1.2.3/32"));
+        QCOMPARE(r32.hostCount, 1);
+
+        QVERIFY(!parseCidr("192.168.1.0/99").valid);
+        QVERIFY(!parseCidr("192.168.0.0/16").valid);
+        QVERIFY(!parseCidr("not-an-ip").valid);
+
+        QCOMPARE(parseCustomPorts("2222, 3390; 2222 abc 70000 5901"), (QList<int>{2222, 3390, 5901}));
+        const QList<int> defPorts = discoveryPorts(false);
+        QVERIFY(defPorts.contains(22));
+        QVERIFY(defPorts.contains(3389));
+        QVERIFY(defPorts.contains(5900));
+        QVERIFY(defPorts.contains(443));
+        QVERIFY(defPorts.contains(8006));
+        QVERIFY(!defPorts.contains(9100));
+        const QList<int> extPorts = discoveryPorts(true, {2222});
+        QVERIFY(extPorts.contains(9100));
+        QVERIFY(extPorts.contains(2222));
+
+        QCOMPARE(normalizeMac("BC-24-11-AA-BB-CC"), QString("bc:24:11:aa:bb:cc"));
+        QCOMPARE(lookupOuiVendor("bc:24:11:12:34:56"), QString("Proxmox VE"));
+        QCOMPARE(lookupOuiVendor("00:11:32:aa:bb:cc"), QString("Synology"));
+        QCOMPARE(lookupOuiVendor("00:00:00:00:00:01"), QString());
+
+        const QByteArray http = "HTTP/1.1 200 OK\r\nServer: pve-api-daemon/3.0\r\n\r\n<html><head><title>Proxmox &amp; Lab</title></head></html>";
+        QCOMPARE(extractHttpServerHeader(http), QString("pve-api-daemon/3.0"));
+        QCOMPARE(extractHttpTitle(http), QString("Proxmox & Lab"));
+
+        // HTTP response headers (Auth realm, Location, X-Powered-By, Set-Cookie names only).
+        const QByteArray hdrResp =
+            "HTTP/1.1 302 Found\r\n"
+            "Location: /ui/\r\n"
+            "WWW-Authenticate: Basic realm=\"MikroTik\"\r\n"
+            "X-Powered-By: PHP/8.2\r\n"
+            "Set-Cookie: PVEAuthCookie=supersecret; HttpOnly\r\n"
+            "Set-Cookie: sid=12345; Path=/\r\n\r\n";
+        QCOMPARE(extractHttpHeaderValue(hdrResp, "Location"), QString("/ui/"));
+        QCOMPARE(extractHttpHeaderValue(hdrResp, "WWW-Authenticate"), QString("Basic realm=\"MikroTik\""));
+        QCOMPARE(extractHttpHeaderValue(hdrResp, "X-Powered-By"), QString("PHP/8.2"));
+        const QString cookieNames = extractHttpCookieNames(hdrResp);
+        QCOMPARE(cookieNames, QString("PVEAuthCookie, sid"));
+        QVERIFY(!cookieNames.contains("supersecret"));
+
+        ServiceFingerprint hdrOnly;
+        hdrOnly.port = 80;
+        hdrOnly.protocol = "web";
+        hdrOnly.cookieHint = "PVEAuthCookie";
+        QCOMPARE(classifyDiscoveredHost("192.168.10.22", "", "", "", {hdrOnly}).deviceType, QString("hypervisor"));
+
+        ServiceFingerprint locOnly;
+        locOnly.port = 80;
+        locOnly.protocol = "web";
+        locOnly.redirectLocation = "/cgi-bin/luci/";
+        QCOMPARE(classifyDiscoveredHost("192.168.10.23", "", "", "", {locOnly}).deviceType, QString("router"));
+
+        ServiceFingerprint sshSvc;
+        sshSvc.port = 22;
+        sshSvc.protocol = "ssh";
+        sshSvc.banner = "SSH-2.0-OpenSSH_9.6";
+        ServiceFingerprint pveSvc;
+        pveSvc.port = 8006;
+        pveSvc.protocol = "web";
+        pveSvc.useTls = true;
+        pveSvc.tlsCn = "pve-lab-02.local";
+        pveSvc.httpTitle = "Proxmox Virtual Environment";
+
+        const ClassificationResult pve = classifyDiscoveredHost(
+            "192.168.10.20", "pve-lab-02.lab.local", "bc:24:11:aa:bb:cc", "Proxmox VE", {sshSvc, pveSvc});
+        QCOMPARE(pve.deviceType, QString("hypervisor"));
+        QCOMPARE(pve.confidence, QString("high"));
+        QCOMPARE(pve.suggestedName, QString("pve-lab-02"));
+        QVERIFY(!pve.evidence.isEmpty());
+
+        ServiceFingerprint rdpSvc;
+        rdpSvc.port = 3389;
+        rdpSvc.protocol = "rdp";
+        const ClassificationResult winHost = classifyDiscoveredHost(
+            "192.168.10.31", "", "", "", {rdpSvc});
+        QCOMPARE(winHost.deviceType, QString("pc"));
+        QCOMPARE(winHost.suggestedName, QString("192.168.10.31"));
+
+        // Real-world signature refinements.
+        ServiceFingerprint web5000;
+        web5000.port = 5000;
+        web5000.protocol = "web";
+        web5000.httpTitle = "Nest Wifi";
+        QCOMPARE(classifyDiscoveredHost("192.168.86.1", "_gateway", "", "", {web5000}).deviceType, QString("router"));
+
+        ServiceFingerprint eapSvc;
+        eapSvc.port = 443;
+        eapSvc.protocol = "web";
+        eapSvc.useTls = true;
+        eapSvc.tlsCn = "omadaeap.net";
+        QCOMPARE(classifyDiscoveredHost("192.168.1.52", "", "", "", {eapSvc}).deviceType, QString("ap"));
+
+        ServiceFingerprint esxiSvc;
+        esxiSvc.port = 443;
+        esxiSvc.protocol = "web";
+        esxiSvc.useTls = true;
+        QCOMPARE(classifyDiscoveredHost("192.168.1.201", "esxi01-temp", "", "", {esxiSvc}).deviceType, QString("hypervisor"));
+
+        ServiceFingerprint xccSvc;
+        xccSvc.port = 443;
+        xccSvc.protocol = "web";
+        xccSvc.useTls = true;
+        xccSvc.serverHeader = "XCC Web Server";
+        QCOMPARE(classifyDiscoveredHost("192.168.1.200", "", "", "", {xccSvc}).deviceType, QString("hypervisor"));
+
+        ServiceFingerprint upsSvc;
+        upsSvc.port = 443;
+        upsSvc.protocol = "web";
+        upsSvc.useTls = true;
+        upsSvc.tlsCn = "cs141";
+        QCOMPARE(classifyDiscoveredHost("192.168.1.100", "", "", "", {upsSvc}).deviceType, QString("ups"));
+
+        ServiceFingerprint ricohSvc;
+        ricohSvc.port = 80;
+        ricohSvc.protocol = "web";
+        ricohSvc.httpTitle = "Web Image Monitor";
+        QCOMPARE(classifyDiscoveredHost("192.168.1.243", "RNP583879BAA37F", "", "", {ricohSvc}).deviceType, QString("printer"));
+
+        QCOMPARE(classifyDiscoveredHost("192.168.1.21", "srv-dc1", "", "", {rdpSvc}).deviceType, QString("server"));
+        ServiceFingerprint redirSvc;
+        redirSvc.port = 80;
+        redirSvc.protocol = "web";
+        redirSvc.httpTitle = "Moved Temporarily";
+        QCOMPARE(classifyDiscoveredHost("192.168.1.239", "SW-LAB-IT", "", "", {redirSvc}).deviceType, QString("switch"));
+        QCOMPARE(classifyDiscoveredHost("192.168.1.15", "", "", "", {redirSvc}).suggestedName, QString("192.168.1.15"));
+    }
+
+    void discoveryServiceScanIgnoreAndImport() {
+        QTemporaryDir dir;
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+        {
+            Backend backend;
+            const QString existingId = backend.addConnection({
+                {"name", "existing-ssh"},
+                {"protocol", "ssh"},
+                {"host", "192.168.10.10"},
+                {"port", 22},
+                {"group", "Lab"},
+            });
+            QVERIFY(!existingId.isEmpty());
+
+            auto *disc = qobject_cast<DiscoveryService *>(backend.discovery());
+            QVERIFY(disc);
+
+            disc->setArpReader([]() {
+                return QHash<QString, QString>{
+                    {"192.168.10.10", "bc:24:11:00:00:10"},
+                    {"192.168.10.11", "00:11:32:00:00:11"},
+                    {"192.168.10.12", "cc:2d:e0:00:00:12"},
+                };
+            });
+            disc->setPtrLookup([](const QString &ip, std::function<void(const QString &)> cb) {
+                if (ip == "192.168.10.10") cb("pve01.lab.local");
+                else if (ip == "192.168.10.11") cb("nas01.lab.local");
+                else cb({});
+            });
+            disc->setProbeRunner([](QObject *, const QString &ip, int port, int,
+                                    std::function<void(bool, const ServiceFingerprint &)> done) -> QObject * {
+                ServiceFingerprint fp;
+                fp.port = port;
+                fp.latencyMs = 5;
+                if (ip == "192.168.10.10" && port == 22) {
+                    fp.protocol = "ssh";
+                    fp.banner = "SSH-2.0-OpenSSH_9.6";
+                    done(true, fp);
+                } else if (ip == "192.168.10.10" && port == 8006) {
+                    fp.protocol = "web";
+                    fp.useTls = true;
+                    fp.tlsCn = "pve01";
+                    done(true, fp);
+                } else if (ip == "192.168.10.11" && port == 5001) {
+                    fp.protocol = "web";
+                    fp.useTls = true;
+                    fp.httpTitle = "Synology DiskStation";
+                    done(true, fp);
+                } else if (ip == "192.168.10.12" && port == 22) {
+                    fp.protocol = "ssh";
+                    fp.banner = "SSH-2.0-ROSSSH";
+                    done(true, fp);
+                } else {
+                    done(false, fp);
+                }
+                return nullptr;
+            });
+
+            QVERIFY(disc->startScan("192.168.10.8/29", false, ""));
+            QVERIFY(!disc->scanning());
+            QVERIFY(disc->scanCompleted());
+            QCOMPARE(disc->foundCount(), 3);
+            QCOMPARE(disc->newCount(), 2);
+            QCOMPARE(disc->extraPortCount(), 1);
+            QCOMPARE(disc->savedCount(), 0);
+            QCOMPARE(disc->hiddenCount(), 0);
+
+            // Hide MikroTik router by MAC and ensure it persists in state.json only.
+            disc->setHostIgnored("192.168.10.12", "cc:2d:e0:00:00:12", true);
+            QCOMPARE(disc->hiddenCount(), 1);
+            QCOMPARE(disc->newCount(), 1);
+
+            AppState state;
+            QVERIFY(loadAppState(defaultStatePath(), &state));
+            QVERIFY(state.discoverySettings.value(backend.activeWorkspaceId()).ignoredHosts.contains("cc:2d:e0:00:00:12"));
+
+            // Import the extra port on 192.168.10.10 and the new NAS on 192.168.10.11.
+            QVariantList toImport;
+            bool sawMatchedGroup = false;
+            for (const QVariant &v : disc->results()) {
+                const QVariantMap row = v.toMap();
+                if (row.value("ip").toString() == "192.168.10.10") {
+                    QCOMPARE(row.value("matchedHostGroup").toString(), QString("Lab"));
+                    sawMatchedGroup = true;
+                }
+                if (row.value("status") == "new" || row.value("status") == "extra_port") {
+                    for (const QVariant &cand : row.value("importCandidates").toList())
+                        toImport.append(cand);
+                }
+            }
+            QVERIFY(sawMatchedGroup);
+            QCOMPARE(toImport.size(), 2);
+            QCOMPARE(backend.importDiscoveredHosts(toImport, "Lab"), 2);
+            QCOMPARE(disc->savedCount(), 2);
+            QCOMPARE(disc->extraPortCount(), 0);
+            QCOMPARE(disc->newCount(), 0);
+
+            // Importing the exact same entries again skips duplicates.
+            QCOMPARE(backend.importDiscoveredHosts(toImport, "Lab"), 0);
+
+            // Atomic undo removes the entire import batch.
+            backend.undo();
+            QCOMPARE(backend.totalCount(), 1);
+            QCOMPARE(disc->extraPortCount(), 1);
+            QCOMPARE(disc->newCount(), 1);
+
+            // Enrich an already-saved host (rename bare IP, set deviceType, append notes without duplicates).
+            const QString bareId = backend.addConnection({
+                {"name", "192.168.10.10"},
+                {"protocol", "web"},
+                {"host", "https://192.168.10.10:8006"},
+                {"group", "Lab"},
+            });
+            QVERIFY(!bareId.isEmpty());
+            QVariantList enrichEntries;
+            for (const QVariant &v : disc->results()) {
+                const QVariantMap row = v.toMap();
+                if (row.value("ip").toString() == "192.168.10.10") {
+                    QVERIFY(row.value("canEnrich").toBool());
+                    enrichEntries = row.value("enrichCandidates").toList();
+                }
+            }
+            QCOMPARE(enrichEntries.size(), 2);
+            QCOMPARE(backend.enrichDiscoveredHosts(enrichEntries), 2);
+            backend.setSelectedId(bareId);
+            const QVariantMap enrichedBare = backend.selectedConnection();
+            QCOMPARE(enrichedBare.value("name").toString(), QString("pve01"));
+            QCOMPARE(enrichedBare.value("deviceType").toString(), QString("hypervisor"));
+            QVERIFY(enrichedBare.value("notes").toString().contains("Proxmox VE"));
+            QVERIFY(enrichedBare.value("notes").toString().contains("bc:24:11:00:00:10"));
+            // Re-running enrichment is idempotent.
+            QCOMPARE(backend.enrichDiscoveredHosts(enrichEntries), 0);
+            for (const QVariant &v : disc->results()) {
+                const QVariantMap row = v.toMap();
+                if (row.value("ip").toString() == "192.168.10.10")
+                    QVERIFY(!row.value("canEnrich").toBool());
+            }
+            // Undo reverts enrichment atomically.
+            backend.undo();
+            backend.setSelectedId(bareId);
+            QCOMPARE(backend.selectedConnection().value("name").toString(), QString("192.168.10.10"));
+            QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString(""));
+            QCOMPARE(backend.selectedConnection().value("notes").toString(), QString(""));
+
+            // Saved hosts referenced by domain name match via reverse DNS (PTR) and forward DNS.
+            backend.addConnection({
+                {"name", "NAS Domain"},
+                {"protocol", "web"},
+                {"host", "https://nas01.lab.local:5001"},
+                {"group", "Lab"},
+            });
+            backend.addConnection({
+                {"name", "RTR Domain"},
+                {"protocol", "ssh"},
+                {"host", "rtr-edge.lab.local"},
+                {"group", "Lab"},
+            });
+            disc->setForwardLookup([](const QString &host, std::function<void(const QStringList &)> cb) {
+                if (host == "rtr-edge.lab.local")
+                    cb({"192.168.10.12"});
+                else
+                    cb({});
+            });
+            disc->setHostIgnored("192.168.10.12", "cc:2d:e0:00:00:12", false);
+            QVERIFY(disc->startScan("192.168.10.8/29", false, ""));
+            QTRY_COMPARE(disc->savedCount(), 3);
+            QCOMPARE(disc->newCount(), 0);
+            QCOMPARE(disc->extraPortCount(), 0);
+
+            // Per-entry group assignment imports mixed destinations atomically (single Undo).
+            const QVariantList mixed{
+                QVariantMap{{"ip", "192.168.10.40"}, {"name", "ap-01"}, {"protocol", "web"}, {"port", 443}, {"useTls", true}, {"deviceType", "ap"}, {"group", "Network / AP"}},
+                QVariantMap{{"ip", "192.168.10.50"}, {"name", "prt-01"}, {"protocol", "web"}, {"port", 80}, {"useTls", false}, {"deviceType", "printer"}, {"group", "Office / Printers"}},
+            };
+            const int beforeCount = backend.totalCount();
+            QCOMPARE(backend.importDiscoveredHosts(mixed, "Fallback"), 2);
+            QCOMPARE(backend.totalCount(), beforeCount + 2);
+            QHash<QString, QString> groupByName;
+            for (const QVariant &v : backend.connections()) {
+                const QVariantMap m = v.toMap();
+                groupByName.insert(m.value("name").toString(), m.value("group").toString());
+            }
+            QCOMPARE(groupByName.value("ap-01"), QString("Network / AP"));
+            QCOMPARE(groupByName.value("prt-01"), QString("Office / Printers"));
+            backend.undo();
+            QCOMPARE(backend.totalCount(), beforeCount);
+
+            // HTTP/HTTPS deduplication: 80+443 -> only 443; 5000+5001 -> only 5001; 8006 stays distinct.
+            disc->setProbeRunner([](QObject *, const QString &ip, int port, int,
+                                    std::function<void(bool, const ServiceFingerprint &)> done) -> QObject * {
+                ServiceFingerprint fp;
+                fp.port = port;
+                fp.latencyMs = 3;
+                if (ip == "192.168.10.9" && (port == 80 || port == 443 || port == 8006)) {
+                    fp.protocol = "web";
+                    fp.useTls = (port != 80);
+                    done(true, fp);
+                } else if (ip == "192.168.10.13" && (port == 5000 || port == 5001)) {
+                    fp.protocol = "web";
+                    fp.useTls = (port == 5001);
+                    done(true, fp);
+                } else {
+                    done(false, fp);
+                }
+                return nullptr;
+            });
+            QVERIFY(disc->startScan("192.168.10.8/29", false, ""));
+            QVERIFY(!disc->scanning());
+            QHash<QString, QList<int>> candPorts;
+            for (const QVariant &v : disc->results()) {
+                const QVariantMap r = v.toMap();
+                QList<int> ports;
+                for (const QVariant &c : r.value("importCandidates").toList())
+                    ports.append(c.toMap().value("port").toInt());
+                candPorts.insert(r.value("ip").toString(), ports);
+                if (r.value("ip").toString() == "192.168.10.9")
+                    QCOMPARE(r.value("primaryPort").toInt(), 443);
+            }
+            QCOMPARE(candPorts.value("192.168.10.9"), (QList<int>{443, 8006}));
+            QCOMPARE(candPorts.value("192.168.10.13"), (QList<int>{5001}));
+
+            // Existing HTTPS :443 host does not turn HTTP :80 into an extra port.
+            backend.addConnection({{"name", "tls-only"}, {"protocol", "web"}, {"host", "https://192.168.10.9:443"}, {"group", "Lab"}});
+            backend.addConnection({{"name", "pve-ui"}, {"protocol", "web"}, {"host", "https://192.168.10.9:8006"}, {"group", "Lab"}});
+            QVERIFY(disc->startScan("192.168.10.8/29", false, ""));
+            for (const QVariant &v : disc->results()) {
+                const QVariantMap r = v.toMap();
+                if (r.value("ip").toString() == "192.168.10.9") {
+                    QCOMPARE(r.value("status").toString(), QString("saved"));
+                    QVERIFY(r.value("importCandidates").toList().isEmpty());
+                }
+            }
+        }
+        if (oldXdg.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldXdg);
+    }
+
+    void discoverDialogOpensWithoutWarnings() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.filePath("connections.json"), nullptr, nullptr, &translator);
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
+
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        engine.connect(&engine, &QQmlApplicationEngine::warnings, &engine, [&](const QList<QQmlError> &errs) {
+            for (const QQmlError &e : errs)
+                warnings << e.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *btn = window->findChild<QQuickItem *>("discoverButton");
+        QVERIFY(btn);
+        QMetaObject::invokeMethod(btn, "clicked");
+        auto *dlg = window->findChild<QObject *>("discoverDialog");
+        QVERIFY(dlg);
+        QTRY_VERIFY_WITH_TIMEOUT(dlg->property("opened").toBool(), 2000);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
 };

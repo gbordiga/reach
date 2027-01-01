@@ -158,6 +158,26 @@ bool loadAppState(const QString &statePath, AppState *out) {
         state.workspaceStates.insert(it.key(), ls);
     }
 
+    const QJsonObject discObj = obj.value(QStringLiteral("discoverySettings")).toObject();
+    for (auto it = discObj.constBegin(); it != discObj.constEnd(); ++it) {
+        if (!it.value().isObject())
+            continue;
+        const QJsonObject d = it.value().toObject();
+        DiscoverySettings ds;
+        ds.extendedPorts = d.value(QStringLiteral("extendedPorts")).toBool(false);
+        for (const QJsonValue &pv : d.value(QStringLiteral("customPorts")).toArray()) {
+            const int p = pv.toInt(0);
+            if (p >= 1 && p <= 65535 && !ds.customPorts.contains(p))
+                ds.customPorts.append(p);
+        }
+        for (const QJsonValue &iv : d.value(QStringLiteral("ignoredHosts")).toArray()) {
+            const QString key = iv.toString().trimmed().toLower();
+            if (!key.isEmpty())
+                ds.ignoredHosts.insert(key);
+        }
+        state.discoverySettings.insert(it.key(), ds);
+    }
+
     if (out)
         *out = state;
     return true;
@@ -224,6 +244,35 @@ static bool saveAppState(const QString &statePath, const AppState &state) {
         obj.insert(QStringLiteral("linkedWorkspaces"), linkedArr);
     if (!wsStatesObj.isEmpty())
         obj.insert(QStringLiteral("workspaceStates"), wsStatesObj);
+
+    if (!state.discoverySettings.isEmpty()) {
+        QJsonObject discObj;
+        for (auto it = state.discoverySettings.constBegin(); it != state.discoverySettings.constEnd(); ++it) {
+            const DiscoverySettings &ds = it.value();
+            if (!ds.extendedPorts && ds.customPorts.isEmpty() && ds.ignoredHosts.isEmpty())
+                continue;
+            QJsonObject d;
+            if (ds.extendedPorts)
+                d.insert(QStringLiteral("extendedPorts"), true);
+            if (!ds.customPorts.isEmpty()) {
+                QJsonArray pArr;
+                for (int p : ds.customPorts)
+                    pArr.append(p);
+                d.insert(QStringLiteral("customPorts"), pArr);
+            }
+            if (!ds.ignoredHosts.isEmpty()) {
+                QStringList ignored = ds.ignoredHosts.values();
+                std::sort(ignored.begin(), ignored.end());
+                QJsonArray iArr;
+                for (const QString &k : ignored)
+                    iArr.append(k);
+                d.insert(QStringLiteral("ignoredHosts"), iArr);
+            }
+            discObj.insert(it.key(), d);
+        }
+        if (!discObj.isEmpty())
+            obj.insert(QStringLiteral("discoverySettings"), discObj);
+    }
 
     QSaveFile file(statePath);
     file.setDirectWriteFallback(false);

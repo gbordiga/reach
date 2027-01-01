@@ -15,6 +15,7 @@
 #include "vncviewer.h"
 
 class FilePicker;
+class DiscoveryService;
 struct WorkspaceWriteResult;
 class Keyring;
 class QFileSystemWatcher;
@@ -71,6 +72,7 @@ class Backend : public QObject {
     Q_PROPERTY(int sidebarWidth READ sidebarWidth NOTIFY columnWidthsChanged)
     Q_PROPERTY(int inspectorWidth READ inspectorWidth NOTIFY columnWidthsChanged)
     Q_PROPERTY(QVariantMap connectionDefaults READ connectionDefaults NOTIFY connectionDefaultsChanged)
+    Q_PROPERTY(QObject *discovery READ discovery CONSTANT)
 
 public:
     explicit Backend(const QString &configPath = {}, FilePicker *picker = nullptr,
@@ -126,6 +128,7 @@ public:
     int sidebarWidth() const;
     int inspectorWidth() const;
     QVariantMap connectionDefaults() const { return m_defaults.toVariantMap(); }
+    QObject *discovery() const;
 
     // Workspace actions.
     Q_INVOKABLE QString createWorkspace(const QString &name, const QString &color = QStringLiteral("blue"),
@@ -180,6 +183,8 @@ public:
 
     // Host CRUD.
     Q_INVOKABLE QString addConnection(const QVariantMap &data, const QString &password = {});
+    Q_INVOKABLE int importDiscoveredHosts(const QVariantList &entries, const QString &groupPath = {});
+    Q_INVOKABLE int enrichDiscoveredHosts(const QVariantList &entries);
     Q_INVOKABLE bool updateConnection(const QString &id, const QVariantMap &data,
                                       const QString &password = {}, bool removePassword = false);
     Q_INVOKABLE bool deleteConnection(const QString &id);
@@ -290,6 +295,7 @@ private:
         Connected,
         Copied,
         Imported,
+        Enriched,
         ImportedWorkspace,
         ImportedWithSkipped,
         Exported,
@@ -331,6 +337,9 @@ private:
     void rebuildWorkspacesList();
     void rebuildCredentialsView();
     void rebuildView();
+    void syncDiscoveryWorkspace();
+    void syncDiscoveryHosts();
+    void persistDiscoverySettings();
     void rebuildGroupTree(const WorkspaceData &ws);
     QList<const Connection *> filteredAndSortedHosts(const WorkspaceData &ws) const;
     void rebuildHostRows(const WorkspaceData &ws, const QList<const Connection *> &hosts);
@@ -387,7 +396,10 @@ private:
 
     QList<WorkspaceData> m_workspaces;
     QHash<QString, LocalWorkspaceState> m_workspaceStates;
+    QHash<QString, DiscoverySettings> m_discoverySettings;
     QSet<QString> m_pendingWorkspaceStates;
+    DiscoveryService *m_discovery = nullptr;
+    bool m_syncingDiscovery = false;
     int m_activeWorkspaceIndex = 0;
     bool m_workspaceConflict = false;
     bool m_workspaceReloadFailed = false;

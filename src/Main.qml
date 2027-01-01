@@ -56,6 +56,7 @@ ApplicationWindow {
         || groupIconDialog.opened
         || rdpLoginDialog.opened || unreachableDialog.opened
         || groupDialog.opened || folderPickerDialog.opened || settingsDialog.opened
+        || discoverDialog.opened
     readonly property bool modalOpen: dialogOpen || importExportPopup.opened
         || workspacePopup.opened || hostsPane.menuOpen || groupContextMenu.opened
         || protoFilterMenu.opened || sortMenu.opened || help.opened
@@ -106,6 +107,7 @@ ApplicationWindow {
         if (connectionDialog.opened) return connectionDialog
         if (credentialDialog.opened) return credentialDialog
         if (workspaceDialog.opened) return workspaceDialog
+        if (discoverDialog.opened) return discoverDialog
         if (settingsDialog.opened) return settingsDialog
         if (importExportPopup.opened) return importExportPopup
         if (workspacePopup.opened) return workspacePopup
@@ -436,6 +438,7 @@ ApplicationWindow {
     Shortcut { sequence: "I"; enabled: !win.typing; onActivated: importExportPopup.openImport() }
     Shortcut { sequence: "Ctrl+I"; enabled: !win.modalOpen; onActivated: importExportPopup.openImport() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: !win.modalOpen; onActivated: importExportPopup.openExport() }
+    Shortcut { sequence: "Ctrl+Shift+D"; enabled: !win.dialogOpen; onActivated: discoverDialog.opened ? discoverDialog.close() : discoverDialog.openDialog() }
     Shortcut {
         sequence: "/"
         enabled: !win.typing
@@ -2385,6 +2388,44 @@ ApplicationWindow {
                                 }
 
                                 Button {
+                                    id: discoverBtn
+                                    objectName: "discoverButton"
+                                    flat: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: theme.spacePx(32)
+                                    implicitHeight: theme.spacePx(32)
+                                    topInset: 0
+                                    bottomInset: 0
+                                    leftInset: 0
+                                    rightInset: 0
+                                    padding: 0
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Discover hosts")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Discover hosts")
+                                    onClicked: discoverDialog.openDialog()
+                                    background: Rectangle {
+                                        implicitWidth: theme.spacePx(32)
+                                        implicitHeight: theme.spacePx(32)
+                                        radius: Math.min(4, theme.radius)
+                                        color: discoverBtn.down ? win.pressedBg : (discoverBtn.hovered ? win.hoverBg : "transparent")
+                                    }
+                                    contentItem: Item {
+                                        IconGlyph {
+                                            anchors.centerIn: parent
+                                            name: "radar"
+                                            size: 13
+                                            color: (backend.discovery && backend.discovery.scanning) ? theme.accent : theme.foreground
+                                        }
+                                    }
+                                }
+
+                                Button {
                                     id: checkVisibleBtn
                                     flat: true
                                     Layout.alignment: Qt.AlignVCenter
@@ -3625,6 +3666,7 @@ size: 28
     SettingsDialog { id: settingsDialog }
     WorkspaceDialog { id: workspaceDialog }
     ImportExportDialog { id: importExportPopup }
+    DiscoverDialog { id: discoverDialog }
     RdpLoginDialog { id: rdpLoginDialog }
     GroupDialog { id: groupDialog }
     FolderPickerDialog { id: folderPickerDialog }

@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "discovery_service.h"
 
 #include <QClipboard>
 #include <QDateTime>
@@ -159,9 +160,13 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         scheduleProbeNotify(true);
     });
 
+    m_discovery = new DiscoveryService(this);
+    connect(m_discovery, &DiscoveryService::settingsChanged, this, &Backend::persistDiscoverySettings);
+
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    syncDiscoveryWorkspace();
     syncFileWatcher();
     m_cachedTools = availableTools();
 }
@@ -178,6 +183,7 @@ void Backend::loadMultiWorkspaceStore() {
     m_precheckEnabled = m_defaults.precheckEnabled;
     m_probeTimeoutMs = m_defaults.probeTimeoutMs;
     m_workspaceStates = state.workspaceStates;
+    m_discoverySettings = state.discoverySettings;
 
     m_workspaces.clear();
     const QList<DiscoveredWorkspace> discovered = loadAllWorkspaces(m_workspacesDir, state, &m_workspaceStates);
@@ -377,6 +383,7 @@ bool Backend::reloadActiveWorkspaceFromDisk(bool fromWatcher) {
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    syncDiscoveryWorkspace();
     emit columnWidthsChanged();
     syncFileWatcher();
     setStatus(StatusKind::WorkspaceReloaded, false, {ws.meta.name});
@@ -410,6 +417,7 @@ void Backend::activateWorkspace(const std::function<void(AppState &)> &update) {
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
+    syncDiscoveryWorkspace();
     emit columnWidthsChanged();
     syncFileWatcher();
 }
@@ -2109,6 +2117,222 @@ QString Backend::addConnection(const QVariantMap &data, const QString &password)
     return c.id;
 }
 
+QObject *Backend::discovery() const {
+    return m_discovery;
+}
+
+static QList<ExistingHostRef> buildExistingHostRefs(const WorkspaceData &ws) {
+    QList<ExistingHostRef> refs;
+    refs.reserve(ws.hosts.size());
+    for (const Connection &h : ws.hosts) {
+        refs.append(ExistingHostRef{
+            h.id,
+            h.name,
+            h.probeHost(),
+            h.protocol,
+            h.effectivePort(),
+            h.group,
+            h.deviceType,
+            ws.resolveDeviceType(h),
+            h.notes,
+        });
+    }
+    return refs;
+}
+
+void Backend::syncDiscoveryWorkspace() {
+    if (!m_discovery || m_workspaces.isEmpty())
+        return;
+    const WorkspaceData &ws = currentWorkspace();
+    m_syncingDiscovery = true;
+    m_discovery->setWorkspaceContext(buildExistingHostRefs(ws), m_discoverySettings.value(ws.meta.id));
+    m_syncingDiscovery = false;
+}
+
+void Backend::syncDiscoveryHosts() {
+    if (!m_discovery || m_workspaces.isEmpty())
+        return;
+    m_discovery->setExistingHosts(buildExistingHostRefs(currentWorkspace()));
+}
+
+void Backend::persistDiscoverySettings() {
+    if (m_syncingDiscovery || !m_discovery || m_workspaces.isEmpty())
+        return;
+    const QString wsId = currentWorkspace().meta.id;
+    const DiscoverySettings ds = m_discovery->currentSettings();
+    m_discoverySettings.insert(wsId, ds);
+    if (!m_singleFileMode && !m_demoMode && !m_statePath.isEmpty()) {
+        saveState([wsId, ds](AppState &state) {
+            if (!ds.extendedPorts && ds.customPorts.isEmpty() && ds.ignoredHosts.isEmpty())
+                state.discoverySettings.remove(wsId);
+            else
+                state.discoverySettings.insert(wsId, ds);
+        });
+    }
+}
+
+int Backend::importDiscoveredHosts(const QVariantList &entries, const QString &groupPath) {
+    if (entries.isEmpty() || !ensureWritable())
+        return 0;
+
+    const QString cleanGroup = groupPath.startsWith(QStringLiteral("__")) ? QString() : groupPath.trimmed();
+    WorkspaceData &ws = currentWorkspace();
+    WorkspaceData before = ws;
+
+    int imported = 0;
+    QString firstNewId;
+    for (const QVariant &v : entries) {
+        const QVariantMap map = v.toMap();
+        const QString ip = map.value(QStringLiteral("ip")).toString().trimmed();
+        const QString proto = map.value(QStringLiteral("protocol")).toString().trimmed().toLower();
+        if (ip.isEmpty() || !Connection::isValidProtocol(proto))
+            continue;
+        const bool useTls = map.value(QStringLiteral("useTls"), proto == QStringLiteral("web")).toBool();
+        int port = map.value(QStringLiteral("port")).toInt(0);
+        if (port < 1 || port > 65535)
+            port = Connection::defaultPort(proto, useTls);
+
+        // Skip duplicates already present in the workspace.
+        bool exists = false;
+        for (const Connection &h : std::as_const(ws.hosts)) {
+            if (h.probeHost().compare(ip, Qt::CaseInsensitive) == 0
+                && h.protocol == proto && h.effectivePort() == port) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists)
+            continue;
+
+        Connection c;
+        c.id = Connection::newId();
+        c.protocol = proto;
+        c.host = (proto == QStringLiteral("web"))
+            ? QStringLiteral("%1://%2%3")
+                  .arg(useTls ? QStringLiteral("https") : QStringLiteral("http"), ip,
+                       ((useTls && port == 443) || (!useTls && port == 80))
+                           ? QString()
+                           : QStringLiteral(":%1").arg(port))
+            : ip;
+        c.port = (proto == QStringLiteral("web")) ? 0 : port;
+        c.useTls = useTls;
+        const QString rawName = map.value(QStringLiteral("name")).toString().trimmed();
+        c.name = rawName.isEmpty() ? ip : rawName;
+        const QString entryGroup = map.contains(QStringLiteral("group"))
+            ? map.value(QStringLiteral("group")).toString().trimmed()
+            : cleanGroup;
+        c.group = entryGroup.startsWith(QStringLiteral("__")) ? QString() : entryGroup;
+        const QString dt = map.value(QStringLiteral("deviceType")).toString().trimmed().toLower();
+        if (Connection::isValidDeviceType(dt))
+            c.deviceType = dt;
+        if (proto == QStringLiteral("ssh")) {
+            c.credentialMode = m_defaults.sshCredentialMode;
+            c.extraArgs = m_defaults.sshExtraArgs;
+        } else if (proto == QStringLiteral("rdp")) {
+            c.credentialMode = m_defaults.rdpCredentialMode;
+            c.fullscreen = m_defaults.rdpFullscreen;
+            c.dynamicRes = m_defaults.rdpDynamicRes;
+            c.audio = m_defaults.rdpAudio;
+            c.ignoreCert = m_defaults.rdpIgnoreCert;
+        } else if (proto == QStringLiteral("vnc")) {
+            c.credentialMode = m_defaults.vncCredentialMode;
+            c.ignoreCert = m_defaults.vncIgnoreCert;
+        } else if (proto == QStringLiteral("web")) {
+            c.ignoreCert = m_defaults.webIgnoreCert;
+        }
+
+        ws.hosts.append(c);
+        if (firstNewId.isEmpty())
+            firstNewId = c.id;
+        ++imported;
+    }
+
+    if (imported == 0)
+        return 0;
+    if (!commitEdit(std::move(before)))
+        return 0;
+    if (!firstNewId.isEmpty())
+        m_selectedId = firstNewId;
+    rebuildWorkspacesList();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::Imported, false, {}, imported);
+    return imported;
+}
+
+int Backend::enrichDiscoveredHosts(const QVariantList &entries) {
+    if (entries.isEmpty() || !ensureWritable())
+        return 0;
+
+    WorkspaceData &ws = currentWorkspace();
+    WorkspaceData before = ws;
+    int enriched = 0;
+    QString firstId;
+
+    for (const QVariant &v : entries) {
+        const QVariantMap map = v.toMap();
+        const QString id = map.value(QStringLiteral("id")).toString().trimmed();
+        if (id.isEmpty())
+            continue;
+        auto it = std::find_if(ws.hosts.begin(), ws.hosts.end(),
+                               [&](const Connection &h) { return h.id == id; });
+        if (it == ws.hosts.end())
+            continue;
+
+        bool changed = false;
+        const QString newType = map.value(QStringLiteral("deviceType")).toString().trimmed().toLower();
+        if (!newType.isEmpty() && Connection::isValidDeviceType(newType) && it->deviceType.isEmpty()) {
+            it->deviceType = newType;
+            changed = true;
+        }
+        const QString newName = map.value(QStringLiteral("name")).toString().trimmed();
+        if (!newName.isEmpty()) {
+            const QString curName = it->name.trimmed();
+            const QString curHost = it->probeHost();
+            if (curName.isEmpty() || curName.compare(curHost, Qt::CaseInsensitive) == 0) {
+                it->name = newName;
+                changed = true;
+            }
+        }
+        const QStringList noteLines = map.value(QStringLiteral("appendNotes")).toStringList();
+        if (!noteLines.isEmpty()) {
+            QStringList toAppend;
+            const QString existingLower = it->notes.toLower();
+            for (const QString &line : noteLines) {
+                const QString clean = line.trimmed();
+                const int colon = clean.indexOf(QLatin1Char(':'));
+                const QString val = (colon >= 0 ? clean.mid(colon + 1) : clean).trimmed().toLower();
+                if (!val.isEmpty() && !existingLower.contains(val))
+                    toAppend.append(clean);
+            }
+            if (!toAppend.isEmpty()) {
+                if (!it->notes.trimmed().isEmpty() && !it->notes.endsWith(QLatin1Char('\n')))
+                    it->notes.append(QLatin1Char('\n'));
+                it->notes.append(toAppend.join(QLatin1Char('\n')));
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            if (firstId.isEmpty())
+                firstId = it->id;
+            ++enriched;
+        }
+    }
+
+    if (enriched == 0)
+        return 0;
+    if (!commitEdit(std::move(before)))
+        return 0;
+    if (!firstId.isEmpty())
+        m_selectedId = firstId;
+    rebuildWorkspacesList();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::Enriched, false, {}, enriched);
+    return enriched;
+}
+
 bool Backend::updateConnection(const QString &id, const QVariantMap &data,
                                const QString &password, bool removePassword) {
     if (!ensureWritable())
@@ -3501,6 +3725,9 @@ void Backend::refreshStatusText() {
         break;
     case StatusKind::Imported:
         m_statusMessage = tr("Imported %Ln hosts", "", m_statusCount);
+        break;
+    case StatusKind::Enriched:
+        m_statusMessage = tr("Enriched %Ln hosts", "", m_statusCount);
         break;
     case StatusKind::ImportedWorkspace:
         m_statusMessage = tr("Imported %1 hosts and %2 credentials").arg(m_statusCount).arg(m_statusCount2);

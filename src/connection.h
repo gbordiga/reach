@@ -173,11 +173,18 @@ struct LocalWorkspaceState {
     QSet<QString> localKeyringIds;         // credentialId or hostId saved in this machine's keyring
 };
 
+struct DiscoverySettings {
+    bool extendedPorts = false;
+    QList<int> customPorts;
+    QSet<QString> ignoredHosts; // lowercase IP or normalized MAC
+};
+
 struct AppState {
     QString activeWorkspaceId;
     ConnectionDefaults connectionDefaults;
     QList<LinkedWorkspaceEntry> linkedWorkspaces;
     QHash<QString, LocalWorkspaceState> workspaceStates; // keyed by workspaceId
+    QHash<QString, DiscoverySettings> discoverySettings; // keyed by workspaceId
 };
 
 struct WorkspaceData {

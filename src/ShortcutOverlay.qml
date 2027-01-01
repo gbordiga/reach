@@ -154,6 +154,7 @@ Popup {
                 groupTitle: qsTr("APP & WINDOW")
                 items: [
                     { keys: "I / Ctrl+I", action: qsTr("Import (JSON, SSH config, .rtsz)") },
+                    { keys: "Ctrl+Shift+D", action: qsTr("Discover hosts on local network") },
                     { keys: "Ctrl+Shift+E", action: qsTr("Export (JSON or SSH config)") },
                     { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "? / F1 / Ctrl+?", action: qsTr("Show or hide the shortcuts") },

@@ -253,4 +253,5 @@ void Backend::rebuildView() {
     emit connectionsChanged();
     if (previous != m_selectedId || selectedVisible)
         emit selectionChanged();
+    syncDiscoveryHosts();
 }
