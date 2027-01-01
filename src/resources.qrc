@@ -21,6 +21,7 @@
         <file alias="ViewerToolbar.qml">ViewerToolbar.qml</file>
         <file alias="VncViewerWindow.qml">VncViewerWindow.qml</file>
         <file alias="RdpViewerWindow.qml">RdpViewerWindow.qml</file>
+        <file alias="ToolTipStyle.qml">ToolTipStyle.qml</file>
         <file alias="uplink.svg">../share/uplink.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/it.json">i18n/it.json</file>

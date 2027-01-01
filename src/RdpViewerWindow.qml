@@ -55,6 +55,8 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    ToolTipStyle {}
+
     function toggleFullscreen() {
         if (isFullscreen)
             showNormal()
