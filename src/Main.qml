@@ -40,6 +40,8 @@ ApplicationWindow {
     readonly property color okColor: theme.colors.green || "#587539"
     readonly property color warnColor: theme.colors.orange || "#b15c00"
 
+    property string sidebarLens: "groups" // groups | subnets | types
+
     readonly property bool isCredView: backend.viewMode === "credentials"
     readonly property bool compactWidth: win.width < 1040
     readonly property bool ultraCompact: win.width < 840
@@ -254,6 +256,8 @@ ApplicationWindow {
     }
 
     function activeViewTitle() {
+        if (backend.subnetFilter === "__hostnames__") return qsTr("Hostnames")
+        if (backend.subnetFilter !== "") return backend.subnetFilter
         if (backend.groupFilter === "__favorites__") return qsTr("Favorites")
         if (backend.groupFilter === "__recent__") return qsTr("Recent")
         if (backend.groupFilter === "__all__") return qsTr("All hosts")
@@ -1431,19 +1435,60 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 8
                                 Layout.rightMargin: 4
-                                spacing: 4
+                                spacing: 2
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("GROUPS")
+                                    text: win.sidebarLens === "subnets"
+                                        ? qsTr("SUBNETS")
+                                        : (win.sidebarLens === "types" ? qsTr("TYPES") : qsTr("GROUPS"))
                                     font.pixelSize: theme.fontPx(10)
                                     font.bold: true
                                     font.letterSpacing: 0.9
                                     color: win.mutedColor
+                                    elide: Text.ElideRight
+                                }
+
+                                Repeater {
+                                    model: [
+                                        { key: "groups", icon: "folder", tip: qsTr("Groups") },
+                                        { key: "subnets", icon: "network", tip: qsTr("Subnets") },
+                                        { key: "types", icon: "grid", tip: qsTr("Device types") }
+                                    ]
+                                    delegate: Button {
+                                        required property var modelData
+                                        readonly property bool active: win.sidebarLens === modelData.key
+                                        objectName: "sidebarLens_" + modelData.key
+                                        flat: true
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        padding: 0; leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                                        leftInset: 0; rightInset: 0; topInset: 0; bottomInset: 0
+                                        focusPolicy: Qt.NoFocus
+                                        Accessible.name: modelData.tip
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: modelData.tip
+                                        onClicked: win.sidebarLens = modelData.key
+                                        background: Rectangle {
+                                            implicitWidth: 22
+                                            implicitHeight: 22
+                                            radius: Math.min(4, theme.radius)
+                                            color: active ? win.selectionColor : (parent.hovered ? win.hoverBg : "transparent")
+                                        }
+                                        contentItem: Item {
+                                            IconGlyph {
+                                                anchors.centerIn: parent
+                                                name: modelData.icon
+                                                size: 12
+                                                color: active ? theme.accent : win.mutedColor
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Button {
                                     objectName: "newFolderButton"
+                                    visible: win.sidebarLens === "groups"
                                     flat: true
                                     implicitWidth: 24
                                     implicitHeight: 24
@@ -1463,6 +1508,7 @@ ApplicationWindow {
                             }
 
                             ListView {
+                                visible: win.sidebarLens === "groups"
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
@@ -1608,6 +1654,110 @@ ApplicationWindow {
                                     anchors.topMargin: 16
                                     visible: backend.groupTree.length === 0
                                     text: qsTr("No groups yet")
+                                    font.pixelSize: theme.fontPx(12)
+                                    color: win.mutedColor
+                                }
+                            }
+
+                            ListView {
+                                id: subnetSidebarList
+                                objectName: "subnetSidebarList"
+                                visible: win.sidebarLens === "subnets"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 1
+                                model: backend.subnetTree
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool active: backend.subnetFilter === modelData.key
+                                    width: ListView.view.width
+                                    height: theme.spacePx(30)
+                                    radius: Math.min(4, theme.radius)
+                                    color: active ? win.selectionColor : (subHover.hovered ? win.hoverBg : "transparent")
+                                    HoverHandler { id: subHover }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: backend.setSubnetFilter(active ? "" : modelData.key)
+                                    }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 7
+                                        IconGlyph { name: modelData.isHostnames ? "link" : "network"; size: 13; color: active ? theme.accent : win.mutedColor }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.label
+                                            font.family: modelData.isHostnames ? Qt.application.font.family : theme.monoFont
+                                            font.pixelSize: theme.fontPx(modelData.isHostnames ? 12 : 11.5)
+                                            font.bold: active
+                                            elide: Text.ElideRight
+                                        }
+                                        Label { text: String(modelData.count); font.family: theme.monoFont; font.pixelSize: theme.fontPx(10); color: active ? theme.foreground : win.mutedColor }
+                                    }
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.top: parent.top
+                                    anchors.topMargin: 16
+                                    visible: backend.subnetTree.length === 0
+                                    text: qsTr("No subnets yet")
+                                    font.pixelSize: theme.fontPx(12)
+                                    color: win.mutedColor
+                                }
+                            }
+
+                            ListView {
+                                id: typeSidebarList
+                                objectName: "typeSidebarList"
+                                visible: win.sidebarLens === "types"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 1
+                                model: backend.deviceTypeTree
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool active: backend.deviceTypeFilter === modelData.key
+                                    width: ListView.view.width
+                                    height: theme.spacePx(30)
+                                    radius: Math.min(4, theme.radius)
+                                    color: active ? win.selectionColor : (typHover.hovered ? win.hoverBg : "transparent")
+                                    HoverHandler { id: typHover }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            backend.setSubnetFilter("")
+                                            backend.setDeviceTypeFilter(active ? "all" : modelData.key)
+                                        }
+                                    }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 7
+                                        IconGlyph { name: modelData.key === "__untyped__" ? "grid" : win.deviceIcon(modelData.key); size: 13; color: active ? theme.accent : win.mutedColor }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.key === "__untyped__" ? qsTr("Other") : win.deviceTypeName(modelData.key)
+                                            font.pixelSize: theme.fontPx(12)
+                                            font.bold: active
+                                            elide: Text.ElideRight
+                                        }
+                                        Label { text: String(modelData.count); font.family: theme.monoFont; font.pixelSize: theme.fontPx(10); color: active ? theme.foreground : win.mutedColor }
+                                    }
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.top: parent.top
+                                    anchors.topMargin: 16
+                                    visible: backend.deviceTypeTree.length === 0
+                                    text: qsTr("No hosts yet")
                                     font.pixelSize: theme.fontPx(12)
                                     color: win.mutedColor
                                 }

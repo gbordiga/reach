@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QHostAddress>
 #include <algorithm>
 
 namespace {
@@ -24,6 +25,16 @@ QVariantMap hostRow(const QVariant &entry) {
     QVariantMap row = entry.toMap();
     row.insert(QStringLiteral("rowType"), QStringLiteral("host"));
     return row;
+}
+
+QString subnetKeyForHost(const Connection &c) {
+    const QString target = c.probeHost().trimmed();
+    bool ok = false;
+    const quint32 ip = QHostAddress(target).toIPv4Address(&ok);
+    if (!ok)
+        return QStringLiteral("__hostnames__");
+    const QHostAddress network(ip & 0xFFFFFF00u);
+    return network.toString() + QStringLiteral("/24");
 }
 
 } // namespace
@@ -90,6 +101,66 @@ void Backend::rebuildGroupTree(const WorkspaceData &ws) {
         if (!hidden)
             m_groupTree.append(row);
     }
+
+    // Build subnet (/24 buckets + hostnames) and device-type sidebar trees.
+    QHash<QString, int> subnetCounts;
+    QHash<QString, int> typeCounts;
+    for (const Connection &host : ws.hosts) {
+        ++subnetCounts[subnetKeyForHost(host)];
+        const QString effType = ws.resolveDeviceType(host);
+        ++typeCounts[effType.isEmpty() ? QStringLiteral("__untyped__") : effType];
+    }
+
+    QList<QPair<quint32, QVariantMap>> subnets;
+    bool hasHostnames = false;
+    int hostnameCount = 0;
+    for (auto it = subnetCounts.constBegin(); it != subnetCounts.constEnd(); ++it) {
+        if (it.key() == QStringLiteral("__hostnames__")) {
+            hasHostnames = true;
+            hostnameCount = it.value();
+            continue;
+        }
+        const QString netStr = it.key().section(QLatin1Char('/'), 0, 0);
+        const quint32 sortVal = QHostAddress(netStr).toIPv4Address();
+        subnets.append(qMakePair(sortVal, QVariantMap{
+            {QStringLiteral("key"), it.key()},
+            {QStringLiteral("label"), it.key()},
+            {QStringLiteral("count"), it.value()},
+            {QStringLiteral("isHostnames"), false},
+        }));
+    }
+    std::sort(subnets.begin(), subnets.end(), [](const auto &a, const auto &b) {
+        return a.first < b.first;
+    });
+    m_subnetTree.clear();
+    for (const auto &entry : std::as_const(subnets))
+        m_subnetTree.append(entry.second);
+    if (hasHostnames) {
+        m_subnetTree.append(QVariantMap{
+            {QStringLiteral("key"), QStringLiteral("__hostnames__")},
+            {QStringLiteral("label"), tr("Hostnames")},
+            {QStringLiteral("count"), hostnameCount},
+            {QStringLiteral("isHostnames"), true},
+        });
+    }
+
+    m_deviceTypeTree.clear();
+    const QStringList typeOrder = Connection::deviceTypes();
+    for (const QString &dt : typeOrder) {
+        const int count = typeCounts.value(dt);
+        if (count <= 0)
+            continue;
+        m_deviceTypeTree.append(QVariantMap{
+            {QStringLiteral("key"), dt},
+            {QStringLiteral("count"), count},
+        });
+    }
+    if (typeCounts.value(QStringLiteral("__untyped__")) > 0) {
+        m_deviceTypeTree.append(QVariantMap{
+            {QStringLiteral("key"), QStringLiteral("__untyped__")},
+            {QStringLiteral("count"), typeCounts.value(QStringLiteral("__untyped__"))},
+        });
+    }
 }
 
 QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &ws) const {
@@ -97,7 +168,16 @@ QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &w
     for (const Connection &c : ws.hosts) {
         if (m_protocolFilter != QStringLiteral("all") && c.protocol != m_protocolFilter)
             continue;
-        if (m_deviceTypeFilter != QStringLiteral("all") && ws.resolveDeviceType(c) != m_deviceTypeFilter)
+        if (m_deviceTypeFilter != QStringLiteral("all")) {
+            const QString effType = ws.resolveDeviceType(c);
+            if (m_deviceTypeFilter == QStringLiteral("__untyped__")) {
+                if (!effType.isEmpty())
+                    continue;
+            } else if (effType != m_deviceTypeFilter) {
+                continue;
+            }
+        }
+        if (!m_subnetFilter.isEmpty() && subnetKeyForHost(c) != m_subnetFilter)
             continue;
         if (!hostMatchesGroupFilter(c, m_groupFilter))
             continue;

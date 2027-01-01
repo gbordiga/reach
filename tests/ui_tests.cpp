@@ -1416,6 +1416,44 @@ private slots:
         QCOMPARE(backend.sectionOnlineCount(QStringLiteral("group:Batch")), 50);
     }
 
+    void sidebarSubnetAndTypeTrees() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("connections.json"));
+        backend.addConnection({{"name", "pve01"}, {"protocol", "web"}, {"host", "https://192.168.1.20:8006"}, {"deviceType", "hypervisor"}});
+        backend.addConnection({{"name", "srv-a"}, {"protocol", "ssh"}, {"host", "192.168.1.10"}, {"deviceType", "server"}});
+        backend.addConnection({{"name", "vpn-box"}, {"protocol", "ssh"}, {"host", "10.0.0.5"}, {"deviceType", "server"}});
+        backend.addConnection({{"name", "cloud-app"}, {"protocol", "web"}, {"host", "https://app.example.com"}});
+
+        const QVariantList subnets = backend.subnetTree();
+        QCOMPARE(subnets.size(), 3);
+        QCOMPARE(subnets[0].toMap().value("key").toString(), QString("10.0.0.0/24"));
+        QCOMPARE(subnets[0].toMap().value("count").toInt(), 1);
+        QCOMPARE(subnets[1].toMap().value("key").toString(), QString("192.168.1.0/24"));
+        QCOMPARE(subnets[1].toMap().value("count").toInt(), 2);
+        QCOMPARE(subnets[2].toMap().value("key").toString(), QString("__hostnames__"));
+        QCOMPARE(subnets[2].toMap().value("count").toInt(), 1);
+
+        backend.setSubnetFilter("192.168.1.0/24");
+        QCOMPARE(backend.filteredCount(), 2);
+        backend.setSubnetFilter("__hostnames__");
+        QCOMPARE(backend.filteredCount(), 1);
+        backend.setSubnetFilter("");
+        QCOMPARE(backend.filteredCount(), 4);
+
+        const QVariantList types = backend.deviceTypeTree();
+        QHash<QString, int> typeCounts;
+        for (const QVariant &v : types)
+            typeCounts.insert(v.toMap().value("key").toString(), v.toMap().value("count").toInt());
+        QCOMPARE(typeCounts.value("server"), 2);
+        QCOMPARE(typeCounts.value("hypervisor"), 1);
+        QCOMPARE(typeCounts.value("__untyped__"), 1);
+
+        backend.setDeviceTypeFilter("__untyped__");
+        QCOMPARE(backend.filteredCount(), 1);
+        backend.setDeviceTypeFilter("all");
+        QCOMPARE(backend.filteredCount(), 4);
+    }
+
 };
 
 QTEST_MAIN(UiTests)

@@ -393,6 +393,7 @@ void Backend::activateWorkspace(const std::function<void(AppState &)> &update) {
     m_groupFilter = QStringLiteral("__all__");
     m_protocolFilter = QStringLiteral("all");
     m_deviceTypeFilter = QStringLiteral("all");
+    m_subnetFilter.clear();
     m_searchQuery.clear();
     m_credentialSearchQuery.clear();
     m_selectedId.clear();
@@ -1700,7 +1701,8 @@ void Backend::setProtocolFilter(const QString &protocol) {
 
 void Backend::setDeviceTypeFilter(const QString &deviceType) {
     const QString raw = deviceType.trimmed().toLower();
-    const QString normalized = (raw.isEmpty() || raw == QStringLiteral("all") || !Connection::deviceTypes().contains(raw))
+    const QString normalized = (raw.isEmpty() || raw == QStringLiteral("all")
+                                || (raw != QStringLiteral("__untyped__") && !Connection::deviceTypes().contains(raw)))
         ? QStringLiteral("all")
         : raw;
     if (m_deviceTypeFilter == normalized)
@@ -1710,9 +1712,25 @@ void Backend::setDeviceTypeFilter(const QString &deviceType) {
     rebuildView();
 }
 
+void Backend::setSubnetFilter(const QString &subnet) {
+    const QString normalized = subnet.trimmed();
+    if (m_subnetFilter == normalized)
+        return;
+    m_subnetFilter = normalized;
+    if (!m_subnetFilter.isEmpty()) {
+        m_groupFilter = QStringLiteral("__all__");
+        m_deviceTypeFilter = QStringLiteral("all");
+    }
+    emit filterChanged();
+    rebuildView();
+    setViewMode(QStringLiteral("hosts"));
+}
+
 void Backend::setGroupFilter(const QString &group) {
     const QString normalized = group.isEmpty() ? QStringLiteral("__all__") : group;
-    if (m_groupFilter != normalized) {
+    const bool subnetCleared = !m_subnetFilter.isEmpty();
+    m_subnetFilter.clear();
+    if (m_groupFilter != normalized || subnetCleared) {
         m_groupFilter = normalized;
         emit filterChanged();
         rebuildView();
@@ -2000,6 +2018,7 @@ void Backend::clearFilters() {
     m_searchQuery.clear();
     m_protocolFilter = QStringLiteral("all");
     m_deviceTypeFilter = QStringLiteral("all");
+    m_subnetFilter.clear();
     m_groupFilter = QStringLiteral("__all__");
     emit filterChanged();
     rebuildView();

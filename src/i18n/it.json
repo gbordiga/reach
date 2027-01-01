@@ -526,5 +526,14 @@
   "Uplink Workspace JSON": "JSON workspace Uplink",
   "Minimize": "Riduci a icona",
   "Maximize": "Ingrandisci",
-  "Restore": "Ripristina"
+  "Restore": "Ripristina",
+  "Device types": "Tipi di dispositivo",
+  "Groups": "Gruppi",
+  "Hostnames": "Domini",
+  "No hosts yet": "Nessun host ancora",
+  "No subnets yet": "Nessuna subnet ancora",
+  "Other": "Altro",
+  "SUBNETS": "SUBNET",
+  "Subnets": "Subnet",
+  "TYPES": "TIPI"
 }
