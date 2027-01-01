@@ -99,6 +99,7 @@ public:
     Q_INVOKABLE void refreshLocalSubnets();
     Q_INVOKABLE QVariantMap previewCidr(const QString &cidr) const;
     Q_INVOKABLE bool startScan(const QString &cidr, bool extendedPorts, const QString &customPortsText);
+    Q_INVOKABLE bool startScanTargets(const QStringList &targets, bool extendedPorts = false);
     Q_INVOKABLE void stopScan();
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE void setHostIgnored(const QString &ip, const QString &mac, bool ignored);

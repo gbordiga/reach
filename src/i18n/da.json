@@ -575,5 +575,15 @@
   "New details found for %Ln saved hosts": {
     "one": "Nye detaljer fundet for %Ln gemt vært",
     "other": "Nye detaljer fundet for %Ln gemte værter"
+  },
+  "Check selected": "Tjek valgte",
+  "Delete (%1)": "Slet (%1)",
+  "No valid hosts to scan.": "Ingen gyldige værter at scanne.",
+  "Scan & enrich services…": "Scan og berig tjenester…",
+  "Scan for other services…": "Scan efter andre tjenester…",
+  "Set device type": "Angiv enhedstype",
+  "%Ln hosts selected": {
+    "one": "%Ln vært valgt",
+    "other": "%Ln værter valgt"
   }
 }

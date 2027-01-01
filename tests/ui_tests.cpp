@@ -1842,6 +1842,69 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
+    void multiSelectBatchActionsAndHostScan() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("connections.json"));
+        const QString h1 = backend.addConnection({{"name", "node-a"}, {"protocol", "ssh"}, {"host", "192.168.10.21"}, {"group", "A"}});
+        const QString h2 = backend.addConnection({{"name", "node-b"}, {"protocol", "ssh"}, {"host", "192.168.10.22"}, {"group", "B"}});
+        const QString h2Web = backend.addConnection({{"name", "node-b"}, {"protocol", "web"}, {"host", "https://192.168.10.22:8006"}, {"group", "B"}});
+
+        // Batch move moves selected hosts atomically.
+        QCOMPARE(backend.moveConnectionsToGroup({h1, h2}, "Prod"), 2);
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Prod"));
+        backend.setSelectedId(h2);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Prod"));
+        backend.setSelectedId(h2Web);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("B"));
+        backend.undo();
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("A"));
+
+        // Batch device type updates selected hosts atomically.
+        QCOMPARE(backend.setConnectionsDeviceType({h1, h2}, "hypervisor"), 2);
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString("hypervisor"));
+        backend.setSelectedId(h2);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString("hypervisor"));
+        backend.setSelectedId(h2Web);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString(""));
+        backend.undo();
+        backend.setSelectedId(h2Web);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString(""));
+
+        // probeHostsForIds deduplicates same-device targets.
+        QCOMPARE(backend.probeHostsForIds({h1, h2, h2Web}), (QStringList{"192.168.10.21", "192.168.10.22"}));
+
+        // DiscoveryService::startScanTargets scans only the requested host(s).
+        auto *disc = qobject_cast<DiscoveryService *>(backend.discovery());
+        QVERIFY(disc);
+        disc->setProbeRunner([](QObject *, const QString &ip, int port, int,
+                                std::function<void(bool, const ServiceFingerprint &)> done) -> QObject * {
+            ServiceFingerprint fp;
+            fp.port = port;
+            fp.latencyMs = 2;
+            if (ip == "192.168.10.21" && (port == 22 || port == 443)) {
+                fp.protocol = (port == 22) ? "ssh" : "web";
+                fp.useTls = (port == 443);
+                done(true, fp);
+            } else {
+                done(false, fp);
+            }
+            return nullptr;
+        });
+        QVERIFY(disc->startScanTargets({"192.168.10.21"}, false));
+        QVERIFY(!disc->scanning());
+        QCOMPARE(disc->foundCount(), 1);
+        QCOMPARE(disc->extraPortCount(), 1);
+
+        // Batch delete removes selected hosts in one Undo step.
+        QCOMPARE(backend.deleteConnections({h1, h2}), 2);
+        QCOMPARE(backend.totalCount(), 1);
+        backend.undo();
+        QCOMPARE(backend.totalCount(), 3);
+    }
+
 };
 
 QTEST_MAIN(UiTests)

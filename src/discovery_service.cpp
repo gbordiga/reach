@@ -305,6 +305,118 @@ bool DiscoveryService::startScan(const QString &cidr, bool extendedPorts, const 
     return true;
 }
 
+bool DiscoveryService::startScanTargets(const QStringList &targets, bool extendedPorts) {
+    QStringList ips;
+    QStringList domains;
+    for (const QString &raw : targets) {
+        const QString clean = stripTrailingDot(raw);
+        if (clean.isEmpty())
+            continue;
+        if (isIpv4Literal(clean)) {
+            if (!ips.contains(clean))
+                ips.append(clean);
+        } else {
+            const QString lower = clean.toLower();
+            if (!domains.contains(lower))
+                domains.append(lower);
+        }
+    }
+    if (ips.isEmpty() && domains.isEmpty()) {
+        setError(tr("No valid hosts to scan."));
+        return false;
+    }
+
+    stopScan();
+    clearError();
+
+    m_extendedPorts = extendedPorts;
+    const QList<int> ports = discoveryPorts(m_extendedPorts, parseCustomPorts(m_customPortsText));
+    m_arpTable = m_arpReader ? m_arpReader() : QHash<QString, QString>();
+    m_hosts.clear();
+    m_resolvedExistingIps.clear();
+    m_forwardRequestedHosts.clear();
+    m_remainingPortsPerHost.clear();
+    m_queue.clear();
+
+    auto enqueueIp = [&](const QString &ip) {
+        if (m_remainingPortsPerHost.contains(ip))
+            return;
+        m_remainingPortsPerHost.insert(ip, ports.size());
+        m_totalHosts += 1;
+        m_totalTargets += ports.size();
+        for (int port : ports)
+            m_queue.append(qMakePair(ip, port));
+    };
+
+    m_totalTargets = 0;
+    m_scannedTargets = 0;
+    m_totalHosts = 0;
+    m_scannedHosts = 0;
+    for (const QString &ip : std::as_const(ips))
+        enqueueIp(ip);
+
+    const int totalRequested = ips.size() + domains.size();
+    m_targetCidr = (totalRequested == 1)
+        ? (ips.isEmpty() ? domains.constFirst() : ips.constFirst())
+        : tr("%Ln hosts", "", totalRequested);
+    m_scanning = true;
+    m_scanCompleted = false;
+    ++m_generation;
+
+    emit targetCidrChanged();
+    emit scanningChanged();
+    emit progressChanged();
+    rebuildResults();
+    resolveExistingHostnames();
+
+    if (domains.isEmpty()) {
+        launchQueuedProbes();
+        return true;
+    }
+
+    if (!m_forwardLookup) {
+        if (m_queue.isEmpty())
+            finishScan();
+        else
+            launchQueuedProbes();
+        return true;
+    }
+
+    const quint64 gen = m_generation;
+    const QPointer<DiscoveryService> self(this);
+    auto pending = std::make_shared<int>(domains.size());
+    for (const QString &domain : std::as_const(domains)) {
+        m_forwardLookup(domain, [self, gen, domain, ports, pending](const QStringList &resolved) {
+            if (!self || self->m_generation != gen)
+                return;
+            if (!resolved.isEmpty()) {
+                QSet<QString> &set = self->m_resolvedExistingIps[domain];
+                for (const QString &ip : resolved) {
+                    set.insert(ip);
+                    if (!self->m_remainingPortsPerHost.contains(ip)) {
+                        self->m_remainingPortsPerHost.insert(ip, ports.size());
+                        self->m_totalHosts += 1;
+                        self->m_totalTargets += ports.size();
+                        for (int port : ports)
+                            self->m_queue.append(qMakePair(ip, port));
+                    }
+                }
+                self->m_progressDirty = true;
+            }
+            *pending -= 1;
+            if (!self->m_queue.isEmpty()) {
+                self->launchQueuedProbes();
+                self->scheduleFlush(false);
+            } else if (*pending <= 0 && self->m_activeProbes.isEmpty()) {
+                self->finishScan();
+            }
+        });
+    }
+    if (!m_queue.isEmpty())
+        launchQueuedProbes();
+    return true;
+}
+
 void DiscoveryService::resolveExistingHostnames() {
     if (!m_forwardLookup)
         return;

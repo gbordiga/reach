@@ -18,9 +18,10 @@ Dialog {
         radius: theme.radius
     }
 
-    // Modes: "host" | "group" | "select"
+    // Modes: "host" | "hosts" | "group" | "select"
     property string mode: "host"
     property string targetId: ""
+    property var targetIds: []
     property string targetName: ""
     property string currentPath: ""
     property string selectedPath: ""
@@ -66,9 +67,23 @@ Dialog {
     function openForHost(hostId, hostName, curGroup) {
         mode = "host"
         targetId = hostId || ""
+        targetIds = []
         targetName = hostName || ""
         currentPath = curGroup || ""
         selectedPath = currentPath
+        creatingInline = false
+        inlineFolderField.text = ""
+        rebuildModel()
+        open()
+    }
+
+    function openForHosts(hostIds) {
+        mode = "hosts"
+        targetId = ""
+        targetIds = hostIds || []
+        targetName = qsTr("%Ln hosts selected", "", targetIds.length)
+        currentPath = ""
+        selectedPath = ""
         creatingInline = false
         inlineFolderField.text = ""
         rebuildModel()
@@ -119,6 +134,8 @@ Dialog {
         selectedPath = path
         if (mode === "host")
             backend.moveConnectionToGroup(targetId, selectedPath)
+        else if (mode === "hosts")
+            backend.moveConnectionsToGroup(targetIds, selectedPath)
         else if (mode === "group")
             backend.moveGroup(targetId, selectedPath)
         else

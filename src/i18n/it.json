@@ -583,5 +583,16 @@
     "one": "Nuovi dettagli per %Ln host salvato",
     "many": "Nuovi dettagli per %Ln host salvati",
     "other": "Nuovi dettagli per %Ln host salvati"
+  },
+  "Check selected": "Verifica selezionati",
+  "Delete (%1)": "Elimina (%1)",
+  "No valid hosts to scan.": "Nessun host valido da scansionare.",
+  "Scan & enrich services…": "Cerca e arricchisci servizi…",
+  "Scan for other services…": "Cerca altri servizi…",
+  "Set device type": "Imposta tipo dispositivo",
+  "%Ln hosts selected": {
+    "one": "%Ln host selezionato",
+    "many": "%Ln host selezionati",
+    "other": "%Ln host selezionati"
   }
 }

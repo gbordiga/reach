@@ -496,6 +496,8 @@ ApplicationWindow {
                 importExportPopup.close()
             } else if (workspacePopup.opened) {
                 workspacePopup.close()
+            } else if (hostsPane.hasMultiSelection) {
+                hostsPane.clearMultiSelect()
             } else if (winTitlebarSearch.activeFocus) {
                 if (winTitlebarSearch.text !== "") winTitlebarSearch.text = ""
                 winTitlebarSearch.focus = false
@@ -2747,6 +2749,13 @@ ApplicationWindow {
                                 onImportRequested: importExportPopup.openImport()
                                 onEditHostRequested: host => connectionDialog.openEdit(host)
                                 onMoveHostRequested: host => folderPickerDialog.openForHost(host.id, host.name, host.group)
+                                onMoveHostsRequested: ids => folderPickerDialog.openForHosts(ids)
+                                onScanServicesRequested: ids => {
+                                    const targets = backend.probeHostsForIds(ids)
+                                    if (targets.length > 0)
+                                        discoverDialog.openForHosts(targets)
+                                }
+                                onDeleteHostsRequested: ids => backend.deleteConnections(ids)
                                 onDeleteHostRequested: host => deleteDialog.openForHost(host)
                             }
                         }

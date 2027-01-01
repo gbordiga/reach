@@ -575,5 +575,15 @@
   "New details found for %Ln saved hosts": {
     "one": "New details found for %Ln saved host",
     "other": "New details found for %Ln saved hosts"
+  },
+  "Check selected": "Check selected",
+  "Delete (%1)": "Delete (%1)",
+  "No valid hosts to scan.": "No valid hosts to scan.",
+  "Scan & enrich services…": "Scan & enrich services…",
+  "Scan for other services…": "Scan for other services…",
+  "Set device type": "Set device type",
+  "%Ln hosts selected": {
+    "one": "%Ln host selected",
+    "other": "%Ln hosts selected"
   }
 }

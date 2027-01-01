@@ -209,6 +209,28 @@ Dialog {
         open()
     }
 
+    function openForHosts(targets) {
+        if (disc) {
+            disc.refreshLocalSubnets()
+            disc.clearError()
+            extPortsCheck.checked = disc.extendedPorts
+            customPortsField.text = disc.customPortsText
+        }
+        pendingConfirmCidr = ""
+        pendingConfirmCount = 0
+        feedbackBanner = ""
+        creatingFolder = false
+        clearSelection()
+        refreshGroupOptions()
+        const activeGrp = (backend.groupFilter && !backend.groupFilter.startsWith("__")) ? backend.groupFilter : ""
+        targetGroup = activeGrp
+        groupBox.currentIndex = groupIndex(activeGrp)
+        activeTab = "to_add"
+        open()
+        if (disc && targets && targets.length > 0)
+            disc.startScanTargets(targets, false)
+    }
+
     function resetFilters() {
         protocolFilter = "all"
         categoryFilter = "all"
