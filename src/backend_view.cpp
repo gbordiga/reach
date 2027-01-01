@@ -167,6 +167,7 @@ QString Backend::hostSectionKey(const Connection &host, bool byProtocol) {
 
 void Backend::rebuildHostRows(const WorkspaceData &ws, const QList<const Connection *> &hosts) {
     m_hostRows.clear();
+    m_sectionOnlineCounts.clear();
     const bool byProtocol = m_sortMode == QStringLiteral("protocol");
     if (!byProtocol && m_sortMode != QStringLiteral("group")) {
         m_hostRows.reserve(m_filteredHosts.size());
@@ -199,6 +200,7 @@ void Backend::rebuildHostRows(const WorkspaceData &ws, const QList<const Connect
     }
 
     for (const Section &section : sections) {
+        m_sectionOnlineCounts.insert(section.key, section.online);
         const auto &first = *hosts[section.indexes.first()];
         const bool expanded = !m_collapsedSections.contains(section.key);
         m_hostRows.append(QVariantMap{

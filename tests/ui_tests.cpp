@@ -1262,6 +1262,73 @@ private slots:
         QMetaObject::invokeMethod(imp, "close");
     }
 
+    void probeVisibleDoesNotRebuildViewOrJumpScroll() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const int port = static_cast<int>(server.serverPort());
+
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.filePath("connections.json"), nullptr, nullptr, &translator);
+        backend.setSortMode(QStringLiteral("group"));
+
+        QString firstId;
+        for (int i = 0; i < 50; ++i) {
+            const QString id = backend.addConnection({
+                {"name", QStringLiteral("host-%1").arg(i, 2, 10, QLatin1Char('0'))},
+                {"protocol", "ssh"},
+                {"host", "127.0.0.1"},
+                {"port", port},
+                {"group", "Batch"},
+            });
+            if (i == 0)
+                firstId = id;
+        }
+        backend.setSelectedId(firstId);
+
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *listView = window->findChild<QQuickItem *>("connectionsList");
+        QVERIFY(listView);
+        QCoreApplication::processEvents();
+        const double maxScroll = qMax(0.0, listView->property("contentHeight").toDouble() - listView->height());
+        QVERIFY(maxScroll > 200.0);
+        listView->setProperty("contentY", maxScroll);
+        QCoreApplication::processEvents();
+        const double scrollBefore = listView->property("contentY").toDouble();
+
+        int connectionsResets = 0;
+        QObject::connect(&backend, &Backend::connectionsChanged, this, [&]() {
+            ++connectionsResets;
+        });
+
+        backend.probeVisible();
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.probing(), 10000);
+
+        QCOMPARE(connectionsResets, 0);
+        QVERIFY2(qAbs(listView->property("contentY").toDouble() - scrollBefore) < 1.0,
+                 qPrintable(QStringLiteral("Scroll jumped from %1 to %2")
+                                .arg(scrollBefore)
+                                .arg(listView->property("contentY").toDouble())));
+        QCOMPARE(backend.probeStateFor(firstId), QStringLiteral("online"));
+        QCOMPARE(backend.selectedConnection().value("probeState").toString(), QStringLiteral("online"));
+        QCOMPARE(backend.sectionOnlineCount(QStringLiteral("group:Batch")), 50);
+    }
+
 };
 
 QTEST_MAIN(UiTests)
