@@ -159,9 +159,14 @@ Item {
         }
     }
 
+    property string lastScrolledId: backend.selectedId
+
     Connections {
         target: backend
         function onSelectionChanged() {
+            if (backend.selectedId === hostsPane.lastScrolledId)
+                return
+            hostsPane.lastScrolledId = backend.selectedId
             const rows = backend.hostRows
             for (let i = 0; i < rows.length; ++i) {
                 if (rows[i].rowType === "host" && rows[i].id === backend.selectedId) {
@@ -205,6 +210,14 @@ Item {
             readonly property bool isSection: modelData.rowType === "section"
             readonly property bool selectedRow: !isSection && modelData.id === backend.selectedId
             readonly property var res: (!isSection && modelData.resolvedCredential) ? modelData.resolvedCredential : ({})
+            readonly property string liveProbeState: {
+                void backend.probeRevision
+                return isSection ? "" : backend.probeStateFor(modelData.id || "")
+            }
+            readonly property int liveLatencyMs: {
+                void backend.probeRevision
+                return isSection ? -1 : backend.probeLatencyFor(modelData.id || "")
+            }
             width: ListView.view.width
             height: isSection
                 ? theme.spacePx(30)
@@ -217,6 +230,10 @@ Item {
                 sourceComponent: Rectangle {
                     id: sectionBox
                     objectName: "sectionHeader_" + (rowDelegate.modelData.sectionKey || "")
+                    readonly property int liveOnlineCount: {
+                        void backend.probeRevision
+                        return backend.sectionOnlineCount(rowDelegate.modelData.sectionKey || "")
+                    }
                     anchors.fill: parent
                     anchors.topMargin: 2
                     radius: Math.min(5, theme.radius)
@@ -303,15 +320,15 @@ Item {
                                 anchors.centerIn: parent
                                 spacing: 4
                                 Rectangle {
-                                    visible: (rowDelegate.modelData.onlineCount || 0) > 0
+                                    visible: sectionBox.liveOnlineCount > 0
                                     Layout.preferredWidth: 5
                                     Layout.preferredHeight: 5
                                     radius: 2.5
                                     color: presentation.okColor
                                 }
                                 Label {
-                                    text: (!presentation.ultraCompactCenter && (rowDelegate.modelData.onlineCount || 0) > 0)
-                                        ? ((rowDelegate.modelData.onlineCount || 0) + "/" + (rowDelegate.modelData.count || 0))
+                                    text: (!presentation.ultraCompactCenter && sectionBox.liveOnlineCount > 0)
+                                        ? (sectionBox.liveOnlineCount + "/" + (rowDelegate.modelData.count || 0))
                                         : String(rowDelegate.modelData.count || 0)
                                     font.family: theme.monoFont
                                     font.pixelSize: theme.fontPx(10)
@@ -572,27 +589,27 @@ Item {
                             Rectangle {
                                 objectName: "statusPill_" + (rowDelegate.modelData.id || "")
                                 anchors.fill: parent
-                                visible: rowDelegate.modelData.probeState === "online"
-                                    || rowDelegate.modelData.probeState === "offline"
-                                    || rowDelegate.modelData.probeState === "checking"
+                                visible: rowDelegate.liveProbeState === "online"
+                                    || rowDelegate.liveProbeState === "offline"
+                                    || rowDelegate.liveProbeState === "checking"
                                 radius: 8
-                                color: rowDelegate.modelData.probeState === "online"
+                                color: rowDelegate.liveProbeState === "online"
                                     ? Qt.rgba(presentation.okColor.r, presentation.okColor.g, presentation.okColor.b, 0.2)
-                                    : (rowDelegate.modelData.probeState === "offline"
+                                    : (rowDelegate.liveProbeState === "offline"
                                        ? Qt.rgba(presentation.dangerColor.r, presentation.dangerColor.g, presentation.dangerColor.b, 0.16)
                                        : Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16))
 
                                 Rectangle {
-                                    visible: rowDelegate.modelData.probeState === "online" || rowDelegate.modelData.probeState === "checking"
+                                    visible: rowDelegate.liveProbeState === "online" || rowDelegate.liveProbeState === "checking"
                                     anchors.centerIn: parent
                                     width: 6
                                     height: 6
                                     radius: 3
-                                    color: presentation.probeColor(rowDelegate.modelData.probeState)
+                                    color: presentation.probeColor(rowDelegate.liveProbeState)
                                 }
 
                                 IconGlyph {
-                                    visible: rowDelegate.modelData.probeState === "offline"
+                                    visible: rowDelegate.liveProbeState === "offline"
                                     anchors.centerIn: parent
                                     name: "wifi-off"
                                     size: 10
@@ -601,7 +618,10 @@ Item {
 
                                 HoverHandler { id: statusDotHover }
                                 ToolTip.visible: statusDotHover.hovered
-                                ToolTip.text: presentation.probeLabel(rowDelegate.modelData)
+                                ToolTip.text: presentation.probeLabel({
+                                    probeState: rowDelegate.liveProbeState,
+                                    latencyMs: rowDelegate.liveLatencyMs
+                                })
                             }
                         }
 

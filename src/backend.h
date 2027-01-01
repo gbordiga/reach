@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -62,6 +63,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(bool probing READ probing NOTIFY probeChanged)
+    Q_PROPERTY(int probeRevision READ probeRevision NOTIFY probeChanged)
     Q_PROPERTY(bool launching READ launching NOTIFY launchingChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
@@ -207,6 +209,10 @@ public:
                                           bool saveToKeyring = false);
     Q_INVOKABLE void probeSelected();
     Q_INVOKABLE void probeVisible();
+    Q_INVOKABLE QString probeStateFor(const QString &id) const;
+    Q_INVOKABLE int probeLatencyFor(const QString &id) const;
+    Q_INVOKABLE int sectionOnlineCount(const QString &sectionKey) const;
+    int probeRevision() const { return m_probeRevision; }
     Q_INVOKABLE void copyTarget(const QString &id);
     Q_INVOKABLE void openImportPicker(const QString &formatHint = QStringLiteral("auto"));
     Q_INVOKABLE void openExportPicker(const QString &format = QStringLiteral("json"));
@@ -334,7 +340,9 @@ private:
     void setStatus(StatusKind kind, bool isError = false, const QStringList &args = {}, int count = 0, int count2 = 0);
     void setRawError(const QString &message);
     void refreshStatusText();
-    void startNextProbes();
+    void startNextProbes(bool notify = true);
+    void applyProbeStateToView(const QString &id, ProbeState prevState, ProbeState newState, int latencyMs);
+    void scheduleProbeNotify(bool immediate);
     void cancelReachability(bool clearResults = true);
     void invalidateRestoredProbes(const WorkspaceData &before);
     void cancelPendingLaunch();
@@ -400,8 +408,12 @@ private:
     ConnectionDefaults m_defaults;
 
     QHash<QString, ProbeInfo> m_probes;
+    QHash<QString, int> m_sectionOnlineCounts;
     QStringList m_probeQueue;
     QHash<QString, QObject *> m_runningProbes;
+    QTimer m_probeNotifyTimer;
+    int m_probeRevision = 0;
+    bool m_probeSelectionDirty = false;
     int m_batchCompleted = 0;
     int m_batchOnline = 0;
     QObject *m_launchProbe = nullptr;
