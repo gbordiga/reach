@@ -530,5 +530,12 @@
   "Other": "Andet",
   "SUBNETS": "SUBNET",
   "Subnets": "Subnet",
-  "TYPES": "TYPER"
+  "TYPES": "TYPER",
+  "Check selected": "Tjek valgte",
+  "Delete (%1)": "Slet (%1)",
+  "Set device type": "Angiv enhedstype",
+  "%Ln hosts selected": {
+    "one": "%Ln vært valgt",
+    "other": "%Ln værter valgt"
+  }
 }

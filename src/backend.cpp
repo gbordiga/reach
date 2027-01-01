@@ -2007,6 +2007,106 @@ bool Backend::moveConnectionToGroup(const QString &hostId, const QString &target
     return true;
 }
 
+int Backend::moveConnectionsToGroup(const QStringList &hostIds, const QString &targetGroupPath) {
+    if (hostIds.isEmpty() || !ensureWritable())
+        return 0;
+    const QString cleanGroup = (targetGroupPath.isEmpty() || isReservedGroupFilter(targetGroupPath))
+        ? QString()
+        : targetGroupPath.trimmed();
+    WorkspaceData &ws = currentWorkspace();
+    WorkspaceData before = ws;
+    int moved = 0;
+    for (const QString &id : hostIds) {
+        const int idx = hostIndexById(id);
+        if (idx < 0)
+            continue;
+        if (ws.hosts[idx].group != cleanGroup) {
+            ws.hosts[idx].group = cleanGroup;
+            ++moved;
+        }
+    }
+    if (moved == 0)
+        return 0;
+    if (!commitEdit(std::move(before)))
+        return 0;
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::HostMoved, false, {
+        tr("%Ln hosts", "", moved),
+        cleanGroup.isEmpty() ? tr("Ungrouped") : cleanGroup,
+    });
+    return moved;
+}
+
+int Backend::setConnectionsDeviceType(const QStringList &hostIds, const QString &deviceType) {
+    if (hostIds.isEmpty() || !ensureWritable())
+        return 0;
+    const QString clean = deviceType.trimmed().toLower();
+    const QString normalized = (clean == QStringLiteral("auto") || !Connection::deviceTypes().contains(clean))
+        ? QString()
+        : clean;
+    const QSet<QString> idSet(hostIds.begin(), hostIds.end());
+    WorkspaceData &ws = currentWorkspace();
+    WorkspaceData before = ws;
+    int updated = 0;
+    for (Connection &h : ws.hosts) {
+        if (idSet.contains(h.id) && h.deviceType != normalized) {
+            h.deviceType = normalized;
+            ++updated;
+        }
+    }
+    if (updated == 0)
+        return 0;
+    if (!commitEdit(std::move(before)))
+        return 0;
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::Updated, false, {tr("%Ln hosts", "", updated)});
+    return updated;
+}
+
+int Backend::deleteConnections(const QStringList &hostIds) {
+    if (hostIds.isEmpty() || !ensureWritable())
+        return 0;
+    const QSet<QString> idSet(hostIds.begin(), hostIds.end());
+    WorkspaceData &ws = currentWorkspace();
+    WorkspaceData before = ws;
+    QStringList removedIds;
+    QStringList removedKeyringIds;
+    for (qsizetype i = ws.hosts.size() - 1; i >= 0; --i) {
+        const Connection &h = ws.hosts[i];
+        if (!idSet.contains(h.id))
+            continue;
+        removedIds.append(h.id);
+        if (h.hasKeyringPassword)
+            removedKeyringIds.append(h.id);
+        ws.hosts.removeAt(i);
+    }
+    if (removedIds.isEmpty())
+        return 0;
+    if (!commitEdit(std::move(before)))
+        return 0;
+    for (const QString &id : std::as_const(removedIds))
+        invalidateHostProbe(id);
+    if (m_keyring && !m_demoMode) {
+        for (const QString &id : std::as_const(removedKeyringIds))
+            m_pendingKeyringRemovals.insert(id);
+    }
+    rebuildWorkspacesList();
+    rebuildCredentialsView();
+    rebuildView();
+    setStatus(StatusKind::Deleted, false, {tr("%Ln hosts", "", static_cast<int>(removedIds.size()))});
+    return static_cast<int>(removedIds.size());
+}
+
+void Backend::probeConnections(const QStringList &hostIds) {
+    for (const QString &id : hostIds) {
+        if (hostIndexById(id) >= 0 && !m_runningProbes.contains(id) && !m_probeQueue.contains(id))
+            m_probeQueue.append(id);
+    }
+    startNextProbes(true);
+}
+
 void Backend::setSortMode(const QString &mode) {
     if (m_sortMode == mode)
         return;

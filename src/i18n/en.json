@@ -530,5 +530,12 @@
   "Other": "Other",
   "SUBNETS": "SUBNETS",
   "Subnets": "Subnets",
-  "TYPES": "TYPES"
+  "TYPES": "TYPES",
+  "Check selected": "Check selected",
+  "Delete (%1)": "Delete (%1)",
+  "Set device type": "Set device type",
+  "%Ln hosts selected": {
+    "one": "%Ln host selected",
+    "other": "%Ln hosts selected"
+  }
 }

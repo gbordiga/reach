@@ -1481,6 +1481,44 @@ private slots:
         QCOMPARE(backend.filteredCount(), 4);
     }
 
+    void multiSelectBatchActions() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("connections.json"));
+        const QString h1 = backend.addConnection({{"name", "node-a"}, {"protocol", "ssh"}, {"host", "192.168.10.21"}, {"group", "A"}});
+        const QString h2 = backend.addConnection({{"name", "node-b"}, {"protocol", "ssh"}, {"host", "192.168.10.22"}, {"group", "B"}});
+        const QString h2Web = backend.addConnection({{"name", "node-b"}, {"protocol", "web"}, {"host", "https://192.168.10.22:8006"}, {"group", "B"}});
+
+        // Batch move moves selected hosts atomically.
+        QCOMPARE(backend.moveConnectionsToGroup({h1, h2}, "Prod"), 2);
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Prod"));
+        backend.setSelectedId(h2);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Prod"));
+        backend.setSelectedId(h2Web);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("B"));
+        backend.undo();
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("A"));
+
+        // Batch device type updates selected hosts atomically.
+        QCOMPARE(backend.setConnectionsDeviceType({h1, h2}, "hypervisor"), 2);
+        backend.setSelectedId(h1);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString("hypervisor"));
+        backend.setSelectedId(h2);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString("hypervisor"));
+        backend.setSelectedId(h2Web);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString(""));
+        backend.undo();
+        backend.setSelectedId(h2);
+        QCOMPARE(backend.selectedConnection().value("deviceType").toString(), QString(""));
+
+        // Batch delete removes selected hosts in one Undo step.
+        QCOMPARE(backend.deleteConnections({h1, h2}), 2);
+        QCOMPARE(backend.totalCount(), 1);
+        backend.undo();
+        QCOMPARE(backend.totalCount(), 3);
+    }
+
 };
 
 QTEST_MAIN(UiTests)

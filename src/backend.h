@@ -182,6 +182,10 @@ public:
     Q_INVOKABLE bool moveGroup(const QString &sourcePath, const QString &targetParentPath);
     Q_INVOKABLE bool deleteGroup(const QString &groupPath);
     Q_INVOKABLE bool moveConnectionToGroup(const QString &hostId, const QString &targetGroupPath);
+    Q_INVOKABLE int moveConnectionsToGroup(const QStringList &hostIds, const QString &targetGroupPath);
+    Q_INVOKABLE int setConnectionsDeviceType(const QStringList &hostIds, const QString &deviceType);
+    Q_INVOKABLE int deleteConnections(const QStringList &hostIds);
+    Q_INVOKABLE void probeConnections(const QStringList &hostIds);
     Q_INVOKABLE void setSortMode(const QString &mode);
     Q_INVOKABLE void clearFilters();
 
