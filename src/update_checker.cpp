@@ -48,7 +48,7 @@ bool isSafePackageUrl(const QUrl &url, bool requireGitHubHost) {
 
 bool isValidPackageFilename(const QString &name) {
     static const QRegularExpression re(
-        QStringLiteral("^uplink-[A-Za-z0-9._-]+-(x86_64|aarch64)\\.pkg\\.tar\\.zst$"));
+        QStringLiteral("^uplink-remote-[A-Za-z0-9._-]+-(x86_64|aarch64)\\.pkg\\.tar\\.zst$"));
     return re.match(name).hasMatch();
 }
 
@@ -171,8 +171,8 @@ bool UpdateChecker::parseLatestRelease(const QByteArray &payload,
         *assetOut = {};
         const QString targetArch = arch.isEmpty() ? currentPackageArch() : arch;
         if (!targetArch.isEmpty()) {
-            const QString versionedName = QStringLiteral("uplink-%1-1-%2.pkg.tar.zst").arg(version, targetArch);
-            const QString latestName = QStringLiteral("uplink-latest-%1.pkg.tar.zst").arg(targetArch);
+            const QString versionedName = QStringLiteral("uplink-remote-%1-1-%2.pkg.tar.zst").arg(version, targetArch);
+            const QString latestName = QStringLiteral("uplink-remote-latest-%1.pkg.tar.zst").arg(targetArch);
             PackageAsset fallbackAsset;
             for (const QJsonValue &entry : obj.value(QStringLiteral("assets")).toArray()) {
                 if (!entry.isObject())
