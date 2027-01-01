@@ -11,10 +11,12 @@ Built for sysadmins, IT consultants, developers, and homelabbers who want SSH, R
 On **Arch / Omarchy (`x86_64`)**, install the prebuilt package from the [latest GitHub Release](https://github.com/gbordiga/uplink/releases/latest):
 
 ```bash
-curl -fL -o /tmp/uplink-latest-x86_64.pkg.tar.zst https://github.com/gbordiga/uplink/releases/latest/download/uplink-latest-x86_64.pkg.tar.zst
-sudo pacman -U /tmp/uplink-latest-x86_64.pkg.tar.zst
-rm -f /tmp/uplink-latest-x86_64.pkg.tar.zst
+curl -fL -o /tmp/uplink-remote-latest-x86_64.pkg.tar.zst https://github.com/gbordiga/uplink/releases/latest/download/uplink-remote-latest-x86_64.pkg.tar.zst
+sudo pacman -U /tmp/uplink-remote-latest-x86_64.pkg.tar.zst
+rm -f /tmp/uplink-remote-latest-x86_64.pkg.tar.zst
 ```
+
+The Arch package is named `uplink-remote` (to avoid colliding with the unrelated `uplink` game on AUR) and replaces any legacy local `uplink` package automatically via `conflicts`/`replaces`. The executable (`/usr/bin/uplink`), desktop entry (`uplink.desktop`), icons, config paths, and Omarchy bar plugin ID remain unchanged.
 
 To build from source instead, see [Build, test, and install](#build-test-and-install). Try sample workspaces without touching your config using `uplink --demo`.
 
@@ -106,7 +108,7 @@ It reads favorites across all workspaces via `uplink list --all-workspaces --fav
 
 - Workspace files follow `uplink.workspace/v2`, validated by [`schemas/uplink-workspace.schema.json`](schemas/uplink-workspace.schema.json) — see [`docs/format.md`](docs/format.md). Legacy v1 `connections.json` and `reach.workspace/v2` files migrate automatically. JSON exports and shared workspace files omit `hasKeyringPassword` and personal fields (`favorite`, `lastConnected`, column widths).
 - Import/export dialogs use native `xdg-desktop-portal` (`org.freedesktop.portal.FileChooser`).
-- `.github/workflows/test.yml` reads dependencies from `omacom/omarchy-pkgs` once `pkgbuilds/uplink/PKGBUILD` lands there and falls back to Uplink's Arch dependency list until then so CI runs cleanly on every push.
+- `.github/workflows/test.yml` reads dependencies from `omacom/omarchy-pkgs` once `pkgbuilds/uplink-remote/PKGBUILD` lands there and falls back to Uplink's Arch dependency list until then so CI runs cleanly on every push.
 
 ## License
 

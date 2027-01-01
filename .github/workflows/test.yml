@@ -27,7 +27,7 @@ jobs:
         # Reads the package's PKGBUILD from omacom/omarchy-pkgs once landed there,
         # falling back to Uplink's Arch package list until the upstream recipe merges.
         run: |
-          if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
+          if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/uplink-remote/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
             source "$RUNNER_TEMP/PKGBUILD"
             deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
           else

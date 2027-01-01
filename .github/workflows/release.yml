@@ -64,7 +64,7 @@ jobs:
           mkdir -p "$work"
           cat > "$work/PKGBUILD" <<EOF
           # Maintainer: gbordiga <gbordiga@users.noreply.github.com>
-          pkgname=uplink
+          pkgname=uplink-remote
           pkgver=${ver}
           pkgrel=1
           pkgdesc='Native remote access launcher for Omarchy (SSH, RDP, VNC, Web)'
@@ -72,6 +72,8 @@ jobs:
           url='https://github.com/gbordiga/uplink'
           license=('MIT')
           install='uplink.install'
+          conflicts=('uplink')
+          replaces=('uplink')
           depends=(
             'hicolor-icon-theme'
             'qt6-base'
@@ -88,22 +90,25 @@ jobs:
           optdepends=(
             'chromium: Web console launcher'
           )
-          source=("\$pkgname-\$pkgver.tar.gz::https://github.com/gbordiga/uplink/archive/refs/tags/v\$pkgver.tar.gz")
+          source=("uplink-\$pkgver.tar.gz::https://github.com/gbordiga/uplink/archive/refs/tags/v\$pkgver.tar.gz")
           sha256sums=('SKIP')
 
           build() {
-            cmake -S "\$pkgname-\$pkgver" -B "\$pkgname-\$pkgver/build" \\
+            cmake -S "uplink-\$pkgver" -B "uplink-\$pkgver/build" \\
               -DCMAKE_BUILD_TYPE=Release \\
               -DCMAKE_INSTALL_PREFIX=/usr
-            cmake --build "\$pkgname-\$pkgver/build" -j"\$(nproc)"
+            cmake --build "uplink-\$pkgver/build" -j"\$(nproc)"
           }
 
           check() {
-            LANG=en_US.UTF-8 dbus-run-session -- ctest --test-dir "\$pkgname-\$pkgver/build" --output-on-failure
+            LANG=en_US.UTF-8 dbus-run-session -- ctest --test-dir "uplink-\$pkgver/build" --output-on-failure
           }
 
           package() {
-            DESTDIR="\$pkgdir" cmake --install "\$pkgname-\$pkgver/build"
+            DESTDIR="\$pkgdir" cmake --install "uplink-\$pkgver/build"
+            if [[ -d "\$pkgdir/usr/share/licenses/uplink" && "\$pkgname" != "uplink" ]]; then
+              mv "\$pkgdir/usr/share/licenses/uplink" "\$pkgdir/usr/share/licenses/\$pkgname"
+            fi
           }
           EOF
           curl -fsSL "https://github.com/gbordiga/uplink/archive/refs/tags/v${ver}.tar.gz" \
@@ -111,19 +116,20 @@ jobs:
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
           mkdir -p dist-arch
-          cp "$work"/uplink-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/uplink.install dist-arch/
+          cp "$work"/uplink-remote-"${ver}"-*.pkg.tar.zst "$work"/PKGBUILD "$work"/uplink.install dist-arch/
           # GitHub Releases strips leading dots from asset names (.SRCINFO -> default.SRCINFO).
           cp "$work"/.SRCINFO dist-arch/SRCINFO
-          rm -f dist-arch/uplink-debug-*.pkg.tar.zst
-          for pkg in dist-arch/uplink-"${ver}"-*.pkg.tar.zst; do
+          rm -f dist-arch/uplink-remote-debug-*.pkg.tar.zst
+          for pkg in dist-arch/uplink-remote-"${ver}"-*.pkg.tar.zst; do
             tar --zstd -tf "$pkg" | grep -qx 'usr/share/icons/hicolor/scalable/apps/uplink.svg'
+            tar --zstd -tf "$pkg" | grep -qx 'usr/share/licenses/uplink-remote/LICENSE'
             if tar --zstd -tf "$pkg" | grep -q '^home/'; then
               echo "Unexpected home/ path inside $pkg" >&2
               exit 1
             fi
             base="${pkg%.pkg.tar.zst}"
             arch="${base##*-}"
-            cp "$pkg" "dist-arch/uplink-latest-${arch}.pkg.tar.zst"
+            cp "$pkg" "dist-arch/uplink-remote-latest-${arch}.pkg.tar.zst"
           done
 
       - name: Upload Arch release artifacts
