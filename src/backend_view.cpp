@@ -26,6 +26,55 @@ QVariantMap hostRow(const QVariant &entry) {
     return row;
 }
 
+QString deviceGroupKeyForRow(const QVariantMap &row) {
+    QString key = row.value(QStringLiteral("probeHost")).toString().trimmed().toLower();
+    while (key.endsWith(QLatin1Char('.')))
+        key.chop(1);
+    return key;
+}
+
+// Stably clusters rows sharing the same probeHost within one section/slice and tags
+// them with deviceGroupRole ("first" | "middle" | "last") and deviceGroupCount.
+QVariantList clusterSameDeviceRows(const QVariantList &slice) {
+    if (slice.size() < 2)
+        return slice;
+    QHash<QString, QList<qsizetype>> positions;
+    QStringList order;
+    for (qsizetype i = 0; i < slice.size(); ++i) {
+        const QString key = deviceGroupKeyForRow(slice[i].toMap());
+        if (key.isEmpty()) {
+            order.append(QStringLiteral("\0%1").arg(i));
+            positions.insert(order.constLast(), {i});
+            continue;
+        }
+        if (!positions.contains(key))
+            order.append(key);
+        positions[key].append(i);
+    }
+
+    QVariantList out;
+    out.reserve(slice.size());
+    for (const QString &key : std::as_const(order)) {
+        const QList<qsizetype> &idxs = positions.value(key);
+        const int count = static_cast<int>(idxs.size());
+        const QString parentName = slice[idxs[0]].toMap().value(QStringLiteral("name")).toString();
+        for (int pos = 0; pos < count; ++pos) {
+            QVariantMap row = slice[idxs[pos]].toMap();
+            if (count >= 2) {
+                const QString role = (pos == 0)
+                    ? QStringLiteral("first")
+                    : (pos == count - 1 ? QStringLiteral("last") : QStringLiteral("middle"));
+                row.insert(QStringLiteral("deviceGroupRole"), role);
+                row.insert(QStringLiteral("deviceGroupCount"), count);
+                if (pos > 0)
+                    row.insert(QStringLiteral("deviceGroupParentName"), parentName);
+            }
+            out.append(std::move(row));
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 void Backend::rebuildGroupTree(const WorkspaceData &ws) {
@@ -170,9 +219,11 @@ void Backend::rebuildHostRows(const WorkspaceData &ws, const QList<const Connect
     m_sectionOnlineCounts.clear();
     const bool byProtocol = m_sortMode == QStringLiteral("protocol");
     if (!byProtocol && m_sortMode != QStringLiteral("group")) {
-        m_hostRows.reserve(m_filteredHosts.size());
+        QVariantList flat;
+        flat.reserve(m_filteredHosts.size());
         for (const QVariant &entry : std::as_const(m_filteredHosts))
-            m_hostRows.append(hostRow(entry));
+            flat.append(hostRow(entry));
+        m_hostRows = clusterSameDeviceRows(flat);
         return;
     }
 
@@ -217,8 +268,14 @@ void Backend::rebuildHostRows(const WorkspaceData &ws, const QList<const Connect
             {QStringLiteral("expanded"), expanded},
         });
         if (expanded) {
+            QVariantList sectionRows;
+            sectionRows.reserve(section.indexes.size());
             for (const qsizetype index : section.indexes)
-                m_hostRows.append(hostRow(m_filteredHosts[index]));
+                sectionRows.append(hostRow(m_filteredHosts[index]));
+            if (!byProtocol)
+                sectionRows = clusterSameDeviceRows(sectionRows);
+            for (const QVariant &r : std::as_const(sectionRows))
+                m_hostRows.append(r);
         }
     }
 }

@@ -621,6 +621,7 @@ QVariantMap Backend::hostToUiMap(const Connection &c) const {
     map.insert(QStringLiteral("deviceTypeSourceLabel"), typeSourceLabel);
     map.insert(QStringLiteral("resolvedCredential"), resolved.toVariantMap());
     map.insert(QStringLiteral("displayTarget"), c.displayTarget(resolved.username, resolved.domain));
+    map.insert(QStringLiteral("probeHost"), c.probeHost());
     map.insert(QStringLiteral("copyText"), c.copyText(resolved.username, resolved.keyFile));
     map.insert(QStringLiteral("effectiveUsername"), resolved.username);
     map.insert(QStringLiteral("effectiveDomain"), resolved.domain);

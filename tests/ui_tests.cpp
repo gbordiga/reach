@@ -1416,6 +1416,33 @@ private slots:
         QCOMPARE(backend.sectionOnlineCount(QStringLiteral("group:Batch")), 50);
     }
 
+    void sameDeviceRowsClusterVisually() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("connections.json"));
+        backend.setSortMode("name");
+        const QString sshId = backend.addConnection({{"name", "alpha-ssh"}, {"protocol", "ssh"}, {"host", "192.168.1.20"}, {"group", "Lab"}});
+        backend.addConnection({{"name", "beta-rdp"}, {"protocol", "rdp"}, {"host", "192.168.1.30"}, {"group", "Lab"}});
+        const QString webId = backend.addConnection({{"name", "zeta-web"}, {"protocol", "web"}, {"host", "https://192.168.1.20:8006"}, {"group", "Lab"}});
+
+        const QVariantList rows = backend.hostRows();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows[0].toMap().value("id").toString(), sshId);
+        QCOMPARE(rows[0].toMap().value("deviceGroupRole").toString(), QString("first"));
+        QCOMPARE(rows[0].toMap().value("deviceGroupCount").toInt(), 2);
+        QCOMPARE(rows[1].toMap().value("id").toString(), webId);
+        QCOMPARE(rows[1].toMap().value("deviceGroupRole").toString(), QString("last"));
+        QCOMPARE(rows[1].toMap().value("deviceGroupParentName").toString(), QString("alpha-ssh"));
+        QCOMPARE(rows[2].toMap().value("deviceGroupRole").toString(), QString(""));
+
+        // Protocol sort keeps protocol sections flat instead of regrouping across protocols.
+        backend.setSortMode("protocol");
+        for (const QVariant &v : backend.hostRows()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("rowType").toString() == "host")
+                QVERIFY(m.value("deviceGroupRole").toString().isEmpty());
+        }
+    }
+
 };
 
 QTEST_MAIN(UiTests)
