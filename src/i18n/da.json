@@ -521,5 +521,14 @@
   "Uplink Workspace JSON": "Uplink-arbejdsområde JSON",
   "Minimize": "Minimer",
   "Maximize": "Maksimer",
-  "Restore": "Gendan"
+  "Restore": "Gendan",
+  "Device types": "Enhedstyper",
+  "Groups": "Grupper",
+  "Hostnames": "Værtsnavne",
+  "No hosts yet": "Ingen værter endnu",
+  "No subnets yet": "Ingen subnet endnu",
+  "Other": "Andet",
+  "SUBNETS": "SUBNET",
+  "Subnets": "Subnet",
+  "TYPES": "TYPER"
 }

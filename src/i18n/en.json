@@ -521,5 +521,14 @@
   "Uplink Workspace JSON": "Uplink Workspace JSON",
   "Minimize": "Minimize",
   "Maximize": "Maximize",
-  "Restore": "Restore"
+  "Restore": "Restore",
+  "Device types": "Device types",
+  "Groups": "Groups",
+  "Hostnames": "Hostnames",
+  "No hosts yet": "No hosts yet",
+  "No subnets yet": "No subnets yet",
+  "Other": "Other",
+  "SUBNETS": "SUBNETS",
+  "Subnets": "Subnets",
+  "TYPES": "TYPES"
 }
