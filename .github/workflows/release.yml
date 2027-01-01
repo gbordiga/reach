@@ -12,25 +12,21 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package-arch:
     name: Build Arch package
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container: archlinux:latest
     defaults:
       run:
         shell: bash
     steps:
-      - name: Install git
-        run: pacman -Syu --noconfirm --needed git
-
-      - uses: actions/checkout@v4
-
       - name: Install build and package dependencies
         run: |
-          pacman -S --noconfirm --needed \
+          pacman -Syu --noconfirm --needed \
             base-devel \
             cmake \
             pkgconf \
@@ -112,7 +108,8 @@ jobs:
           }
           EOF
           curl -fsSL "https://github.com/gbordiga/uplink/archive/refs/tags/v${ver}.tar.gz" \
-            | tar -xzO "uplink-${ver}/share/uplink.install" > "$work/uplink.install"
+            -o "$work/uplink-${ver}.tar.gz"
+          tar -xzO -f "$work/uplink-${ver}.tar.gz" "uplink-${ver}/share/uplink.install" > "$work/uplink.install"
           chown -R builder:builder "$work"
           su builder -c "cd '$work' && updpkgsums && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
           mkdir -p dist-arch
@@ -137,10 +134,12 @@ jobs:
         with:
           name: dist-arch
           path: dist-arch/*
+          retention-days: 1
 
   package-windows:
     name: Build Windows installer (MSYS2 UCRT64)
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: msys2 {0}
@@ -160,6 +159,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          cache: true
           install: >-
             zip
             mingw-w64-ucrt-x86_64-gcc
@@ -186,10 +186,14 @@ jobs:
         with:
           name: dist-windows
           path: dist-windows/*
+          retention-days: 1
 
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     needs: [package-arch, package-windows]
     steps:
       - uses: actions/download-artifact@v4
