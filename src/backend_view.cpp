@@ -90,6 +90,62 @@ void Backend::rebuildGroupTree(const WorkspaceData &ws) {
         if (!hidden)
             m_groupTree.append(row);
     }
+
+    // Build deduplicated ungrouped device rows shown directly in the sidebar.
+    struct UngroupedDevice {
+        QString id;
+        QString name;
+        QString probeHost;
+        QString protocol;
+        QString effectiveDeviceType;
+        bool deviceTypeInferred = false;
+        int count = 0;
+    };
+    QList<UngroupedDevice> ungrouped;
+    QHash<QString, qsizetype> ungroupedIdxByKey;
+    for (const Connection &host : ws.hosts) {
+        if (!host.group.isEmpty())
+            continue;
+        QString devKey = host.probeHost().trimmed().toLower();
+        while (devKey.endsWith(QLatin1Char('.')))
+            devKey.chop(1);
+        const bool isLoopback = devKey.isEmpty() || devKey == QStringLiteral("localhost")
+            || devKey == QStringLiteral("127.0.0.1") || devKey == QStringLiteral("::1");
+        const QString mapKey = isLoopback ? (QStringLiteral("\0") + host.id) : devKey;
+        if (ungroupedIdxByKey.contains(mapKey)) {
+            ++ungrouped[ungroupedIdxByKey.value(mapKey)].count;
+            continue;
+        }
+        bool inferred = false;
+        const QString effType = ws.resolveDeviceType(host, &inferred);
+        ungroupedIdxByKey.insert(mapKey, ungrouped.size());
+        ungrouped.append(UngroupedDevice{
+            host.id,
+            host.name,
+            host.probeHost(),
+            host.protocol,
+            effType,
+            inferred,
+            1,
+        });
+    }
+    std::sort(ungrouped.begin(), ungrouped.end(), [](const UngroupedDevice &a, const UngroupedDevice &b) {
+        const int cmp = a.name.compare(b.name, Qt::CaseInsensitive);
+        return cmp != 0 ? cmp < 0 : a.id < b.id;
+    });
+    m_ungroupedHosts.clear();
+    m_ungroupedHosts.reserve(ungrouped.size());
+    for (const UngroupedDevice &d : std::as_const(ungrouped)) {
+        m_ungroupedHosts.append(QVariantMap{
+            {QStringLiteral("id"), d.id},
+            {QStringLiteral("name"), d.name},
+            {QStringLiteral("probeHost"), d.probeHost},
+            {QStringLiteral("protocol"), d.protocol},
+            {QStringLiteral("effectiveDeviceType"), d.effectiveDeviceType},
+            {QStringLiteral("deviceTypeInferred"), d.deviceTypeInferred},
+            {QStringLiteral("count"), d.count},
+        });
+    }
 }
 
 QList<const Connection *> Backend::filteredAndSortedHosts(const WorkspaceData &ws) const {

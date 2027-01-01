@@ -1606,10 +1606,139 @@ ApplicationWindow {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     anchors.top: parent.top
                                     anchors.topMargin: 16
-                                    visible: backend.groupTree.length === 0
+                                    visible: backend.groupTree.length === 0 && backend.ungroupedHosts.length === 0
                                     text: qsTr("No groups yet")
                                     font.pixelSize: theme.fontPx(12)
                                     color: win.mutedColor
+                                }
+                            }
+
+                            // Divider + ungrouped hosts directly in sidebar (draggable onto any folder).
+                            Rectangle {
+                                visible: backend.groupTree.length > 0 && backend.ungroupedHosts.length > 0
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 6
+                                Layout.rightMargin: 6
+                                Layout.topMargin: 4
+                                Layout.bottomMargin: 2
+                                implicitHeight: 1
+                                color: win.dividerColor
+                            }
+
+                            ListView {
+                                id: ungroupedSidebarList
+                                objectName: "ungroupedSidebarList"
+                                visible: backend.ungroupedHosts.length > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.min(contentHeight, Math.max(theme.spacePx(90), win.height * 0.28))
+                                clip: true
+                                spacing: 1
+                                model: backend.ungroupedHosts
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Rectangle {
+                                    id: ungRow
+                                    required property var modelData
+                                    readonly property bool active: backend.selectedId === modelData.id
+                                    readonly property string liveProbeState: {
+                                        void backend.probeRevision
+                                        return backend.probeStateFor(modelData.id || "")
+                                    }
+                                    width: ListView.view.width
+                                    height: theme.spacePx(28)
+                                    radius: Math.min(4, theme.radius)
+                                    color: active ? win.selectionColor : (ungHover.hovered ? win.hoverBg : "transparent")
+
+                                    HoverHandler { id: ungHover }
+
+                                    MouseArea {
+                                        id: ungMouse
+                                        anchors.fill: parent
+                                        cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                        acceptedButtons: Qt.LeftButton
+                                        property bool dragging: false
+                                        property point pressPos: Qt.point(0, 0)
+                                        onPressed: function(mouse) {
+                                            pressPos = Qt.point(mouse.x, mouse.y)
+                                            dragging = false
+                                        }
+                                        onPositionChanged: function(mouse) {
+                                            if (!pressed)
+                                                return
+                                            if (!dragging && (Math.abs(mouse.x - pressPos.x) > 6 || Math.abs(mouse.y - pressPos.y) > 6)) {
+                                                dragging = true
+                                                hostDragProxy.hostId = ungRow.modelData.id
+                                                hostDragProxy.hostName = ungRow.modelData.name
+                                                hostDragProxy.Drag.active = true
+                                            }
+                                            if (dragging) {
+                                                const p = mapToItem(hostDragProxy.parent, mouse.x, mouse.y)
+                                                hostDragProxy.x = p.x - hostDragProxy.width / 2
+                                                hostDragProxy.y = p.y - hostDragProxy.height / 2
+                                            }
+                                        }
+                                        onReleased: {
+                                            if (dragging) {
+                                                hostDragProxy.Drag.drop()
+                                                hostDragProxy.Drag.active = false
+                                                dragging = false
+                                            } else {
+                                                backend.jumpToHost(ungRow.modelData.id)
+                                            }
+                                        }
+                                        onCanceled: {
+                                            if (dragging) {
+                                                hostDragProxy.Drag.active = false
+                                                dragging = false
+                                            }
+                                        }
+                                        onDoubleClicked: {
+                                            dragging = false
+                                            hostDragProxy.Drag.active = false
+                                            backend.connectById(ungRow.modelData.id)
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 6
+
+                                        IconGlyph {
+                                            name: (ungRow.modelData.effectiveDeviceType || "") !== ""
+                                                ? win.deviceIcon(ungRow.modelData.effectiveDeviceType)
+                                                : "server"
+                                            size: 12
+                                            color: ungRow.active ? theme.accent : win.mutedColor
+                                            opacity: ungRow.modelData.deviceTypeInferred ? 0.65 : 0.90
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: ungRow.modelData.name || ""
+                                            font.pixelSize: theme.fontPx(11.5)
+                                            font.bold: ungRow.active
+                                            color: ungRow.active ? theme.foreground : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.88)
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            visible: (ungRow.modelData.count || 1) > 1
+                                            text: "×" + ungRow.modelData.count
+                                            font.family: theme.monoFont
+                                            font.pixelSize: theme.fontPx(9.5)
+                                            color: win.mutedColor
+                                        }
+
+                                        Rectangle {
+                                            visible: ungRow.liveProbeState === "online" || ungRow.liveProbeState === "offline"
+                                            width: 6
+                                            height: 6
+                                            radius: 3
+                                            color: win.probeColor(ungRow.liveProbeState)
+                                        }
+                                    }
                                 }
                             }
                         }

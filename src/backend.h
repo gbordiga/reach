@@ -39,6 +39,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList hostRows READ hostRows NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantList groupTree READ groupTree NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY connectionsChanged)
+    Q_PROPERTY(QVariantList ungroupedHosts READ ungroupedHosts NOTIFY connectionsChanged)
     Q_PROPERTY(QVariantMap selectedConnection READ selectedConnection NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedId READ selectedId WRITE setSelectedId NOTIFY selectionChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterChanged)
@@ -97,6 +98,7 @@ public:
     QVariantList hostRows() const { return m_hostRows; }
     QVariantList groupTree() const { return m_groupTree; }
     QVariantList groups() const { return m_groups; }
+    QVariantList ungroupedHosts() const { return m_ungroupedHosts; }
     QVariantMap selectedConnection() const;
     QString selectedId() const { return m_selectedId; }
     QString searchQuery() const { return m_searchQuery; }
@@ -400,6 +402,7 @@ private:
     QVariantList m_hostRows;
     QVariantList m_groupTree;
     QVariantList m_groups;
+    QVariantList m_ungroupedHosts;
     QSet<QString> m_collapsedGroups;
     QSet<QString> m_collapsedSections;
     QVariantList m_allCredentials;

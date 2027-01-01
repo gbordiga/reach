@@ -1963,6 +1963,73 @@ bool Backend::deleteGroup(const QString &groupPath) {
     return true;
 }
 
+static QString normalizedDeviceGroupKey(const Connection &c) {
+    QString key = c.probeHost().trimmed().toLower();
+    while (key.endsWith(QLatin1Char('.')))
+        key.chop(1);
+    if (key.isEmpty() || key == QStringLiteral("localhost")
+        || key == QStringLiteral("127.0.0.1") || key == QStringLiteral("::1")) {
+        return {};
+    }
+    return key;
+}
+
+static QString existingGroupForDevice(const WorkspaceData &ws, const QString &devKey) {
+    if (devKey.isEmpty())
+        return {};
+    for (const Connection &h : ws.hosts) {
+        if (normalizedDeviceGroupKey(h) == devKey && !h.group.isEmpty())
+            return h.group;
+    }
+    return {};
+}
+
+static int syncSameDeviceGroup(WorkspaceData &ws, const QString &devKey, const QString &targetGroup) {
+    if (devKey.isEmpty())
+        return 0;
+    int moved = 0;
+    for (Connection &h : ws.hosts) {
+        if (normalizedDeviceGroupKey(h) == devKey && h.group != targetGroup) {
+            h.group = targetGroup;
+            ++moved;
+        }
+    }
+    return moved;
+}
+
+static bool isBareHostName(const Connection &c) {
+    const QString name = c.name.trimmed();
+    return name.isEmpty() || name.compare(c.probeHost().trimmed(), Qt::CaseInsensitive) == 0;
+}
+
+static QString existingNameForDevice(const WorkspaceData &ws, const QString &devKey, bool requireNonBare = false) {
+    if (devKey.isEmpty())
+        return {};
+    QString fallback;
+    for (const Connection &h : ws.hosts) {
+        if (normalizedDeviceGroupKey(h) != devKey)
+            continue;
+        const QString name = h.name.trimmed();
+        if (name.isEmpty())
+            continue;
+        if (!isBareHostName(h))
+            return name;
+        if (fallback.isEmpty())
+            fallback = name;
+    }
+    return requireNonBare ? QString() : fallback;
+}
+
+static void syncSameDeviceName(WorkspaceData &ws, const QString &devKey, const QString &targetName) {
+    const QString clean = targetName.trimmed();
+    if (devKey.isEmpty() || clean.isEmpty())
+        return;
+    for (Connection &h : ws.hosts) {
+        if (normalizedDeviceGroupKey(h) == devKey && h.name != clean)
+            h.name = clean;
+    }
+}
+
 bool Backend::moveConnectionToGroup(const QString &hostId, const QString &targetGroupPath) {
     if (!ensureWritable())
         return false;
@@ -1972,11 +2039,22 @@ bool Backend::moveConnectionToGroup(const QString &hostId, const QString &target
     const QString cleanGroup = (targetGroupPath.isEmpty() || isReservedGroupFilter(targetGroupPath))
         ? QString()
         : targetGroupPath.trimmed();
-    if (currentWorkspace().hosts[idx].group == cleanGroup)
+    const QString devKey = normalizedDeviceGroupKey(currentWorkspace().hosts[idx]);
+    bool anyDiff = (currentWorkspace().hosts[idx].group != cleanGroup);
+    if (!anyDiff && !devKey.isEmpty()) {
+        for (const Connection &h : std::as_const(currentWorkspace().hosts)) {
+            if (normalizedDeviceGroupKey(h) == devKey && h.group != cleanGroup) {
+                anyDiff = true;
+                break;
+            }
+        }
+    }
+    if (!anyDiff)
         return true;
 
     WorkspaceData before = currentWorkspace();
     currentWorkspace().hosts[idx].group = cleanGroup;
+    syncSameDeviceGroup(currentWorkspace(), devKey, cleanGroup);
     if (!commitEdit(std::move(before)))
         return false;
     rebuildCredentialsView();
@@ -2061,6 +2139,27 @@ QString Backend::addConnection(const QVariantMap &data, const QString &password)
     c.hasKeyringPassword = false;
 
     WorkspaceData before = currentWorkspace();
+    const QString devKey = normalizedDeviceGroupKey(c);
+    if (c.group.isEmpty()) {
+        const QString siblingGroup = existingGroupForDevice(currentWorkspace(), devKey);
+        if (!siblingGroup.isEmpty())
+            c.group = siblingGroup;
+    } else {
+        syncSameDeviceGroup(currentWorkspace(), devKey, c.group);
+    }
+    // Enforce "one device, one name": keep curated sibling name or upgrade bare IP siblings.
+    if (!devKey.isEmpty()) {
+        const QString curatedName = existingNameForDevice(currentWorkspace(), devKey, true);
+        if (!curatedName.isEmpty()) {
+            c.name = curatedName;
+        } else if (!isBareHostName(c)) {
+            syncSameDeviceName(currentWorkspace(), devKey, c.name);
+        } else {
+            const QString fallbackName = existingNameForDevice(currentWorkspace(), devKey, false);
+            if (!fallbackName.isEmpty())
+                c.name = fallbackName;
+        }
+    }
     currentWorkspace().hosts.append(c);
     if (!commitEdit(std::move(before)))
         return {};
@@ -2132,7 +2231,14 @@ bool Backend::updateConnection(const QString &id, const QVariantMap &data,
 
     WorkspaceData before = currentWorkspace();
     const bool hostChanged = !sameEndpoint(updated, currentWorkspace().hosts[idx]);
+    const bool groupChanged = updated.group != currentWorkspace().hosts[idx].group;
+    const bool nameChanged = updated.name != currentWorkspace().hosts[idx].name;
     currentWorkspace().hosts[idx] = updated;
+    const QString devKey = normalizedDeviceGroupKey(updated);
+    if (groupChanged)
+        syncSameDeviceGroup(currentWorkspace(), devKey, updated.group);
+    if (nameChanged)
+        syncSameDeviceName(currentWorkspace(), devKey, updated.name);
     if (!commitEdit(std::move(before)))
         return false;
     if (hostChanged)

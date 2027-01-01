@@ -1416,6 +1416,80 @@ private slots:
         QCOMPARE(backend.sectionOnlineCount(QStringLiteral("group:Batch")), 50);
     }
 
+    void ungroupedSidebarAndOneHostOneGroup() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("connections.json"));
+        const QString sshId = backend.addConnection({{"name", "pve01"}, {"protocol", "ssh"}, {"host", "192.168.10.20"}});
+        const QString webId = backend.addConnection({{"name", "pve01-web"}, {"protocol", "web"}, {"host", "https://192.168.10.20:8006"}});
+        backend.addConnection({{"name", "srv-in-grp"}, {"protocol", "ssh"}, {"host", "192.168.10.30"}, {"group", "Servers"}});
+
+        // Ungrouped device appears once in sidebar list with count=2.
+        const QVariantList ung = backend.ungroupedHosts();
+        QCOMPARE(ung.size(), 1);
+        QCOMPARE(ung[0].toMap().value("name").toString(), QString("pve01"));
+        QCOMPARE(ung[0].toMap().value("count").toInt(), 2);
+
+        // Moving one connection moves the whole device together.
+        QVERIFY(backend.moveConnectionToGroup(sshId, "Infra"));
+        QVERIFY(backend.ungroupedHosts().isEmpty());
+        for (const QVariant &v : backend.connections()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("id") == sshId || m.value("id") == webId)
+                QCOMPARE(m.value("group").toString(), QString("Infra"));
+        }
+
+        // Adding another connection with empty group inherits the device's group.
+        const QString vncId = backend.addConnection({{"name", "pve01-vnc"}, {"protocol", "vnc"}, {"host", "192.168.10.20"}});
+        backend.setSelectedId(vncId);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("Infra"));
+
+        // Updating one connection's group and name moves and renames all siblings together.
+        QVERIFY(backend.updateConnection(webId, {{"group", "Hypervisors"}, {"name", "pve-core"}}));
+        for (const QVariant &v : backend.connections()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("id") == sshId || m.value("id") == webId || m.value("id") == vncId) {
+                QCOMPARE(m.value("group").toString(), QString("Hypervisors"));
+                QCOMPARE(m.value("name").toString(), QString("pve-core"));
+            }
+        }
+
+        // Loopback endpoints remain independent.
+        const QString l1 = backend.addConnection({{"name", "tun-a"}, {"protocol", "ssh"}, {"host", "127.0.0.1"}, {"port", 2201}, {"group", "A"}});
+        const QString l2 = backend.addConnection({{"name", "tun-b"}, {"protocol", "ssh"}, {"host", "127.0.0.1"}, {"port", 2202}, {"group", "B"}});
+        backend.setSelectedId(l1);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("A"));
+        backend.setSelectedId(l2);
+        QCOMPARE(backend.selectedConnection().value("group").toString(), QString("B"));
+
+        // Clicking an ungrouped host in the sidebar clears blocking filters and selects it.
+        const QString ungId = backend.addConnection({{"name", "lbsrv"}, {"protocol", "ssh"}, {"host", "192.168.1.13"}});
+        backend.setGroupFilter("Hypervisors");
+        QVERIFY(backend.selectedId() != ungId);
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language");
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *ungList = window->findChild<QQuickItem *>("ungroupedSidebarList");
+        QVERIFY(ungList);
+        QTRY_VERIFY(ungList->property("count").toInt() == 1);
+        QCoreApplication::processEvents();
+        const QPointF clickPt = ungList->mapToScene(QPointF(ungList->width() / 2.0, 14.0));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, clickPt.toPoint());
+        QTRY_COMPARE(backend.selectedId(), ungId);
+        QCOMPARE(backend.groupFilter(), QString("__all__"));
+    }
+
 };
 
 QTEST_MAIN(UiTests)
