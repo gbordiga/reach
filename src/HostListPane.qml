@@ -17,8 +17,11 @@ Item {
     signal deleteHostRequested(var host)
     signal deleteHostsRequested(var hostIds)
 
-    readonly property bool menuOpen: hostContextMenu.opened
-    function closeMenu() { hostContextMenu.close() }
+    readonly property bool menuOpen: hostContextMenu.opened || deviceTypeMenu.opened
+    function closeMenu() {
+        deviceTypeMenu.close()
+        hostContextMenu.close()
+    }
 
     property var selectedIds: ({})
     property int selectedCount: 0
@@ -97,6 +100,34 @@ Item {
 
     property var menuHost: null
     property var menuHostIds: []
+    property var deviceTypeTargetIds: []
+    property string deviceTypeCurrentKey: ""
+    readonly property var deviceTypeOptions: [
+        { key: "auto", label: qsTr("Device type: Auto"), icon: "grid" },
+        { key: "server", label: qsTr("Server"), icon: "server" },
+        { key: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
+        { key: "laptop", label: qsTr("Laptop"), icon: "laptop" },
+        { key: "network", label: qsTr("Network"), icon: "network" },
+        { key: "router", label: qsTr("Router"), icon: "router" },
+        { key: "switch", label: qsTr("Switch"), icon: "switch" },
+        { key: "firewall", label: qsTr("Firewall"), icon: "shield" },
+        { key: "ap", label: qsTr("Access Point"), icon: "wifi" },
+        { key: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
+        { key: "container", label: qsTr("Container"), icon: "box" },
+        { key: "database", label: qsTr("Database"), icon: "database" },
+        { key: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
+        { key: "printer", label: qsTr("Printer"), icon: "printer" },
+        { key: "camera", label: qsTr("Camera / NVR"), icon: "video" },
+        { key: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+        { key: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
+        { key: "cloud", label: qsTr("Cloud"), icon: "cloud" }
+    ]
+
+    function clampMenuY(preferredY, menuH) {
+        const maxY = Math.max(8, hostsPane.height - menuH - 8)
+        return Math.max(8, Math.min(maxY, preferredY))
+    }
+
     function openHostMenu(host, anchorItem, mx, my) {
         if (!host || !host.id)
             return
@@ -110,15 +141,44 @@ Item {
         const mapped = anchorItem ? anchorItem.mapToItem(hostsPane, mx, my) : Qt.point(mx, my)
         const menuW = 224
         const maxX = Math.max(8, hostsPane.width - menuW - 8)
+        let menuH = 190 // multi: header + 4 rows + 2 separators + padding
+        if (ids.length <= 1) {
+            menuH = 264
+            if (host.protocol === "rdp") menuH += 34
+            if (host.resolvedCredential && host.resolvedCredential.credentialId) menuH += 34
+        }
         hostContextMenu.x = Math.max(8, Math.min(maxX, mapped.x))
-        hostContextMenu.y = Math.max(8, Math.min(Math.max(8, hostsPane.height - 340), mapped.y))
+        hostContextMenu.y = clampMenuY(mapped.y, menuH)
         hostContextMenu.open()
+    }
+
+    function openDeviceTypeMenu(anchorItem, ids, currentKey) {
+        if (!ids || ids.length === 0)
+            return
+        deviceTypeTargetIds = ids.slice()
+        deviceTypeCurrentKey = currentKey || ""
+        const menuW = deviceTypeMenu.width
+        const maxH = Math.min(360, Math.max(120, hostsPane.height - 16))
+        const contentH = hostsPane.deviceTypeOptions.length * 30 + 8
+        const menuH = Math.min(maxH, contentH)
+        const anchorPt = anchorItem ? anchorItem.mapToItem(hostsPane, 0, 0) : Qt.point(hostContextMenu.x, hostContextMenu.y)
+        const openRightX = anchorPt.x + (anchorItem ? anchorItem.width : 0) + 4
+        const fitsRight = openRightX + menuW <= hostsPane.width - 8
+        const rawX = fitsRight ? openRightX : Math.max(8, anchorPt.x - menuW - 4)
+        deviceTypeMenu.x = Math.max(8, Math.min(Math.max(8, hostsPane.width - menuW - 8), rawX))
+        deviceTypeMenu.y = clampMenuY(anchorPt.y - 4, menuH)
+        deviceTypeMenu.maxListHeight = maxH - 8
+        deviceTypeMenu.open()
     }
 
     Menu {
         id: hostContextMenu
         objectName: "hostMoreMenu"
         width: 224
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 4
+        bottomPadding: 4
         modal: true
         Overlay.modal: Rectangle { color: "transparent" }
         Material.roundedScale: theme.radius
@@ -232,50 +292,21 @@ Item {
             }
         }
 
-        Menu {
-            title: qsTr("Set device type")
-            width: 210
-            Material.roundedScale: theme.radius
-            background: Rectangle {
-                color: presentation.panelColor
-                border.color: presentation.borderColor
-                border.width: 1
-                radius: Math.min(8, theme.radius)
+        MenuItem {
+            id: setDeviceTypeItem
+            objectName: "setDeviceTypeMenuItem"
+            text: qsTr("Set device type")
+            height: 34
+            onTriggered: {
+                const targetIds = hostContextMenu.ids.slice()
+                const curKey = hostContextMenu.isMulti ? "" : (hostContextMenu.h.deviceType || "auto")
+                hostsPane.openDeviceTypeMenu(setDeviceTypeItem, targetIds, curKey)
             }
-            Repeater {
-                model: [
-                    { key: "auto", label: qsTr("Device type: Auto"), icon: "grid" },
-                    { key: "server", label: qsTr("Server"), icon: "server" },
-                    { key: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
-                    { key: "laptop", label: qsTr("Laptop"), icon: "laptop" },
-                    { key: "network", label: qsTr("Network"), icon: "network" },
-                    { key: "router", label: qsTr("Router"), icon: "router" },
-                    { key: "switch", label: qsTr("Switch"), icon: "switch" },
-                    { key: "firewall", label: qsTr("Firewall"), icon: "shield" },
-                    { key: "ap", label: qsTr("Access Point"), icon: "wifi" },
-                    { key: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
-                    { key: "container", label: qsTr("Container"), icon: "box" },
-                    { key: "database", label: qsTr("Database"), icon: "database" },
-                    { key: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
-                    { key: "printer", label: qsTr("Printer"), icon: "printer" },
-                    { key: "camera", label: qsTr("Camera / NVR"), icon: "video" },
-                    { key: "ups", label: qsTr("UPS / Power"), icon: "zap" },
-                    { key: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
-                    { key: "cloud", label: qsTr("Cloud"), icon: "cloud" }
-                ]
-                delegate: MenuItem {
-                    required property var modelData
-                    height: 30
-                    onTriggered: {
-                        if (hostContextMenu.ids.length > 0)
-                            backend.setConnectionsDeviceType(hostContextMenu.ids, modelData.key)
-                    }
-                    contentItem: RowLayout {
-                        spacing: 8
-                        IconGlyph { name: modelData.icon; size: 12; color: presentation.mutedColor }
-                        Label { Layout.fillWidth: true; text: modelData.label; font.pixelSize: theme.fontPx(12); color: theme.foreground }
-                    }
-                }
+            contentItem: RowLayout {
+                spacing: 8
+                IconGlyph { name: "layers"; size: 13; color: presentation.mutedColor }
+                Label { Layout.fillWidth: true; text: setDeviceTypeItem.text; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                IconGlyph { name: "chevron-right"; size: 12; color: presentation.mutedColor }
             }
         }
 
@@ -313,6 +344,80 @@ Item {
                 spacing: 8
                 IconGlyph { name: "trash"; size: 13; color: presentation.dangerColor }
                 Label { Layout.fillWidth: true; text: parent.parent.text; font.pixelSize: theme.fontPx(12); color: presentation.dangerColor }
+            }
+        }
+    }
+
+    Popup {
+        id: deviceTypeMenu
+        objectName: "deviceTypeMenu"
+        property real maxListHeight: 352
+        width: 216
+        padding: 4
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: "transparent" }
+        background: Rectangle {
+            color: presentation.panelColor
+            border.color: presentation.borderColor
+            border.width: 1
+            radius: Math.min(8, theme.radius)
+        }
+        contentItem: ListView {
+            id: deviceTypeList
+            implicitWidth: 208
+            implicitHeight: Math.min(deviceTypeMenu.maxListHeight, contentHeight)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: hostsPane.deviceTypeOptions
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            delegate: Rectangle {
+                id: dtRow
+                required property var modelData
+                readonly property bool isCurrent: hostsPane.deviceTypeCurrentKey === modelData.key
+                width: ListView.view.width
+                height: 30
+                radius: Math.min(5, theme.radius)
+                color: dtMouse.containsMouse
+                    ? presentation.hoverBg
+                    : (dtRow.isCurrent ? presentation.selectionColor : "transparent")
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+                    IconGlyph {
+                        name: dtRow.modelData.icon
+                        size: 13
+                        color: dtRow.isCurrent ? theme.accent : presentation.mutedColor
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: dtRow.modelData.label
+                        font.pixelSize: theme.fontPx(12)
+                        font.weight: dtRow.isCurrent ? Font.DemiBold : Font.Normal
+                        color: theme.foreground
+                        elide: Text.ElideRight
+                    }
+                    IconGlyph {
+                        visible: dtRow.isCurrent
+                        name: "check"
+                        size: 12
+                        color: theme.accent
+                    }
+                }
+                MouseArea {
+                    id: dtMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (hostsPane.deviceTypeTargetIds.length > 0)
+                            backend.setConnectionsDeviceType(hostsPane.deviceTypeTargetIds, dtRow.modelData.key)
+                        deviceTypeMenu.close()
+                    }
+                }
             }
         }
     }
