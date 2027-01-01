@@ -13,29 +13,112 @@ Item {
     signal importRequested()
     signal editHostRequested(var host)
     signal moveHostRequested(var host)
+    signal moveHostsRequested(var hostIds)
     signal deleteHostRequested(var host)
+    signal deleteHostsRequested(var hostIds)
 
     readonly property bool menuOpen: hostContextMenu.opened
     function closeMenu() { hostContextMenu.close() }
 
+    property var selectedIds: ({})
+    property int selectedCount: 0
+    property string selectionAnchorId: ""
+    readonly property bool hasMultiSelection: selectedCount > 1
+
+    function isMultiSelected(id) {
+        return !!selectedIds[id]
+    }
+
+    function clearMultiSelect() {
+        selectedIds = ({})
+        selectedCount = 0
+        selectionAnchorId = ""
+    }
+
+    function _syncSelectedCount(map) {
+        selectedIds = map
+        selectedCount = Object.keys(map).length
+    }
+
+    function toggleMultiSelect(id) {
+        const next = Object.assign({}, selectedIds)
+        if (selectedCount === 0 && backend.selectedId && backend.selectedId !== id)
+            next[backend.selectedId] = true
+        if (next[id])
+            delete next[id]
+        else
+            next[id] = true
+        _syncSelectedCount(next)
+        selectionAnchorId = id
+        backend.setSelectedId(id)
+    }
+
+    function rangeSelectTo(id) {
+        const anchor = selectionAnchorId || backend.selectedId
+        const rows = backend.hostRows
+        let start = -1
+        let end = -1
+        for (let i = 0; i < rows.length; ++i) {
+            if (rows[i].rowType !== "host")
+                continue
+            if (rows[i].id === anchor) start = i
+            if (rows[i].id === id) end = i
+        }
+        if (start < 0 || end < 0) {
+            toggleMultiSelect(id)
+            return
+        }
+        const lo = Math.min(start, end)
+        const hi = Math.max(start, end)
+        const next = ({})
+        for (let i = lo; i <= hi; ++i) {
+            if (rows[i].rowType === "host")
+                next[rows[i].id] = true
+        }
+        _syncSelectedCount(next)
+        backend.setSelectedId(id)
+    }
+
+    function selectAllVisibleHosts() {
+        const rows = backend.hostRows
+        const next = ({})
+        for (let i = 0; i < rows.length; ++i) {
+            if (rows[i].rowType === "host")
+                next[rows[i].id] = true
+        }
+        _syncSelectedCount(next)
+    }
+
+    function currentTargetIds(clickedId) {
+        if (selectedCount > 1 && selectedIds[clickedId])
+            return Object.keys(selectedIds)
+        return clickedId ? [clickedId] : []
+    }
+
     property var menuHost: null
+    property var menuHostIds: []
     function openHostMenu(host, anchorItem, mx, my) {
         if (!host || !host.id)
             return
         menuHost = host
-        backend.setSelectedId(host.id)
+        const ids = currentTargetIds(host.id)
+        menuHostIds = ids
+        if (ids.length <= 1) {
+            clearMultiSelect()
+            backend.setSelectedId(host.id)
+        }
         const mapped = anchorItem ? anchorItem.mapToItem(hostsPane, mx, my) : Qt.point(mx, my)
-        const menuW = 204
+        const menuW = 224
         const maxX = Math.max(8, hostsPane.width - menuW - 8)
         hostContextMenu.x = Math.max(8, Math.min(maxX, mapped.x))
-        hostContextMenu.y = Math.max(8, Math.min(Math.max(8, hostsPane.height - 260), mapped.y))
+        hostContextMenu.y = Math.max(8, Math.min(Math.max(8, hostsPane.height - 340), mapped.y))
         hostContextMenu.open()
     }
 
     Menu {
         id: hostContextMenu
         objectName: "hostMoreMenu"
-        width: 204
+        width: 224
         modal: true
         Overlay.modal: Rectangle { color: "transparent" }
         Material.roundedScale: theme.radius
@@ -47,11 +130,27 @@ Item {
         }
 
         readonly property var h: hostsPane.menuHost || ({})
+        readonly property var ids: hostsPane.menuHostIds || []
+        readonly property bool isMulti: ids.length > 1
         readonly property var res: (h && h.resolvedCredential) ? h.resolvedCredential : ({})
 
         MenuItem {
+            visible: hostContextMenu.isMulti
+            enabled: false
+            height: visible ? 28 : 0
+            contentItem: Label {
+                text: qsTr("%Ln hosts selected", "", hostContextMenu.ids.length)
+                font.pixelSize: theme.fontPx(10.5)
+                font.bold: true
+                color: presentation.mutedColor
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+
+        MenuItem {
+            visible: !hostContextMenu.isMulti
             text: qsTr("Connect")
-            height: 34
+            height: visible ? 34 : 0
             onTriggered: if (hostContextMenu.h.id) backend.connectById(hostContextMenu.h.id)
             contentItem: RowLayout {
                 spacing: 8
@@ -61,7 +160,7 @@ Item {
         }
 
         MenuItem {
-            visible: hostContextMenu.h.protocol === "rdp"
+            visible: !hostContextMenu.isMulti && hostContextMenu.h.protocol === "rdp"
             height: visible ? 34 : 0
             text: qsTr("Connect as…")
             onTriggered: if (hostContextMenu.h.id) backend.connectRdpPrompted(hostContextMenu.h.id)
@@ -73,13 +172,11 @@ Item {
         }
 
         MenuItem {
-            text: qsTr("Check")
+            text: hostContextMenu.isMulti ? qsTr("Check selected") : qsTr("Check")
             height: 34
             onTriggered: {
-                if (hostContextMenu.h.id) {
-                    backend.setSelectedId(hostContextMenu.h.id)
-                    backend.probeSelected()
-                }
+                if (hostContextMenu.ids.length > 0)
+                    backend.probeConnections(hostContextMenu.ids)
             }
             contentItem: RowLayout {
                 spacing: 8
@@ -89,7 +186,7 @@ Item {
         }
 
         MenuItem {
-            visible: !!(hostContextMenu.res && hostContextMenu.res.credentialId)
+            visible: !hostContextMenu.isMulti && !!(hostContextMenu.res && hostContextMenu.res.credentialId)
             height: visible ? 34 : 0
             text: qsTr("Open credential")
             onTriggered: if (hostContextMenu.res && hostContextMenu.res.credentialId) backend.jumpToCredential(hostContextMenu.res.credentialId)
@@ -108,8 +205,9 @@ Item {
         }
 
         MenuItem {
+            visible: !hostContextMenu.isMulti
             text: qsTr("Edit")
-            height: 34
+            height: visible ? 34 : 0
             onTriggered: if (hostContextMenu.h.id) hostsPane.editHostRequested(hostContextMenu.h)
             contentItem: RowLayout {
                 spacing: 8
@@ -121,7 +219,12 @@ Item {
         MenuItem {
             text: qsTr("Move to folder…")
             height: 34
-            onTriggered: if (hostContextMenu.h.id) hostsPane.moveHostRequested(hostContextMenu.h)
+            onTriggered: {
+                if (hostContextMenu.isMulti)
+                    hostsPane.moveHostsRequested(hostContextMenu.ids)
+                else if (hostContextMenu.h.id)
+                    hostsPane.moveHostRequested(hostContextMenu.h)
+            }
             contentItem: RowLayout {
                 spacing: 8
                 IconGlyph { name: "folder-move"; size: 13; color: presentation.mutedColor }
@@ -129,9 +232,57 @@ Item {
             }
         }
 
+        Menu {
+            title: qsTr("Set device type")
+            width: 210
+            Material.roundedScale: theme.radius
+            background: Rectangle {
+                color: presentation.panelColor
+                border.color: presentation.borderColor
+                border.width: 1
+                radius: Math.min(8, theme.radius)
+            }
+            Repeater {
+                model: [
+                    { key: "auto", label: qsTr("Device type: Auto"), icon: "grid" },
+                    { key: "server", label: qsTr("Server"), icon: "server" },
+                    { key: "pc", label: qsTr("PC / Workstation"), icon: "monitor" },
+                    { key: "laptop", label: qsTr("Laptop"), icon: "laptop" },
+                    { key: "network", label: qsTr("Network"), icon: "network" },
+                    { key: "router", label: qsTr("Router"), icon: "router" },
+                    { key: "switch", label: qsTr("Switch"), icon: "switch" },
+                    { key: "firewall", label: qsTr("Firewall"), icon: "shield" },
+                    { key: "ap", label: qsTr("Access Point"), icon: "wifi" },
+                    { key: "hypervisor", label: qsTr("Hypervisor"), icon: "cpu" },
+                    { key: "container", label: qsTr("Container"), icon: "box" },
+                    { key: "database", label: qsTr("Database"), icon: "database" },
+                    { key: "storage", label: qsTr("Storage / NAS"), icon: "hard-drive" },
+                    { key: "printer", label: qsTr("Printer"), icon: "printer" },
+                    { key: "camera", label: qsTr("Camera / NVR"), icon: "video" },
+                    { key: "ups", label: qsTr("UPS / Power"), icon: "zap" },
+                    { key: "industrial", label: qsTr("Industrial / PLC"), icon: "factory" },
+                    { key: "cloud", label: qsTr("Cloud"), icon: "cloud" }
+                ]
+                delegate: MenuItem {
+                    required property var modelData
+                    height: 30
+                    onTriggered: {
+                        if (hostContextMenu.ids.length > 0)
+                            backend.setConnectionsDeviceType(hostContextMenu.ids, modelData.key)
+                    }
+                    contentItem: RowLayout {
+                        spacing: 8
+                        IconGlyph { name: modelData.icon; size: 12; color: presentation.mutedColor }
+                        Label { Layout.fillWidth: true; text: modelData.label; font.pixelSize: theme.fontPx(12); color: theme.foreground }
+                    }
+                }
+            }
+        }
+
         MenuItem {
+            visible: !hostContextMenu.isMulti
             text: qsTr("Duplicate")
-            height: 34
+            height: visible ? 34 : 0
             onTriggered: if (hostContextMenu.h.id) backend.duplicateConnection(hostContextMenu.h.id)
             contentItem: RowLayout {
                 spacing: 8
@@ -148,9 +299,16 @@ Item {
         }
 
         MenuItem {
-            text: qsTr("Delete")
+            text: hostContextMenu.isMulti ? qsTr("Delete (%1)").arg(hostContextMenu.ids.length) : qsTr("Delete")
             height: 34
-            onTriggered: if (hostContextMenu.h.id) hostsPane.deleteHostRequested(hostContextMenu.h)
+            onTriggered: {
+                if (hostContextMenu.isMulti) {
+                    hostsPane.deleteHostsRequested(hostContextMenu.ids)
+                    hostsPane.clearMultiSelect()
+                } else if (hostContextMenu.h.id) {
+                    hostsPane.deleteHostRequested(hostContextMenu.h)
+                }
+            }
             contentItem: RowLayout {
                 spacing: 8
                 IconGlyph { name: "trash"; size: 13; color: presentation.dangerColor }
@@ -163,6 +321,9 @@ Item {
 
     Connections {
         target: backend
+        function onFilterChanged() {
+            hostsPane.clearMultiSelect()
+        }
         function onSelectionChanged() {
             if (backend.selectedId === hostsPane.lastScrolledId)
                 return
@@ -208,7 +369,7 @@ Item {
             id: rowDelegate
             required property var modelData
             readonly property bool isSection: modelData.rowType === "section"
-            readonly property bool selectedRow: !isSection && modelData.id === backend.selectedId
+            readonly property bool selectedRow: !isSection && (modelData.id === backend.selectedId || (hostsPane.selectedCount > 1 && hostsPane.isMultiSelected(modelData.id)))
             readonly property string deviceGroupRole: (!isSection && modelData.deviceGroupRole) ? modelData.deviceGroupRole : ""
             readonly property int deviceGroupCount: (!isSection && modelData.deviceGroupCount) ? modelData.deviceGroupCount : 1
             readonly property bool isGroupedDevice: deviceGroupRole !== ""
@@ -482,9 +643,20 @@ Item {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         hoverEnabled: true
                         onClicked: function(mouse) {
-                            backend.setSelectedId(rowDelegate.modelData.id)
-                            if (mouse.button === Qt.RightButton)
+                            const id = rowDelegate.modelData.id
+                            if (mouse.button === Qt.RightButton) {
                                 hostsPane.openHostMenu(rowDelegate.modelData, hostRowRect, mouse.x, mouse.y)
+                                return
+                            }
+                            if (mouse.modifiers & Qt.ShiftModifier) {
+                                hostsPane.rangeSelectTo(id)
+                            } else if (mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) {
+                                hostsPane.toggleMultiSelect(id)
+                            } else {
+                                hostsPane.clearMultiSelect()
+                                hostsPane.selectionAnchorId = id
+                                backend.setSelectedId(id)
+                            }
                         }
                         onDoubleClicked: function(mouse) {
                             if (mouse.button === Qt.LeftButton)
