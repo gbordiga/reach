@@ -153,6 +153,12 @@ Backend::Backend(const QString &configPath, FilePicker *picker, Keyring *keyring
         connect(m_translator, &Translator::changed, this, &Backend::rebuildView);
     }
 
+    m_probeNotifyTimer.setSingleShot(true);
+    m_probeNotifyTimer.setInterval(60);
+    connect(&m_probeNotifyTimer, &QTimer::timeout, this, [this]() {
+        scheduleProbeNotify(true);
+    });
+
     rebuildWorkspacesList();
     rebuildCredentialsView();
     rebuildView();
@@ -3038,6 +3044,8 @@ void Backend::recordConnected(const QString &workspaceId, const Connection &conn
 
 void Backend::cancelReachability(bool clearResults) {
     cancelPendingLaunch();
+    m_probeNotifyTimer.stop();
+    m_probeSelectionDirty = false;
     qDeleteAll(m_runningProbes);
     m_runningProbes.clear();
     m_probeQueue.clear();
@@ -3049,6 +3057,7 @@ void Backend::cancelReachability(bool clearResults) {
         });
     m_batchCompleted = 0;
     m_batchOnline = 0;
+    ++m_probeRevision;
     emit probeChanged();
 }
 
@@ -3068,20 +3077,100 @@ void Backend::invalidateHostProbe(const QString &id) {
         cancelPendingLaunch();
     delete m_runningProbes.take(id);
     m_probeQueue.removeAll(id);
-    m_probes.remove(id);
-    startNextProbes();
+    const ProbeInfo prev = m_probes.take(id);
+    applyProbeStateToView(id, prev.state, ProbeState::Unknown, -1);
+    startNextProbes(false);
     if (m_runningProbes.isEmpty() && m_probeQueue.isEmpty()) {
         m_batchCompleted = 0;
         m_batchOnline = 0;
     }
+    scheduleProbeNotify(true);
+}
+
+QString Backend::probeStateFor(const QString &id) const {
+    return probeStateString(static_cast<int>(m_probes.value(id).state));
+}
+
+int Backend::probeLatencyFor(const QString &id) const {
+    return m_probes.value(id).latencyMs;
+}
+
+int Backend::sectionOnlineCount(const QString &sectionKey) const {
+    return m_sectionOnlineCounts.value(sectionKey);
+}
+
+void Backend::applyProbeStateToView(const QString &id, ProbeState prevState, ProbeState newState, int latencyMs) {
+    if (id.isEmpty())
+        return;
+    const QString stateStr = probeStateString(static_cast<int>(newState));
+
+    if (prevState != newState && (prevState == ProbeState::Online || newState == ProbeState::Online)) {
+        const bool byProtocol = m_sortMode == QStringLiteral("protocol");
+        if (byProtocol || m_sortMode == QStringLiteral("group")) {
+            const int idx = hostIndexById(id);
+            if (idx >= 0) {
+                const QString key = hostSectionKey(currentWorkspace().hosts[idx], byProtocol);
+                if (m_sectionOnlineCounts.contains(key)) {
+                    const int delta = (newState == ProbeState::Online) ? 1 : -1;
+                    const int nextCount = qMax(0, m_sectionOnlineCounts.value(key) + delta);
+                    m_sectionOnlineCounts.insert(key, nextCount);
+                    for (QVariant &rowVar : m_hostRows) {
+                        QVariantMap row = rowVar.toMap();
+                        if (row.value(QStringLiteral("rowType")).toString() == QStringLiteral("section")
+                            && row.value(QStringLiteral("sectionKey")).toString() == key) {
+                            row.insert(QStringLiteral("onlineCount"), nextCount);
+                            rowVar = row;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (QVariant &entryVar : m_filteredHosts) {
+        QVariantMap map = entryVar.toMap();
+        if (map.value(QStringLiteral("id")).toString() == id) {
+            map.insert(QStringLiteral("probeState"), stateStr);
+            map.insert(QStringLiteral("latencyMs"), latencyMs);
+            entryVar = map;
+            break;
+        }
+    }
+    for (QVariant &rowVar : m_hostRows) {
+        QVariantMap map = rowVar.toMap();
+        if (map.value(QStringLiteral("rowType")).toString() == QStringLiteral("host")
+            && map.value(QStringLiteral("id")).toString() == id) {
+            map.insert(QStringLiteral("probeState"), stateStr);
+            map.insert(QStringLiteral("latencyMs"), latencyMs);
+            rowVar = map;
+            break;
+        }
+    }
+    if (id == m_selectedId)
+        m_probeSelectionDirty = true;
+}
+
+void Backend::scheduleProbeNotify(bool immediate) {
+    if (!immediate) {
+        if (!m_probeNotifyTimer.isActive())
+            m_probeNotifyTimer.start();
+        return;
+    }
+    m_probeNotifyTimer.stop();
+    ++m_probeRevision;
     emit probeChanged();
+    if (m_probeSelectionDirty) {
+        m_probeSelectionDirty = false;
+        emit selectionChanged();
+    }
 }
 
 void Backend::probeSelected() {
     if (hostIndexById(m_selectedId) >= 0 && !m_runningProbes.contains(m_selectedId)
         && !m_probeQueue.contains(m_selectedId))
         m_probeQueue.append(m_selectedId);
-    startNextProbes();
+    startNextProbes(true);
 }
 
 void Backend::probeVisible() {
@@ -3090,10 +3179,10 @@ void Backend::probeVisible() {
         if (!id.isEmpty() && !m_runningProbes.contains(id) && !m_probeQueue.contains(id))
             m_probeQueue.append(id);
     }
-    startNextProbes();
+    startNextProbes(true);
 }
 
-void Backend::startNextProbes() {
+void Backend::startNextProbes(bool notify) {
     bool started = false;
     while (m_runningProbes.size() < kMaxConcurrentTcpProbes && !m_probeQueue.isEmpty()) {
         const QString id = m_probeQueue.takeFirst();
@@ -3101,21 +3190,27 @@ void Backend::startNextProbes() {
         if (idx < 0)
             continue;
         const Connection conn = currentWorkspace().hosts[idx];
+        const ProbeState prevState = m_probes.value(id).state;
         m_probes.insert(id, {ProbeState::Checking, -1});
+        applyProbeStateToView(id, prevState, ProbeState::Checking, -1);
         auto *probe = startTcpProbe(this, conn.probeHost(), conn.effectivePort(), m_probeTimeoutMs,
             [this, id, name = conn.name](const TcpProbeResult &result) {
                 m_runningProbes.remove(id);
-                m_probes.insert(id, {result.online() ? ProbeState::Online : ProbeState::Offline, result.latencyMs});
+                const ProbeState prev = m_probes.value(id).state;
+                const ProbeState next = result.online() ? ProbeState::Online : ProbeState::Offline;
+                m_probes.insert(id, {next, result.latencyMs});
+                applyProbeStateToView(id, prev, next, result.latencyMs);
                 ++m_batchCompleted;
                 if (result.online())
                     ++m_batchOnline;
                 if (!m_probeQueue.isEmpty())
-                    startNextProbes();
-                emit probeChanged();
-                rebuildView();
-                if (!m_runningProbes.isEmpty() || !m_probeQueue.isEmpty())
+                    startNextProbes(false);
+                if (!m_runningProbes.isEmpty() || !m_probeQueue.isEmpty()) {
+                    scheduleProbeNotify(false);
                     return;
+                }
 
+                scheduleProbeNotify(true);
                 const int completed = std::exchange(m_batchCompleted, 0);
                 const int online = std::exchange(m_batchOnline, 0);
                 if (completed == 1)
@@ -3126,10 +3221,8 @@ void Backend::startNextProbes() {
         m_runningProbes.insert(id, probe);
         started = true;
     }
-    if (started) {
-        emit probeChanged();
-        rebuildView();
-    }
+    if (started && notify)
+        scheduleProbeNotify(true);
 }
 
 void Backend::copyTarget(const QString &id) {

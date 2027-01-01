@@ -845,7 +845,7 @@ void RdpSession::start(int initialWidth, int initialHeight, double devicePixelRa
         QMutexLocker locker(&m_cursorMutex);
         m_cursorImage = QImage();
         m_cursorHotspot = QPoint();
-        m_cursorVisible = false;
+        m_cursorVisible = true;
     }
     m_remoteWidth = 0;
     m_remoteHeight = 0;
@@ -1658,6 +1658,9 @@ void RdpCanvasItem::setSession(RdpSession *session) {
             updateContentSize();
             update();
         });
+        connect(m_session, &RdpSession::stateChanged, this, [this]() {
+            refreshRemoteCursor();
+        });
         connect(m_session, &RdpSession::cursorChanged, this, [this]() {
             refreshRemoteCursor();
         });
@@ -1798,7 +1801,7 @@ void RdpCanvasItem::updateContentSize() {
 }
 
 void RdpCanvasItem::refreshRemoteCursor() {
-    if (!m_session) {
+    if (!m_session || m_session->state() != QStringLiteral("connected")) {
         setCursor(Qt::ArrowCursor);
         return;
     }

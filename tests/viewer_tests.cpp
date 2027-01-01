@@ -470,6 +470,9 @@ private slots:
                  qPrintable(session.state() + " / " + session.errorMessage() + "\n" + session.diagnosticLog()));
         auto *authOverlay = rdpWin->findChild<QObject *>("rdpAuthOverlay");
         QVERIFY(authOverlay && authOverlay->property("visible").toBool());
+        auto *canvas = rdpWin->findChild<RdpCanvasItem *>("rdpCanvas");
+        QVERIFY(canvas);
+        QCOMPARE(canvas->cursor().shape(), Qt::ArrowCursor);
         if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(240);
@@ -487,8 +490,6 @@ private slots:
                  qPrintable(QString("Expected settled width >= 640 even, got %1").arg(srvState.negotiatedW.load())));
 
         // Verify RdpCanvasItem paints the server's #22aa44 green framebuffer update.
-        auto *canvas = rdpWin->findChild<RdpCanvasItem *>("rdpCanvas");
-        QVERIFY(canvas);
         QTRY_VERIFY_WITH_TIMEOUT(([&]() {
             QImage snap(200, 200, QImage::Format_RGB32);
             snap.fill(Qt::black);
@@ -515,6 +516,7 @@ private slots:
 
         session.disconnectSession();
         QTRY_COMPARE(session.state(), QStringLiteral("disconnected"));
+        QTRY_COMPARE(canvas->cursor().shape(), Qt::ArrowCursor);
         if (const QString auditDir = qEnvironmentVariable("UPLINK_AUDIT_DIR"); !auditDir.isEmpty()) {
             QDir().mkpath(auditDir);
             QTest::qWait(80);

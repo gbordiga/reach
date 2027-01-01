@@ -195,7 +195,7 @@ private:
     mutable QMutex m_cursorMutex;
     QImage m_cursorImage;
     QPoint m_cursorHotspot;
-    bool m_cursorVisible = false;
+    bool m_cursorVisible = true;
 
     mutable QMutex m_queueMutex;
     std::deque<OutgoingEvent> m_outgoing;
