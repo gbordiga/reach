@@ -23,6 +23,8 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    ToolTipStyle {}
+
     readonly property bool isWin: Qt.platform.os === "windows"
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color panelColor: theme.colors.lighter_background || theme.background
@@ -1802,7 +1804,13 @@ ApplicationWindow {
                                     implicitHeight: theme.spacePx(30)
                                     topInset: 0
                                     bottomInset: 0
+                                    leftInset: 0
+                                    rightInset: 0
                                     padding: 0
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
                                     Material.roundedScale: theme.radius
                                     focusPolicy: Qt.TabFocus
                                     Accessible.name: qsTr("Settings")
@@ -1810,6 +1818,7 @@ ApplicationWindow {
                                     ToolTip.text: qsTr("Settings")
                                     onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.openSettings()
                                     background: Rectangle {
+                                        implicitWidth: theme.spacePx(30)
                                         implicitHeight: theme.spacePx(30)
                                         radius: Math.min(4, theme.radius)
                                         color: settingsBtn.down ? win.pressedBg : (settingsBtn.hovered ? win.hoverBg : "transparent")
@@ -1837,7 +1846,13 @@ ApplicationWindow {
                                     implicitHeight: theme.spacePx(30)
                                     topInset: 0
                                     bottomInset: 0
+                                    leftInset: 0
+                                    rightInset: 0
                                     padding: 0
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
                                     Material.roundedScale: theme.radius
                                     focusPolicy: Qt.TabFocus
                                     Accessible.name: qsTr("Keyboard shortcuts")
@@ -1845,6 +1860,7 @@ ApplicationWindow {
                                     ToolTip.text: qsTr("Keyboard shortcuts")
                                     onClicked: help.opened ? help.close() : help.open()
                                     background: Rectangle {
+                                        implicitWidth: theme.spacePx(30)
                                         implicitHeight: theme.spacePx(30)
                                         radius: Math.min(4, theme.radius)
                                         color: shortcutsBtn.down ? win.pressedBg : (shortcutsBtn.hovered ? win.hoverBg : "transparent")

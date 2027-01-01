@@ -21,6 +21,8 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    ToolTipStyle {}
+
     property var session: null
     property bool showPassword: false
     property bool isFullscreen: visibility === Window.FullScreen

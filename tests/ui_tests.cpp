@@ -1,4 +1,5 @@
 #include "test_helpers.h"
+#include <QQmlExpression>
 
 class UiTests : public QObject {
     Q_OBJECT
@@ -1260,6 +1261,92 @@ private slots:
         }
         QVERIFY(impVisited.size() >= 3);
         QMetaObject::invokeMethod(imp, "close");
+    }
+
+    void toolTipFollowsThemeColors() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        // Start with a Windows-like light palette.
+        QVERIFY(write(dir.path() + "/theme/colors.toml",
+                      "mode = \"light\"\n"
+                      "accent = \"#0067C0\"\n"
+                      "background = \"#F3F3F3\"\n"
+                      "lighter_background = \"#FFFFFF\"\n"
+                      "foreground = \"#1A1A1A\"\n"));
+
+        Theme theme(dir.path());
+        Translator translator(dir.path() + "/language");
+        Backend backend(dir.filePath("connections.json"), nullptr, nullptr, &translator);
+        backend.loadDemoData();
+        OmarchyPluginManager omarchyPlugin(QStringLiteral(""), QStringLiteral(""), dir.filePath("plugins"));
+        UpdateChecker updateChecker(QStringLiteral(UPLINK_VERSION), QUrl());
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errs) {
+            for (const QQmlError &err : errs)
+                warnings << err.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("omarchyPlugin", &omarchyPlugin);
+        engine.rootContext()->setContextProperty("updateChecker", &updateChecker);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *versionBtn = window->findChild<QQuickItem *>("versionCheckButton");
+        auto *settingsBtn = window->findChild<QQuickItem *>("settingsButton");
+        QVERIFY(versionBtn && settingsBtn);
+
+        QQmlExpression tipExpr(qmlContext(versionBtn), versionBtn, QStringLiteral("ToolTip.toolTip"));
+        QObject *tip = tipExpr.evaluate().value<QObject *>();
+        QQmlExpression settingsTipExpr(qmlContext(settingsBtn), settingsBtn, QStringLiteral("ToolTip.toolTip"));
+        QObject *settingsTip = settingsTipExpr.evaluate().value<QObject *>();
+        QVERIFY(tip);
+        QCOMPARE(settingsTip, tip);
+
+        auto *bg = tip->property("background").value<QObject *>();
+        auto *content = tip->property("contentItem").value<QObject *>();
+        QVERIFY(bg && content);
+        QCOMPARE(bg->objectName(), QStringLiteral("uplinkToolTipBg"));
+        QCOMPARE(content->objectName(), QStringLiteral("uplinkToolTipText"));
+        QCOMPARE(bg->property("color").value<QColor>(), QColor("#FFFFFF"));
+        QCOMPARE(content->property("color").value<QColor>(), QColor("#1A1A1A"));
+
+        // Switch live to a Windows-like dark palette and confirm tooltip updates immediately.
+        QVERIFY(write(dir.path() + "/theme/colors.toml",
+                      "mode = \"dark\"\n"
+                      "accent = \"#60CDFF\"\n"
+                      "background = \"#202020\"\n"
+                      "lighter_background = \"#2C2C2C\"\n"
+                      "foreground = \"#FFFFFF\"\n"));
+        QTRY_COMPARE(theme.light(), false);
+        QTRY_COMPARE(bg->property("color").value<QColor>(), QColor("#2C2C2C"));
+        QTRY_COMPARE(content->property("color").value<QColor>(), QColor("#FFFFFF"));
+
+        // Footer icon buttons must center their icon inside the hover/focus background.
+        for (const char *name : {"settingsButton", "shortcutsButton"}) {
+            auto *btn = window->findChild<QQuickItem *>(QLatin1String(name));
+            QVERIFY(btn);
+            auto *btnBg = btn->property("background").value<QQuickItem *>();
+            auto *btnContent = btn->property("contentItem").value<QQuickItem *>();
+            QVERIFY(btnBg && btnContent && !btnContent->childItems().isEmpty());
+            auto *glyph = btnContent->childItems().first();
+            const QPointF bgCenter = btnBg->mapToScene(QPointF(btnBg->width() / 2.0, btnBg->height() / 2.0));
+            const QPointF glyphCenter = glyph->mapToScene(QPointF(glyph->width() / 2.0, glyph->height() / 2.0));
+            QVERIFY2(qAbs(bgCenter.x() - glyphCenter.x()) < 0.5 && qAbs(bgCenter.y() - glyphCenter.y()) < 0.5,
+                     qPrintable(QStringLiteral("%1 icon center (%2,%3) != bg center (%4,%5)")
+                                    .arg(QLatin1String(name))
+                                    .arg(glyphCenter.x()).arg(glyphCenter.y())
+                                    .arg(bgCenter.x()).arg(bgCenter.y())));
+        }
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
 };
