@@ -209,6 +209,10 @@ Item {
             required property var modelData
             readonly property bool isSection: modelData.rowType === "section"
             readonly property bool selectedRow: !isSection && modelData.id === backend.selectedId
+            readonly property string deviceGroupRole: (!isSection && modelData.deviceGroupRole) ? modelData.deviceGroupRole : ""
+            readonly property int deviceGroupCount: (!isSection && modelData.deviceGroupCount) ? modelData.deviceGroupCount : 1
+            readonly property bool isGroupedDevice: deviceGroupRole !== ""
+            readonly property bool isGroupedChild: deviceGroupRole === "middle" || deviceGroupRole === "last"
             readonly property var res: (!isSection && modelData.resolvedCredential) ? modelData.resolvedCredential : ({})
             readonly property string liveProbeState: {
                 void backend.probeRevision
@@ -221,7 +225,11 @@ Item {
             width: ListView.view.width
             height: isSection
                 ? theme.spacePx(30)
-                : theme.spacePx(46)
+                : (isGroupedDevice
+                    ? (deviceGroupRole === "first"
+                        ? theme.spacePx(49)
+                        : (deviceGroupRole === "last" ? theme.spacePx(41) : theme.spacePx(38)))
+                    : theme.spacePx(46))
 
             // Accordion section header (lazy-loaded only for section rows).
             Loader {
@@ -345,24 +353,121 @@ Item {
             Loader {
                 anchors.fill: parent
                 active: !rowDelegate.isSection
-                sourceComponent: Rectangle {
+                sourceComponent: Item {
                     id: hostRowRect
                     anchors.fill: parent
-                    radius: Math.min(6, theme.radius)
-                    color: rowDelegate.selectedRow
-                        ? presentation.selectionColor
-                        : (rowMouse.containsMouse ? presentation.hoverBg : "transparent")
-                    border.width: 0
+                    readonly property real outerTop: rowDelegate.deviceGroupRole === "first" ? 3 : 0
+                    readonly property real outerBottom: rowDelegate.deviceGroupRole === "last" ? 3 : 0
+                    readonly property real iconCenterX: (presentation.ultraCompactCenter ? 6 : 8)
+                        + (presentation.ultraCompactCenter ? 10 : 12)
+                        + (presentation.ultraCompactCenter ? 6 : 8)
+                        + (presentation.ultraCompactCenter ? 9 : 10)
+                    readonly property string childServiceLabel: {
+                        const proto = (rowDelegate.modelData.protocol || "").toLowerCase()
+                        const rawPort = rowDelegate.modelData.port || 0
+                        const tls = !!rowDelegate.modelData.useTls
+                        const url = String(rowDelegate.modelData.host || "")
+                        let port = rawPort
+                        if (port <= 0) {
+                            const m = url.match(/:(\d+)(?:\/|$)/)
+                            if (m) port = parseInt(m[1], 10)
+                        }
+                        if (proto === "web") {
+                            const isHttps = url.toLowerCase().startsWith("https://") || (!url.toLowerCase().startsWith("http://") && tls)
+                            const eff = port > 0 ? port : (isHttps ? 443 : 80)
+                            return (isHttps ? "HTTPS" : "HTTP") + " · :" + eff
+                        }
+                        if (proto === "ssh")
+                            return "SSH · :" + (port > 0 ? port : 22)
+                        if (proto === "rdp")
+                            return "RDP · :" + (port > 0 ? port : 3389)
+                        if (proto === "vnc")
+                            return "VNC · :" + (port > 0 ? port : 5900)
+                        return proto.toUpperCase()
+                    }
+                    readonly property bool repeatParentName: rowDelegate.isGroupedChild
+                        && String(rowDelegate.modelData.name || "").trim().toLowerCase()
+                           === String(rowDelegate.modelData.deviceGroupParentName || "").trim().toLowerCase()
 
+                    // Seamless clipped outer rounded card framing all connections of one device.
+                    Item {
+                        visible: rowDelegate.isGroupedDevice
+                        anchors.fill: parent
+                        anchors.topMargin: hostRowRect.outerTop
+                        anchors.bottomMargin: hostRowRect.outerBottom
+                        clip: true
+
+                        Rectangle {
+                            width: parent.width
+                            y: rowDelegate.deviceGroupRole === "first" ? 0 : -12
+                            height: parent.height + (rowDelegate.deviceGroupRole === "middle" ? 24 : 12)
+                            radius: Math.min(7, theme.radius)
+                            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.024 : 0.032)
+                            border.width: 1
+                            border.color: presentation.dividerColor
+                        }
+                    }
+
+                    // Tactile per-row hover / selection surface.
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.leftMargin: rowDelegate.isGroupedDevice ? 3 : 0
+                        anchors.rightMargin: rowDelegate.isGroupedDevice ? 3 : 0
+                        anchors.topMargin: rowDelegate.isGroupedDevice ? (hostRowRect.outerTop + 2) : 0
+                        anchors.bottomMargin: rowDelegate.isGroupedDevice ? (hostRowRect.outerBottom + 2) : 0
+                        radius: rowDelegate.isGroupedDevice ? Math.min(5, theme.radius) : Math.min(6, theme.radius)
+                        color: rowDelegate.selectedRow
+                            ? presentation.selectionColor
+                            : (rowMouse.containsMouse ? presentation.hoverBg : "transparent")
+                    }
+
+                    // Tree connector line descending from the primary device icon into sibling connections.
+                    Rectangle {
+                        visible: rowDelegate.deviceGroupRole === "first"
+                        width: 1
+                        x: hostRowRect.iconCenterX
+                        anchors.top: parent.top
+                        anchors.topMargin: hostRowRect.outerTop + theme.spacePx(34)
+                        anchors.bottom: parent.bottom
+                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.22)
+                    }
+                    Rectangle {
+                        visible: rowDelegate.isGroupedChild
+                        width: 1
+                        x: hostRowRect.iconCenterX
+                        anchors.top: parent.top
+                        anchors.bottom: rowDelegate.deviceGroupRole === "last" ? parent.verticalCenter : parent.bottom
+                        anchors.bottomMargin: rowDelegate.deviceGroupRole === "last" ? (hostRowRect.outerBottom / 2) : 0
+                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.22)
+                    }
+                    Rectangle {
+                        visible: rowDelegate.isGroupedChild
+                        height: 1
+                        width: presentation.ultraCompactCenter ? 10 : 12
+                        x: hostRowRect.iconCenterX
+                        y: (parent.height - hostRowRect.outerBottom) / 2
+                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.22)
+                    }
+                    Rectangle {
+                        visible: rowDelegate.isGroupedChild
+                        width: 4
+                        height: 4
+                        radius: 2
+                        x: hostRowRect.iconCenterX + (presentation.ultraCompactCenter ? 9 : 11)
+                        y: (parent.height - hostRowRect.outerBottom) / 2 - 1.5
+                        color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.65)
+                    }
+
+                    // Left selection accent pill (inset so it never clashes with the card border).
                     Rectangle {
                         visible: rowDelegate.selectedRow
                         width: 3
-                        height: Math.min(22, parent.height - 14)
+                        height: Math.min(20, parent.height - hostRowRect.outerTop - hostRowRect.outerBottom - 12)
                         radius: Math.min(2, theme.radius)
                         color: theme.accent
                         anchors.left: parent.left
-                        anchors.leftMargin: 2
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: rowDelegate.isGroupedDevice ? 5 : 2
+                        y: hostRowRect.outerTop + (parent.height - hostRowRect.outerTop - hostRowRect.outerBottom - height) / 2
                     }
 
                     HoverHandler { id: hostRowHover }
@@ -389,6 +494,8 @@ Item {
 
                     RowLayout {
                         anchors.fill: parent
+                        anchors.topMargin: hostRowRect.outerTop
+                        anchors.bottomMargin: hostRowRect.outerBottom
                         anchors.leftMargin: presentation.ultraCompactCenter ? 6 : 8
                         anchors.rightMargin: presentation.ultraCompactCenter ? 8 : 10
                         spacing: presentation.ultraCompactCenter ? 6 : 8
@@ -435,7 +542,7 @@ Item {
                             Layout.preferredHeight: 20
                             IconGlyph {
                                 anchors.centerIn: parent
-                                visible: !!(rowDelegate.modelData.effectiveDeviceType)
+                                visible: !rowDelegate.isGroupedChild && !!(rowDelegate.modelData.effectiveDeviceType)
                                 name: presentation.deviceIcon(rowDelegate.modelData.effectiveDeviceType || "")
                                 size: presentation.ultraCompactCenter ? 13 : 15
                                 color: theme.foreground
@@ -463,15 +570,41 @@ Item {
 
                                 Label {
                                     id: hostNameLabel
-                                    text: rowDelegate.modelData.name || ""
-                                    font.pixelSize: theme.fontPx(12)
-                                    font.weight: rowDelegate.selectedRow ? Font.Bold : Font.DemiBold
+                                    text: hostRowRect.repeatParentName
+                                        ? hostRowRect.childServiceLabel
+                                        : (rowDelegate.modelData.name || "")
+                                    font.family: hostRowRect.repeatParentName ? theme.monoFont : Qt.application.font.family
+                                    font.pixelSize: theme.fontPx(rowDelegate.isGroupedChild ? 11 : 12)
+                                    font.weight: rowDelegate.selectedRow ? Font.Bold : (rowDelegate.isGroupedChild ? Font.Medium : Font.DemiBold)
+                                    color: rowDelegate.isGroupedChild && !rowDelegate.selectedRow
+                                        ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.84)
+                                        : theme.foreground
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
                                     Layout.alignment: Qt.AlignVCenter
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     Layout.maximumWidth: Math.ceil(hostNameMetrics.advanceWidth) + 4
+                                }
+
+                                Rectangle {
+                                    visible: rowDelegate.deviceGroupRole === "first" && rowDelegate.deviceGroupCount > 1
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitWidth: Math.max(16, grpCountLbl.implicitWidth + 8)
+                                    implicitHeight: 15
+                                    radius: Math.min(4, theme.radius)
+                                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14)
+                                    border.width: 1
+                                    border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.30)
+                                    Label {
+                                        id: grpCountLbl
+                                        anchors.centerIn: parent
+                                        text: "×" + rowDelegate.deviceGroupCount
+                                        font.family: theme.monoFont
+                                        font.pixelSize: theme.fontPx(9.5)
+                                        font.bold: true
+                                        color: theme.accent
+                                    }
                                 }
 
                                 IconGlyph {
